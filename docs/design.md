@@ -26,9 +26,9 @@ Research findings that shape the design:
 
 Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `auto_scaler=false`, plan chosen by Karpenter.
 
-- Ownership is recorded in the pool's `labels` map (managed-by, NodeClaim name and UID, cluster, `karpenter.sh/nodepool`, pool-strategy), since tag character rules are unknown.
+- Ownership is recorded in the pool's `labels` map, all under `karpenter.ksroot.com/` (managed, nodeclaim, nodeclaim-uid, nodepool, pool-strategy), since tag character rules are unknown. A pool without the managed label is never modified or deleted, even if it carries a NodeClaim's uid.
 - This removes node claiming, concurrent-create races and last-node handling. Delete is "delete the pool".
-- A quota preflight (configurable cap and threshold) refuses to create past the per-cluster pool cap and reports a plain retryable error with an event and metric, never a capacity error.
+- A quota preflight (`VKE_NODE_POOL_QUOTA`, off by default until the real cap is known) refuses to create past the per-cluster pool cap and reports a plain retryable error, never a capacity error.
 - The strategy sits behind an `instance.Provider` interface, so a shared-pool or raw-instance backend can be added later. The pool-strategy label lets strategies coexist.
 
 ### Repository layout (about 4k lines excluding tests)
@@ -36,7 +36,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - `cmd/controller/main.go`: wiring, following `kwok/main.go` in core.
 - `pkg/apis/v1alpha1/`: `VultrNodeClass` type, status, labels; generated CRDs.
 - `pkg/operator/options/`: flags and environment.
-- `pkg/vultr/`: narrow `API` interface over govultr v3, custom plans decode, shared rate limiter (API allows about 30 requests/s) and retry.
+- `pkg/vultr/`: narrow `API` interface with its own small HTTP client, custom plans decode, shared rate limiter (API allows about 30 requests/s) and retry. It does not use govultr: the provider needs only seven endpoints, needs HTTP status codes that govultr's delete calls do not return, and must not retry a pool creation that may have taken effect.
 - `pkg/providers/instance/`: the interface, plus `vke/` (pool create/find/delete, ownership, quota, error mapping).
 - `pkg/providers/instancetype/`: catalogue, filtering, capacity and overhead, pricing.
 - `pkg/cache/`: unavailable-offerings cache.
@@ -62,7 +62,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - **Reboot:** not implemented (VKE "recycle" destroys and redeploys).
 - **Errors:** plan-unavailable maps to an insufficient-capacity error and a roughly 3-minute unavailable-offerings entry; unrecognised 400s are logged, not guessed at.
 - **Zone:** the region id is used as the zone value, as the Linode provider does. The Vultr CSI driver uses its own bare `region` key, so there is no collision.
-- **Unregistered taint:** add `karpenter.sh/unregistered` as a pool taint only if the live spike shows VKE does not re-apply it; core v1.15.1 registers nodes without it (it only logs an event).
+- **Taints:** the pool carries the NodeClaim's lasting taints only. Startup taints and `karpenter.sh/unregistered` are not sent, because a pool taint may be re-applied by VKE after Karpenter removes it; core v1.15.1 registers nodes without the unregistered taint (it only logs an event). Revisit after the live spike.
 
 ### Instance catalogue
 
@@ -97,7 +97,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 1. **Project setup (done 2026-11-29).** Repository, `README.md`, Apache-2.0 `LICENSE` and this design document.
 2. **Scaffold (done 2026-11-29):** Go module, `VultrNodeClass` CRD, kwok-style wiring that compiles against core v1.15.1.
 3. **Fake API and catalogue (done 2026-11-29)**, with properties and the decoder fuzz test. The fake covers plans and availability so far; its node-pool half lands with milestone 4. The catalogue is not yet wired into `GetInstanceTypes`, which needs the NodeClass lookup from milestone 4.
-4. **VKE instance provider and CloudProvider**, with the state-machine properties.
+4. **VKE instance provider and CloudProvider (done 2026-11-29)**, with the state-machine properties. The catalogue is loaded once at start-up until the refresh controller of milestone 5 exists. Out-of-stock detection works against the fake only: the real API's error for it is unknown, so the client has no matcher yet.
 5. **Controllers and envtest:** NodeClass status and hash, orphan-pool garbage collection, catalogue refresh.
 6. **Helm charts and docs.**
 7. **Live spike (needs a Vultr account; runs as soon as one exists, ideally before milestone 4).** Measure on a real VKE cluster:
@@ -108,7 +108,9 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
    - whether VKE accepts `karpenter.sh/*` label and taint keys and re-applies them after removal;
    - real capacity, allocatable and max pods;
    - error bodies for an unavailable plan and for the pool cap;
-   - whether PVs carry node affinity, and whether VKE replaces NotReady nodes.
+   - whether PVs carry node affinity, and whether VKE replaces NotReady nodes;
+   - whether a pool is listed immediately after it is created (the retry logic relies on it to avoid a second pool);
+   - the pool `status` values, in particular while a pool is being deleted (the code assumes `deleting`), and the exact JSON of the pool and cluster responses.
 
    **Go:** cap of about 50 or more (or raisable), node id within about a minute, Ready in under about 5 minutes. **No-go on the cap** means switching to shared pools per plan or reconsidering raw instances.
 8. **Apply spike results, live e2e, first release.**

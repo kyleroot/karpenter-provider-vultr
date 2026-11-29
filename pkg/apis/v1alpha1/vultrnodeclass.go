@@ -17,6 +17,10 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"fmt"
+
+	"github.com/mitchellh/hashstructure/v2"
+	"github.com/samber/lo"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -43,6 +47,19 @@ type VultrNodeClassSpec struct {
 	// configure the kubelet.
 	// +optional
 	Kubelet *KubeletConfiguration `json:"kubelet,omitempty"`
+}
+
+// Hash returns a hash of the settings a node is launched with. A NodeClaim
+// whose recorded hash differs from its NodeClass's has drifted. The kubelet
+// estimates are left out: changing them does not change any node. An unset
+// field and its zero value hash the same, since they launch the same node.
+func (in *VultrNodeClass) Hash() string {
+	launch := struct {
+		Tag      string
+		UserData string
+		VPCOnly  bool
+	}{lo.FromPtr(in.Spec.Tag), lo.FromPtr(in.Spec.UserData), lo.FromPtr(in.Spec.VPCOnly)}
+	return fmt.Sprint(lo.Must(hashstructure.Hash(launch, hashstructure.FormatV2, nil)))
 }
 
 // KubeletConfiguration is the subset of kubelet settings that affect how much

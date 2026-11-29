@@ -17,20 +17,51 @@ limitations under the License.
 package main
 
 import (
+	"os"
+
 	"github.com/samber/lo"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/karpenter/pkg/cloudprovider/overlay"
 	"sigs.k8s.io/karpenter/pkg/controllers"
 	"sigs.k8s.io/karpenter/pkg/controllers/node/health"
 	"sigs.k8s.io/karpenter/pkg/controllers/state"
 	"sigs.k8s.io/karpenter/pkg/operator"
 
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/operator/options"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instancetype"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
 func main() {
 	ctx, op := operator.NewOperator()
+	logger := log.FromContext(ctx)
 
-	undecorated := cloudprovider.New(op.GetClient())
+	opts := lo.Must(options.FromEnv(os.Getenv))
+	api := vultr.NewClient(opts.APIKey)
+	// The cluster's region is where every node goes, so there is no
+	// starting without it.
+	cluster := lo.Must(api.GetCluster(ctx, opts.ClusterID))
+	logger.Info("discovered VKE cluster", "cluster", cluster.ID, "region", cluster.Region, "version", cluster.Version)
+
+	instanceTypes := instancetype.NewProvider(api, instancetype.Options{
+		Region:                  cluster.Region,
+		AllowedPlanTypes:        opts.AllowedPlanTypes,
+		VMMemoryOverheadPercent: opts.VMMemoryOverheadPercent,
+	})
+	// Until periodic refresh exists, the catalogue is loaded once here.
+	if err := instanceTypes.RefreshPlans(ctx); err != nil {
+		logger.Error(err, "loading the plan catalogue; no nodes can be launched")
+	}
+	if err := instanceTypes.RefreshAvailability(ctx); err != nil {
+		logger.Error(err, "loading plan availability; assuming every plan is in stock")
+	}
+	instances := vke.NewProvider(api, op.Clock, vke.Options{ClusterID: opts.ClusterID, PoolQuota: opts.PoolQuota})
+	unavailable := cache.NewUnavailableOfferings(op.Clock, cache.UnavailableOfferingsTTL)
+
+	undecorated := cloudprovider.New(op.GetClient(), instanceTypes, instances, unavailable, cluster.Region)
 	cloudProvider := overlay.Decorate(undecorated, op.GetClient(), op.InstanceTypeStore)
 	repairPolicyMatcher := lo.Must(health.NewRepairPolicyMatcher(ctx, cloudProvider))
 	clusterState := state.NewCluster(op.Clock, op.GetClient(), cloudProvider, state.WithRepairPolicyMatcher(repairPolicyMatcher))

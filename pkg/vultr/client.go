@@ -17,8 +17,10 @@ limitations under the License.
 package vultr
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,49 +101,146 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 
 func (c *Client) ListPlans(ctx context.Context) ([]Plan, error) {
 	var all []Plan
-	cursor := ""
-	for range maxPages {
-		q := url.Values{"per_page": {"500"}}
-		if cursor != "" {
-			q.Set("cursor", cursor)
-		}
-		var plans []Plan
-		var next string
-		err := c.get(ctx, "/plans", q, func(r io.Reader) (err error) {
-			plans, next, err = DecodePlansPage(r)
-			return err
-		})
-		if err != nil {
-			return nil, err
-		}
+	err := c.pages(ctx, "/plans", func(r io.Reader) (string, error) {
+		plans, next, err := DecodePlansPage(r)
 		all = append(all, plans...)
-		if next == "" {
-			return all, nil
-		}
-		cursor = next
+		return next, err
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("vultr api: plans listing did not end after %d pages", maxPages)
+	return all, nil
 }
 
 func (c *Client) ListAvailablePlans(ctx context.Context, region string) ([]string, error) {
 	var out struct {
 		AvailablePlans []string `json:"available_plans"`
 	}
-	err := c.get(ctx, "/regions/"+url.PathEscape(region)+"/availability", nil, func(r io.Reader) error {
-		return json.NewDecoder(r).Decode(&out)
-	})
-	if err != nil {
+	if err := c.do(ctx, http.MethodGet, "/regions/"+url.PathEscape(region)+"/availability", nil, nil, decodeInto(&out)); err != nil {
 		return nil, err
 	}
 	return out.AvailablePlans, nil
 }
 
-// get issues a GET and hands a successful response body to decode. It retries
-// 429 and 5xx responses and transport errors.
-func (c *Client) get(ctx context.Context, path string, query url.Values, decode func(io.Reader) error) error {
+func (c *Client) GetCluster(ctx context.Context, clusterID string) (*Cluster, error) {
+	var out struct {
+		Cluster *Cluster `json:"vke_cluster"`
+	}
+	if err := c.do(ctx, http.MethodGet, clusterPath(clusterID), nil, nil, decodeInto(&out)); err != nil {
+		return nil, err
+	}
+	if out.Cluster == nil {
+		return nil, fmt.Errorf("vultr api: cluster %s: empty response", clusterID)
+	}
+	return out.Cluster, nil
+}
+
+func (c *Client) ListNodePools(ctx context.Context, clusterID string) ([]NodePool, error) {
+	var all []NodePool
+	err := c.pages(ctx, clusterPath(clusterID)+"/node-pools", func(r io.Reader) (string, error) {
+		var page struct {
+			NodePools []NodePool `json:"node_pools"`
+			Meta      struct {
+				Links struct {
+					Next string `json:"next"`
+				} `json:"links"`
+			} `json:"meta"`
+		}
+		if err := json.NewDecoder(r).Decode(&page); err != nil {
+			return "", fmt.Errorf("decoding node pools: %w", err)
+		}
+		all = append(all, page.NodePools...)
+		return page.Meta.Links.Next, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return all, nil
+}
+
+func (c *Client) GetNodePool(ctx context.Context, clusterID, poolID string) (*NodePool, error) {
+	var out struct {
+		NodePool *NodePool `json:"node_pool"`
+	}
+	if err := c.do(ctx, http.MethodGet, poolPath(clusterID, poolID), nil, nil, decodeInto(&out)); err != nil {
+		return nil, err
+	}
+	if out.NodePool == nil {
+		return nil, fmt.Errorf("vultr api: node pool %s: empty response", poolID)
+	}
+	return out.NodePool, nil
+}
+
+func (c *Client) CreateNodePool(ctx context.Context, clusterID string, req NodePoolCreate) (*NodePool, error) {
+	var out struct {
+		NodePool *NodePool `json:"node_pool"`
+	}
+	if err := c.do(ctx, http.MethodPost, clusterPath(clusterID)+"/node-pools", nil, req, decodeInto(&out)); err != nil {
+		return nil, err
+	}
+	if out.NodePool == nil {
+		return nil, fmt.Errorf("vultr api: creating node pool: empty response")
+	}
+	return out.NodePool, nil
+}
+
+func (c *Client) DeleteNodePool(ctx context.Context, clusterID, poolID string) error {
+	return c.do(ctx, http.MethodDelete, poolPath(clusterID, poolID), nil, nil, nil)
+}
+
+func clusterPath(clusterID string) string {
+	return "/kubernetes/clusters/" + url.PathEscape(clusterID)
+}
+
+func poolPath(clusterID, poolID string) string {
+	return clusterPath(clusterID) + "/node-pools/" + url.PathEscape(poolID)
+}
+
+func decodeInto(v any) func(io.Reader) error {
+	return func(r io.Reader) error { return json.NewDecoder(r).Decode(v) }
+}
+
+// pages walks a cursor-paginated listing, calling decode for each page.
+// decode returns the cursor of the next page, or "" on the last one.
+func (c *Client) pages(ctx context.Context, path string, decode func(io.Reader) (next string, err error)) error {
+	cursor := ""
+	for range maxPages {
+		q := url.Values{"per_page": {"500"}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var next string
+		err := c.do(ctx, http.MethodGet, path, q, nil, func(r io.Reader) (err error) {
+			next, err = decode(r)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if next == "" {
+			return nil
+		}
+		cursor = next
+	}
+	return fmt.Errorf("vultr api: listing %s did not end after %d pages", path, maxPages)
+}
+
+// do issues a request and hands a successful response body to decode, which
+// may be nil. Rate-limited responses are always retried, since the request
+// was not processed. Server errors and transport errors are retried for
+// every method except POST: after such a failure a POST may have taken
+// effect, and repeating it could create a duplicate.
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, decode func(io.Reader) error) error {
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
+	}
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return fmt.Errorf("encoding request: %w", err)
+		}
 	}
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -155,37 +254,64 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, decode 
 		if err := c.limiter.Wait(ctx); err != nil {
 			return err
 		}
-		retry, err := c.getOnce(ctx, u, decode)
+		err := c.doOnce(ctx, method, u, payload, decode)
 		if err == nil {
 			return nil
 		}
 		lastErr = err
-		if !retry || ctx.Err() != nil {
+		if !retryable(method, err) || ctx.Err() != nil {
 			return err
 		}
 	}
 	return lastErr
 }
 
-func (c *Client) getOnce(ctx context.Context, u string, decode func(io.Reader) error) (retry bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+func retryable(method string, err error) bool {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		if apiErr.StatusCode == http.StatusTooManyRequests {
+			return true
+		}
+		return apiErr.StatusCode >= 500 && method != http.MethodPost
+	}
+	var transport *transportError
+	return errors.As(err, &transport) && method != http.MethodPost
+}
+
+// transportError marks a failure to get any response.
+type transportError struct{ err error }
+
+func (e *transportError) Error() string { return e.err.Error() }
+func (e *transportError) Unwrap() error { return e.err }
+
+func (c *Client) doOnce(ctx context.Context, method, u string, payload []byte, decode func(io.Reader) error) error {
+	var reqBody io.Reader
+	if payload != nil {
+		reqBody = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, reqBody)
 	if err != nil {
-		return false, err
+		return err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "karpenter-provider-vultr")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return true, err
+		return &transportError{err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		apiErr := &APIError{StatusCode: resp.StatusCode, Body: string(body)}
-		return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, apiErr
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		return &APIError{StatusCode: resp.StatusCode, Body: string(b)}
 	}
-	return false, decode(resp.Body)
+	if decode == nil {
+		return nil
+	}
+	return decode(resp.Body)
 }

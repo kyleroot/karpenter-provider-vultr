@@ -22,59 +22,196 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/awslabs/operatorpkg/status"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	"sigs.k8s.io/karpenter/pkg/cloudprovider"
+	"sigs.k8s.io/karpenter/pkg/scheduling"
+	"sigs.k8s.io/karpenter/pkg/utils/resources"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instancetype"
 )
 
 // Name is the provider name Karpenter reports in metrics and logs.
 const Name = "vultr"
 
-// errNotImplemented marks the methods the scaffold does not implement yet.
-// See docs/design.md, milestones 3 and 4.
-var errNotImplemented = errors.New("not implemented yet")
+const (
+	// NodeClassDrift is reported when a NodeClaim was launched from an
+	// earlier version of its VultrNodeClass.
+	NodeClassDrift cloudprovider.DriftReason = "NodeClassDrift"
+	// NodePoolAlteredDrift is reported when the VKE node pool behind a
+	// NodeClaim no longer has the shape the provider gave it.
+	NodePoolAlteredDrift cloudprovider.DriftReason = "NodePoolAltered"
+)
 
 var _ cloudprovider.CloudProvider = (*CloudProvider)(nil)
 
 // CloudProvider is the Vultr implementation of Karpenter's CloudProvider.
-//
-// This is the scaffold: it wires into Karpenter core and compiles, but it
-// launches nothing. Create fails, and Get, List and GetInstanceTypes report
-// that nothing exists.
 type CloudProvider struct {
-	kubeClient client.Client
+	kubeClient    client.Client
+	instanceTypes *instancetype.Provider
+	instances     instance.Provider
+	unavailable   *cache.UnavailableOfferings
+	// region is the VKE cluster's region; it doubles as the zone.
+	region string
 }
 
-func New(kubeClient client.Client) *CloudProvider {
-	return &CloudProvider{kubeClient: kubeClient}
+func New(kubeClient client.Client, instanceTypes *instancetype.Provider, instances instance.Provider,
+	unavailable *cache.UnavailableOfferings, region string) *CloudProvider {
+	return &CloudProvider{
+		kubeClient:    kubeClient,
+		instanceTypes: instanceTypes,
+		instances:     instances,
+		unavailable:   unavailable,
+		region:        region,
+	}
 }
 
-func (c *CloudProvider) Create(_ context.Context, _ *karpv1.NodeClaim) (*karpv1.NodeClaim, error) {
-	return nil, cloudprovider.NewCreateError(errNotImplemented, "NotImplemented", "the Vultr provider cannot launch nodes yet")
+func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim) (*karpv1.NodeClaim, error) {
+	nodeClass, err := c.nodeClassFor(ctx, nodeClaim.Spec.NodeClassRef)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, cloudprovider.NewNodeClassNotReadyError(fmt.Errorf("resolving node class: %w", err))
+		}
+		return nil, fmt.Errorf("resolving node class: %w", err)
+	}
+	if !nodeClass.StatusConditions().Root().IsTrue() {
+		return nil, cloudprovider.NewNodeClassNotReadyError(fmt.Errorf("node class %q is not ready", nodeClass.Name))
+	}
+	types, err := c.typesFor(nodeClass)
+	if err != nil {
+		return nil, cloudprovider.NewCreateError(err, "InstanceTypesUnavailable", "the Vultr plan catalogue is not loaded yet")
+	}
+	chosen := cheapestCompatible(types, nodeClaim)
+	if chosen == nil {
+		return nil, cloudprovider.NewInsufficientCapacityError(
+			fmt.Errorf("no available Vultr plan satisfies the requirements and requests of nodeclaim %q", nodeClaim.Name))
+	}
+
+	inst, err := c.instances.Create(ctx, instance.CreateRequest{
+		NodeClaimName: nodeClaim.Name,
+		NodeClaimUID:  string(nodeClaim.UID),
+		NodePoolName:  nodeClaim.Labels[karpv1.NodePoolLabelKey],
+		Plan:          chosen.Name,
+		Tag:           deref(nodeClass.Spec.Tag),
+		UserData:      deref(nodeClass.Spec.UserData),
+		VPCOnly:       deref(nodeClass.Spec.VPCOnly),
+		Taints:        nodeClaim.Spec.Taints,
+	})
+	switch {
+	case errors.Is(err, instance.ErrInsufficientCapacity):
+		c.unavailable.MarkUnavailable(chosen.Name)
+		return nil, cloudprovider.NewInsufficientCapacityError(err)
+	case errors.Is(err, instance.ErrPending):
+		return nil, cloudprovider.NewCreateError(err, "NodePoolProvisioning", "waiting for the VKE node pool to report its node")
+	case errors.Is(err, instance.ErrQuotaExceeded):
+		return nil, cloudprovider.NewCreateError(err, "NodePoolQuotaExceeded", "the VKE cluster cannot hold another node pool")
+	case err != nil:
+		return nil, cloudprovider.NewCreateError(err, "NodePoolCreationFailed", "creating the VKE node pool failed")
+	}
+
+	// An earlier attempt may have launched the instance with another plan
+	// than the one chosen now; describe what actually exists.
+	out := c.toNodeClaim(inst, findType(types, inst.Plan))
+	out.Annotations = map[string]string{v1alpha1.AnnotationNodeClassHash: nodeClass.Hash()}
+	return out, nil
 }
 
-func (c *CloudProvider) Delete(_ context.Context, nodeClaim *karpv1.NodeClaim) error {
-	// Nothing can have been launched, so there is nothing to delete.
-	return cloudprovider.NewNodeClaimNotFoundError(fmt.Errorf("no instance for nodeclaim %q: %w", nodeClaim.Name, errNotImplemented))
+func (c *CloudProvider) Delete(ctx context.Context, nodeClaim *karpv1.NodeClaim) error {
+	instanceID := ""
+	if nodeClaim.Status.ProviderID != "" {
+		id, err := instance.ParseProviderID(nodeClaim.Status.ProviderID)
+		if err != nil {
+			return err
+		}
+		instanceID = id
+	}
+	err := c.instances.Delete(ctx, string(nodeClaim.UID), instanceID)
+	if errors.Is(err, instance.ErrNotFound) {
+		return cloudprovider.NewNodeClaimNotFoundError(err)
+	}
+	return err
 }
 
-func (c *CloudProvider) Get(_ context.Context, providerID string) (*karpv1.NodeClaim, error) {
-	return nil, cloudprovider.NewNodeClaimNotFoundError(fmt.Errorf("no instance with provider id %q: %w", providerID, errNotImplemented))
+func (c *CloudProvider) Get(ctx context.Context, providerID string) (*karpv1.NodeClaim, error) {
+	instanceID, err := instance.ParseProviderID(providerID)
+	if err != nil {
+		return nil, cloudprovider.NewNodeClaimNotFoundError(err)
+	}
+	inst, err := c.instances.Get(ctx, instanceID)
+	if errors.Is(err, instance.ErrNotFound) {
+		return nil, cloudprovider.NewNodeClaimNotFoundError(err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c.toNodeClaim(inst, c.defaultType(inst.Plan)), nil
 }
 
-func (c *CloudProvider) List(_ context.Context) ([]*karpv1.NodeClaim, error) {
-	return nil, nil
+func (c *CloudProvider) List(ctx context.Context) ([]*karpv1.NodeClaim, error) {
+	instances, err := c.instances.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*karpv1.NodeClaim, 0, len(instances))
+	for _, inst := range instances {
+		out = append(out, c.toNodeClaim(inst, c.defaultType(inst.Plan)))
+	}
+	return out, nil
 }
 
-func (c *CloudProvider) GetInstanceTypes(_ context.Context, _ *karpv1.NodePool) ([]*cloudprovider.InstanceType, error) {
-	return nil, nil
+// GetInstanceTypes returns every instance type, including those that cannot
+// be launched now, whose offerings are marked unavailable.
+func (c *CloudProvider) GetInstanceTypes(ctx context.Context, nodePool *karpv1.NodePool) ([]*cloudprovider.InstanceType, error) {
+	nodeClass, err := c.nodeClassFor(ctx, nodePool.Spec.Template.Spec.NodeClassRef)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			// Without its NodeClass the NodePool can launch nothing.
+			return nil, nil
+		}
+		return nil, fmt.Errorf("resolving node class: %w", err)
+	}
+	return c.typesFor(nodeClass)
 }
 
-func (c *CloudProvider) IsDrifted(_ context.Context, _ *karpv1.NodeClaim) (cloudprovider.DriftReason, error) {
+func (c *CloudProvider) IsDrifted(ctx context.Context, nodeClaim *karpv1.NodeClaim) (cloudprovider.DriftReason, error) {
+	nodeClass, err := c.nodeClassFor(ctx, nodeClaim.Spec.NodeClassRef)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("resolving node class: %w", err)
+	}
+	if recorded, ok := nodeClaim.Annotations[v1alpha1.AnnotationNodeClassHash]; ok && recorded != nodeClass.Hash() {
+		return NodeClassDrift, nil
+	}
+	if nodeClaim.Status.ProviderID == "" {
+		return "", nil
+	}
+	instanceID, err := instance.ParseProviderID(nodeClaim.Status.ProviderID)
+	if err != nil {
+		return "", nil
+	}
+	inst, err := c.instances.Get(ctx, instanceID)
+	if errors.Is(err, instance.ErrNotFound) {
+		// A missing instance is for garbage collection, not drift.
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if inst.Altered != "" {
+		return NodePoolAlteredDrift, nil
+	}
 	return "", nil
 }
 
@@ -95,4 +232,147 @@ func (c *CloudProvider) Name() string {
 
 func (c *CloudProvider) GetSupportedNodeClasses() []status.Object {
 	return []status.Object{&v1alpha1.VultrNodeClass{}}
+}
+
+func (c *CloudProvider) nodeClassFor(ctx context.Context, ref *karpv1.NodeClassReference) (*v1alpha1.VultrNodeClass, error) {
+	if ref == nil {
+		return nil, apierrors.NewNotFound(v1alpha1.GroupVersion.WithResource("vultrnodeclasses").GroupResource(), "")
+	}
+	nodeClass := &v1alpha1.VultrNodeClass{}
+	if err := c.kubeClient.Get(ctx, types.NamespacedName{Name: ref.Name}, nodeClass); err != nil {
+		return nil, err
+	}
+	if !nodeClass.DeletionTimestamp.IsZero() {
+		return nil, apierrors.NewNotFound(v1alpha1.GroupVersion.WithResource("vultrnodeclasses").GroupResource(), ref.Name)
+	}
+	return nodeClass, nil
+}
+
+// typesFor returns the catalogue for a NodeClass with the plans that
+// recently failed to launch marked unavailable. Instance types from the
+// catalogue are shared, so a changed one is a copy.
+func (c *CloudProvider) typesFor(nodeClass *v1alpha1.VultrNodeClass) ([]*cloudprovider.InstanceType, error) {
+	base, err := c.instanceTypes.List(nodeClass.Spec.Kubelet)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*cloudprovider.InstanceType, len(base))
+	for i, it := range base {
+		if c.unavailable.IsUnavailable(it.Name) && len(it.Offerings.Available()) > 0 {
+			it = withoutAvailability(it)
+		}
+		out[i] = it
+	}
+	return out, nil
+}
+
+func withoutAvailability(it *cloudprovider.InstanceType) *cloudprovider.InstanceType {
+	offerings := make(cloudprovider.Offerings, len(it.Offerings))
+	for i, o := range it.Offerings {
+		offerings[i] = &cloudprovider.Offering{Requirements: o.Requirements, Price: o.Price, Available: false}
+	}
+	return &cloudprovider.InstanceType{
+		Name:         it.Name,
+		Requirements: it.Requirements,
+		Offerings:    offerings,
+		Capacity:     it.Capacity,
+		Overhead:     it.Overhead,
+	}
+}
+
+// cheapestCompatible picks the cheapest instance type that satisfies the
+// NodeClaim's requirements, has an available offering and fits its resource
+// requests. Ties go to the name that sorts first, so the choice is stable.
+func cheapestCompatible(types []*cloudprovider.InstanceType, nodeClaim *karpv1.NodeClaim) *cloudprovider.InstanceType {
+	reqs := scheduling.NewNodeSelectorRequirementsWithMinValues(nodeClaim.Spec.Requirements...)
+	type candidate struct {
+		it    *cloudprovider.InstanceType
+		price float64
+	}
+	var candidates []candidate
+	for _, it := range types {
+		if reqs.Compatible(it.Requirements, scheduling.AllowUndefinedWellKnownLabels) != nil {
+			continue
+		}
+		offerings := it.Offerings.Available().Compatible(reqs)
+		if len(offerings) == 0 {
+			continue
+		}
+		if !resources.Fits(nodeClaim.Spec.Resources.Requests, it.Allocatable()) {
+			continue
+		}
+		candidates = append(candidates, candidate{it: it, price: offerings.Cheapest().Price})
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].price != candidates[j].price {
+			return candidates[i].price < candidates[j].price
+		}
+		return candidates[i].it.Name < candidates[j].it.Name
+	})
+	return candidates[0].it
+}
+
+func findType(types []*cloudprovider.InstanceType, name string) *cloudprovider.InstanceType {
+	for _, it := range types {
+		if it.Name == name {
+			return it
+		}
+	}
+	return nil
+}
+
+// defaultType looks a plan up in the catalogue built with default kubelet
+// settings; nil when the catalogue is not loaded or lacks the plan.
+func (c *CloudProvider) defaultType(plan string) *cloudprovider.InstanceType {
+	types, err := c.instanceTypes.List(nil)
+	if err != nil {
+		return nil
+	}
+	return findType(types, plan)
+}
+
+// toNodeClaim describes an instance as a NodeClaim. it may be nil when the
+// instance's plan is no longer in the catalogue.
+func (c *CloudProvider) toNodeClaim(inst *instance.Instance, it *cloudprovider.InstanceType) *karpv1.NodeClaim {
+	labels := map[string]string{
+		corev1.LabelInstanceTypeStable: inst.Plan,
+		corev1.LabelTopologyZone:       c.region,
+		corev1.LabelTopologyRegion:     c.region,
+		karpv1.CapacityTypeLabelKey:    karpv1.CapacityTypeOnDemand,
+	}
+	nodeClaim := &karpv1.NodeClaim{}
+	if it != nil {
+		for key, req := range it.Requirements {
+			if req.Len() == 1 && req.Operator() == corev1.NodeSelectorOpIn {
+				labels[key] = req.Values()[0]
+			}
+		}
+		nodeClaim.Status.Capacity = it.Capacity.DeepCopy()
+		nodeClaim.Status.Allocatable = it.Allocatable().DeepCopy()
+	}
+	if inst.NodePoolName != "" {
+		labels[karpv1.NodePoolLabelKey] = inst.NodePoolName
+	}
+	nodeClaim.Name = inst.NodeClaimName
+	nodeClaim.Labels = labels
+	nodeClaim.CreationTimestamp = metav1.NewTime(inst.CreatedAt)
+	if inst.Deleting {
+		now := metav1.Now()
+		nodeClaim.DeletionTimestamp = &now
+	}
+	if inst.ID != "" {
+		nodeClaim.Status.ProviderID = instance.ProviderID(inst.ID)
+	}
+	return nodeClaim
+}
+
+func deref[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
 }

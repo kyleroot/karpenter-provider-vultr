@@ -1,0 +1,166 @@
+/*
+Copyright The karpenter-provider-vultr Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package vultr_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sync/atomic"
+	"testing"
+
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
+)
+
+func TestNodePoolCalls(t *testing.T) {
+	var created vultr.NodePoolCreate
+	c := newTestClient(t, "secret", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret" {
+			t.Errorf("missing API key on %s %s", r.Method, r.URL.Path)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /kubernetes/clusters/c1":
+			fmt.Fprint(w, `{"vke_cluster":{"id":"c1","region":"ewr","version":"v1.36.6+1","status":"active"}}`)
+		case "GET /kubernetes/clusters/c1/node-pools":
+			if r.URL.Query().Get("cursor") == "" {
+				fmt.Fprint(w, `{"node_pools":[{"id":"p1","plan":"vc2-2c-4gb","node_quantity":1,"labels":{"a":"b"},"nodes":[{"id":"n1"}]}],"meta":{"links":{"next":"more"}}}`)
+			} else {
+				fmt.Fprint(w, `{"node_pools":[{"id":"p2","date_created":"2026-11-29T10:00:00+00:00","nodes":[]}],"meta":{"links":{"next":""}}}`)
+			}
+		case "GET /kubernetes/clusters/c1/node-pools/p1":
+			fmt.Fprint(w, `{"node_pool":{"id":"p1","auto_scaler":true,"taints":[{"key":"k","value":"v","effect":"NoSchedule"}]}}`)
+		case "POST /kubernetes/clusters/c1/node-pools":
+			if r.Header.Get("Content-Type") != "application/json" {
+				t.Errorf("Content-Type = %q", r.Header.Get("Content-Type"))
+			}
+			body, _ := io.ReadAll(r.Body)
+			if err := json.Unmarshal(body, &created); err != nil {
+				t.Errorf("request body: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"node_pool":{"id":"p3","status":"pending","nodes":[]}}`)
+		case "DELETE /kubernetes/clusters/c1/node-pools/p1":
+			w.WriteHeader(http.StatusNoContent)
+		case "DELETE /kubernetes/clusters/c1/node-pools/gone":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusTeapot)
+		}
+	})
+	ctx := context.Background()
+
+	cluster, err := c.GetCluster(ctx, "c1")
+	if err != nil || cluster.Region != "ewr" || cluster.Version != "v1.36.6+1" {
+		t.Errorf("GetCluster = %+v, %v", cluster, err)
+	}
+	pools, err := c.ListNodePools(ctx, "c1")
+	if err != nil || len(pools) != 2 || pools[0].Labels["a"] != "b" || pools[0].Nodes[0].ID != "n1" {
+		t.Errorf("ListNodePools = %+v, %v", pools, err)
+	}
+	if len(pools) == 2 && (pools[1].CreatedAt().IsZero() || !pools[0].CreatedAt().IsZero()) {
+		t.Errorf("CreatedAt: %v and %v", pools[0].CreatedAt(), pools[1].CreatedAt())
+	}
+	pool, err := c.GetNodePool(ctx, "c1", "p1")
+	if err != nil || !pool.AutoScaler || len(pool.Taints) != 1 || pool.Taints[0].Effect != "NoSchedule" {
+		t.Errorf("GetNodePool = %+v, %v", pool, err)
+	}
+	pool, err = c.CreateNodePool(ctx, "c1", vultr.NodePoolCreate{NodeQuantity: 1, Label: "x", Plan: "vc2-2c-4gb", MinNodes: 1, MaxNodes: 1, Labels: map[string]string{"k": "v"}})
+	if err != nil || pool.ID != "p3" || len(pool.Nodes) != 0 {
+		t.Errorf("CreateNodePool = %+v, %v", pool, err)
+	}
+	if created.NodeQuantity != 1 || created.Plan != "vc2-2c-4gb" || created.Labels["k"] != "v" || created.AutoScaler {
+		t.Errorf("request body decoded as %+v", created)
+	}
+	if err := c.DeleteNodePool(ctx, "c1", "p1"); err != nil {
+		t.Errorf("DeleteNodePool = %v", err)
+	}
+	if err := c.DeleteNodePool(ctx, "c1", "gone"); !vultr.IsNotFound(err) {
+		t.Errorf("DeleteNodePool of a missing pool = %v, want a not-found error", err)
+	}
+}
+
+// The request must say "auto_scaler": false explicitly, not omit it.
+func TestCreateSendsAutoScalerFalse(t *testing.T) {
+	var raw map[string]any
+	c := newTestClient(t, "k", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &raw)
+		fmt.Fprint(w, `{"node_pool":{"id":"p"}}`)
+	})
+	if _, err := c.CreateNodePool(context.Background(), "c1", vultr.NodePoolCreate{NodeQuantity: 1, Plan: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := raw["auto_scaler"]; !ok || v != false {
+		t.Errorf("auto_scaler in the request = %v (present: %v), want false", v, ok)
+	}
+}
+
+// A create that fails with a server error may have taken effect, so it must
+// not be sent again; a rate-limited one was not processed and is.
+func TestCreateIsNotRepeatedAfterAServerError(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	})
+	_, err := c.CreateNodePool(context.Background(), "c1", vultr.NodePoolCreate{NodeQuantity: 1, Plan: "x"})
+	var apiErr *vultr.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadGateway {
+		t.Fatalf("err = %v, want a 502 APIError", err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("sent the create %d times, want once", calls.Load())
+	}
+}
+
+func TestCreateIsRepeatedWhenRateLimited(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprint(w, `{"node_pool":{"id":"p"}}`)
+	})
+	if _, err := c.CreateNodePool(context.Background(), "c1", vultr.NodePoolCreate{NodeQuantity: 1, Plan: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Errorf("sent the create %d times, want twice", calls.Load())
+	}
+}
+
+func TestDeleteIsRepeatedAfterAServerError(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.DeleteNodePool(context.Background(), "c1", "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Errorf("sent the delete %d times, want twice", calls.Load())
+	}
+}

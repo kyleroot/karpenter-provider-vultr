@@ -26,4 +26,18 @@ type API interface {
 	// ListAvailablePlans returns the ids of the plans that can currently be
 	// deployed in the region.
 	ListAvailablePlans(ctx context.Context, region string) ([]string, error)
+
+	// GetCluster returns a VKE cluster.
+	GetCluster(ctx context.Context, clusterID string) (*Cluster, error)
+	// ListNodePools returns every node pool of a cluster, across all pages.
+	ListNodePools(ctx context.Context, clusterID string) ([]NodePool, error)
+	// GetNodePool returns one node pool; IsNotFound reports a missing one.
+	GetNodePool(ctx context.Context, clusterID, poolID string) (*NodePool, error)
+	// CreateNodePool creates a node pool. The returned pool may not list
+	// its nodes yet. It is not retried after an ambiguous failure, because
+	// a retry could create a second pool.
+	CreateNodePool(ctx context.Context, clusterID string, req NodePoolCreate) (*NodePool, error)
+	// DeleteNodePool deletes a node pool and its nodes; IsNotFound reports
+	// a pool that is already gone.
+	DeleteNodePool(ctx context.Context, clusterID, poolID string) error
 }

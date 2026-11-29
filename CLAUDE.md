@@ -8,7 +8,7 @@ A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 202
 
 ## Decisions (Kyle, 2026-11-29)
 - Target managed VKE through node pools, one pool per NodeClaim. Raw instances on self-managed clusters are out of scope for now.
-- Built on `sigs.k8s.io/karpenter` v1.15.1 and `github.com/vultr/govultr/v3`.
+- Built on `sigs.k8s.io/karpenter` v1.15.1. The Vultr API client is the project's own (`pkg/vultr`), not govultr.
 - Property-based tests with `pgregory.net/rapid` are required: every feature lands with its properties, alongside ordinary unit tests.
 - CRD API group: `karpenter.ksroot.com` (not a `vultr.com` name, since the project is not Vultr's).
 - No Vultr account yet: develop against the fake Vultr API in `pkg/fake/`. The live spike in the design gates the node-pool approach.
