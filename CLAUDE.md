@@ -1,0 +1,24 @@
+# karpenter-provider-vultr
+
+A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 2026-11-29. **Meant to be public** (Apache-2.0, `github.com/kyleroot/karpenter-provider-vultr`): no private data in any tracked file, including this one.
+
+## Start with
+- `docs/design.md`: the approved design, milestones, live-spike checklist and risks. Keep it current when a decision changes.
+- `README.md`: public summary and status.
+
+## Decisions (Kyle, 2026-11-29)
+- Target managed VKE through node pools, one pool per NodeClaim. Raw instances on self-managed clusters are out of scope for now.
+- Built on `sigs.k8s.io/karpenter` v1.15.1 and `github.com/vultr/govultr/v3`.
+- Property-based tests with `pgregory.net/rapid` are required: every feature lands with its properties, alongside ordinary unit tests.
+- CRD API group: `karpenter.ksroot.com` (not a `vultr.com` name, since the project is not Vultr's).
+- No Vultr account yet: develop against the fake Vultr API in `pkg/fake/`. The live spike in the design gates the node-pool approach.
+
+## Models to read
+- `kubernetes-sigs/karpenter` (`kwok/` is the minimal wiring reference; `pkg/cloudprovider/types.go` is the interface).
+- Pool-per-node providers: `no-inspi/karpenter-scaleway`, `nikmmd/karpenter-doks`. Shared pools: `linode/karpenter-provider-linode`. Small clean layout: `exoscale/karpenter-provider-exoscale`.
+- `crob1140/karpenter-provider-vultr` is prior art to read only; don't copy from it (its licence file is incomplete).
+
+## Rules
+- Umbrella rules apply (`../CLAUDE.md`). Ask before creating the GitHub repo, pushing, changing its visibility, or opening issues or pull requests anywhere.
+- Anything that spends money on Vultr (clusters, pools, instances) needs Kyle's OK each time.
+- Never commit an API key. Reference material goes in the gitignored `library/`; scratch work in the session scratchpad.

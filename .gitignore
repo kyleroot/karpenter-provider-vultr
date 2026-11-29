@@ -1,0 +1,4 @@
+/bin/
+/library/
+*.test
+coverage.out
