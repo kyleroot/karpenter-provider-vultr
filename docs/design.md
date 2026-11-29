@@ -94,8 +94,8 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 
 ## Milestones
 
-1. **Project setup.** Repository, `README.md`, Apache-2.0 `LICENSE` and this design document.
-2. **Scaffold:** Go module, `VultrNodeClass` CRD, kwok-style wiring that compiles against core v1.15.1.
+1. **Project setup (done 2026-11-29).** Repository, `README.md`, Apache-2.0 `LICENSE` and this design document.
+2. **Scaffold (done 2026-11-29):** Go module, `VultrNodeClass` CRD, kwok-style wiring that compiles against core v1.15.1.
 3. **Fake API and catalogue**, with properties and the decoder fuzz test.
 4. **VKE instance provider and CloudProvider**, with the state-machine properties.
 5. **Controllers and envtest:** NodeClass status and hash, orphan-pool garbage collection, catalogue refresh.

@@ -19,6 +19,6 @@ A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 202
 - `crob1140/karpenter-provider-vultr` is prior art to read only; don't copy from it (its licence file is incomplete).
 
 ## Rules
-- Umbrella rules apply (`../CLAUDE.md`). Ask before creating the GitHub repo, pushing, changing its visibility, or opening issues or pull requests anywhere.
+- Umbrella rules apply (`../CLAUDE.md`). The GitHub repo is private for now. Ask before pushing, changing its visibility, or opening issues or pull requests anywhere.
 - Anything that spends money on Vultr (clusters, pools, instances) needs Kyle's OK each time.
 - Never commit an API key. Reference material goes in the gitignored `library/`; scratch work in the session scratchpad.
