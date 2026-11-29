@@ -1,0 +1,150 @@
+/*
+Copyright The karpenter-provider-vultr Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package vultr_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
+)
+
+func newTestClient(t *testing.T, apiKey string, handler http.HandlerFunc) *vultr.Client {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	return vultr.NewClient(apiKey,
+		vultr.WithBaseURL(srv.URL),
+		vultr.WithBackoff(func(int) time.Duration { return 0 }),
+		vultr.WithRateLimit(10000, 10000),
+	)
+}
+
+func TestListPlansFollowsPages(t *testing.T) {
+	c := newTestClient(t, "", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/plans" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("no Authorization header expected without an API key")
+		}
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			fmt.Fprint(w, `{"plans":[{"id":"a"},{"id":"b"}],"meta":{"links":{"next":"page2"}}}`)
+		case "page2":
+			fmt.Fprint(w, `{"plans":[{"id":"c"}],"meta":{"links":{"next":""}}}`)
+		default:
+			t.Errorf("unexpected cursor %q", r.URL.Query().Get("cursor"))
+		}
+	})
+	plans, err := c.ListPlans(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plans) != 3 || plans[0].ID != "a" || plans[2].ID != "c" {
+		t.Errorf("got %+v, want plans a, b, c", plans)
+	}
+}
+
+func TestListPlansStopsOnEndlessPaging(t *testing.T) {
+	c := newTestClient(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"plans":[{"id":"a"}],"meta":{"links":{"next":"again"}}}`)
+	})
+	if _, err := c.ListPlans(context.Background()); err == nil {
+		t.Fatal("expected an error when paging never ends")
+	}
+}
+
+func TestRetriesServerErrorsAndRateLimits(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "secret", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer secret" {
+			t.Errorf("Authorization = %q", got)
+		}
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusTooManyRequests)
+		case 2:
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			fmt.Fprint(w, `{"available_plans":["vc2-1c-2gb"],"available_vpc_only_plans":[]}`)
+		}
+	})
+	ids, err := c.ListAvailablePlans(context.Background(), "ewr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "vc2-1c-2gb" {
+		t.Errorf("got %v", ids)
+	}
+	if calls.Load() != 3 {
+		t.Errorf("made %d calls, want 3", calls.Load())
+	}
+}
+
+func TestGivesUpAfterRepeatedServerErrors(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	_, err := c.ListPlans(context.Background())
+	var apiErr *vultr.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("err = %v, want a 500 APIError", err)
+	}
+	if calls.Load() != 4 {
+		t.Errorf("made %d calls, want 4", calls.Load())
+	}
+}
+
+func TestDoesNotRetryClientErrors(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "", func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.EscapedPath() != "/regions/no%2Fsuch/availability" {
+			t.Errorf("region was not escaped: %s", r.URL.EscapedPath())
+		}
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"error":"Invalid region"}`)
+	})
+	_, err := c.ListAvailablePlans(context.Background(), "no/such")
+	var apiErr *vultr.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound || apiErr.Body == "" {
+		t.Fatalf("err = %v, want a 404 APIError with its body", err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("made %d calls, want 1", calls.Load())
+	}
+}
+
+func TestHonoursCancelledContext(t *testing.T) {
+	c := newTestClient(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.ListPlans(ctx); err == nil {
+		t.Fatal("expected an error from a cancelled context")
+	}
+}

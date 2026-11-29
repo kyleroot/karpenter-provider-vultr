@@ -1,0 +1,29 @@
+/*
+Copyright The karpenter-provider-vultr Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package vultr
+
+import "context"
+
+// API is the part of the Vultr API the provider uses. The real
+// implementation is Client; tests use the fake in pkg/fake.
+type API interface {
+	// ListPlans returns every compute plan, across all pages.
+	ListPlans(ctx context.Context) ([]Plan, error)
+	// ListAvailablePlans returns the ids of the plans that can currently be
+	// deployed in the region.
+	ListAvailablePlans(ctx context.Context, region string) ([]string, error)
+}

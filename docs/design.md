@@ -96,7 +96,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 
 1. **Project setup (done 2026-11-29).** Repository, `README.md`, Apache-2.0 `LICENSE` and this design document.
 2. **Scaffold (done 2026-11-29):** Go module, `VultrNodeClass` CRD, kwok-style wiring that compiles against core v1.15.1.
-3. **Fake API and catalogue**, with properties and the decoder fuzz test.
+3. **Fake API and catalogue (done 2026-11-29)**, with properties and the decoder fuzz test. The fake covers plans and availability so far; its node-pool half lands with milestone 4. The catalogue is not yet wired into `GetInstanceTypes`, which needs the NodeClass lookup from milestone 4.
 4. **VKE instance provider and CloudProvider**, with the state-machine properties.
 5. **Controllers and envtest:** NodeClass status and hash, orphan-pool garbage collection, catalogue refresh.
 6. **Helm charts and docs.**

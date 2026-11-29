@@ -2,7 +2,7 @@
 
 A [Karpenter](https://karpenter.sh) cloud provider for [Vultr Kubernetes Engine](https://www.vultr.com/kubernetes/) (VKE).
 
-**Status: early scaffold. The controller builds against Karpenter core v1.15.1, but it cannot launch nodes yet.**
+**Status: early development. The controller builds against Karpenter core v1.15.1 and the plan catalogue (eligibility, capacity estimates, regional pricing) is implemented and tested, but it cannot launch nodes yet.**
 
 This is a community project. It is not affiliated with or endorsed by Vultr.
 
@@ -27,6 +27,7 @@ Requires Go 1.26.10 or later.
 - `make generate` regenerates the CRD and deepcopy code.
 - `make build` builds the controller into `bin/`.
 - `make test` runs the unit and property tests.
+- `make fuzz` fuzzes the plans decoder for 30 seconds.
 
 ## Licence
 

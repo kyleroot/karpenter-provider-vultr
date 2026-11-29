@@ -1,6 +1,6 @@
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.20.1
 
-.PHONY: all generate build test vet verify
+.PHONY: all generate build test fuzz vet verify
 
 all: generate build test
 
@@ -16,6 +16,9 @@ vet:
 
 test: ## Run unit, property and integration tests
 	go test ./...
+
+fuzz: ## Fuzz the plans decoder for 30 seconds
+	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzDecodePlansPage -fuzztime 30s
 
 verify: generate vet ## Fail if generated files are out of date
 	git diff --exit-code -- pkg/apis
