@@ -1,0 +1,32 @@
+# A minimal setup: one VultrNodeClass and one NodePool that uses it.
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: default
+spec: {}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: default
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.ksroot.com
+        kind: VultrNodeClass
+        name: default
+      requirements:
+        # Vultr plan families to choose from.
+        - key: karpenter.ksroot.com/instance-family
+          operator: In
+          values: ["vc2", "vhp"]
+      # Replace nodes after 30 days.
+      expireAfter: 720h
+  # Never run more than this in total across the NodePool's nodes.
+  limits:
+    cpu: "64"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    # Vultr bills by the hour, so replacing nodes too eagerly costs money.
+    consolidateAfter: 10m

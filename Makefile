@@ -1,8 +1,10 @@
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.20.1
 SETUP_ENVTEST := go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
 ENVTEST_K8S_VERSION := 1.36.x
+HELM := go run helm.sh/helm/v3/cmd/helm@v3.19.0
+CHART := charts/karpenter-provider-vultr
 
-.PHONY: all generate build test test-unit fuzz vet verify
+.PHONY: all generate build test test-unit fuzz vet verify chart-crds chart-lint
 
 all: generate build test
 
@@ -25,5 +27,14 @@ test-unit: ## Run the tests that need no API server
 fuzz: ## Fuzz the plans decoder for 30 seconds
 	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzDecodePlansPage -fuzztime 30s
 
-verify: generate vet ## Fail if generated files are out of date
-	git diff --exit-code -- pkg/apis
+chart-crds: ## Copy the CRDs (core's and the provider's) into the Helm chart
+	cp "$$(go list -m -f '{{.Dir}}' sigs.k8s.io/karpenter)"/pkg/apis/crds/*.yaml $(CHART)/crds/
+	cp pkg/apis/crds/*.yaml $(CHART)/crds/
+	chmod u+w $(CHART)/crds/*.yaml
+
+chart-lint: ## Lint the Helm chart and render it once
+	$(HELM) lint $(CHART) --set vultr.clusterID=example --set vultr.apiKey.existingSecret=example
+	$(HELM) template karpenter $(CHART) --namespace karpenter --set vultr.clusterID=example --set vultr.apiKey.existingSecret=example > /dev/null
+
+verify: generate chart-crds vet chart-lint ## Fail if generated files are out of date
+	git diff --exit-code -- pkg/apis $(CHART)/crds

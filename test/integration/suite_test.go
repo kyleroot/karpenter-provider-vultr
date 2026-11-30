@@ -24,7 +24,9 @@ limitations under the License.
 package integration_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -34,8 +36,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/clock"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	coreapis "sigs.k8s.io/karpenter/pkg/apis"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	"sigs.k8s.io/karpenter/pkg/controllers/dynamicresources/deviceallocation"
@@ -128,9 +133,22 @@ var _ = BeforeEach(func() {
 })
 
 var _ = AfterEach(func() {
-	ExpectCleanedUp(ctx, env.Client)
+	cleanUp()
 	cluster.Reset()
 })
+
+// cleanUp removes every object a spec created. Core's helper does not know
+// about VultrNodeClasses, so those are removed here.
+func cleanUp() {
+	GinkgoHelper()
+	ExpectCleanedUp(ctx, env.Client)
+	Expect(env.Client.DeleteAllOf(ctx, &v1alpha1.VultrNodeClass{})).To(Succeed())
+	Eventually(func(g Gomega) {
+		list := &v1alpha1.VultrNodeClassList{}
+		g.Expect(env.Client.List(ctx, list)).To(Succeed())
+		g.Expect(list.Items).To(BeEmpty())
+	}).Should(Succeed())
+}
 
 func pod(cpu, memory string, nodeSelector map[string]string) *corev1.Pod {
 	return coretest.UnschedulablePod(coretest.PodOptions{
@@ -149,6 +167,51 @@ func poolPlans() []string {
 	}
 	return out
 }
+
+var _ = Describe("Published manifests", func() {
+	It("accepts the example NodeClass and NodePool as the API server validates them", func() {
+		// BeforeEach applied objects named "default" too; clear them first.
+		cleanUp()
+		data, err := os.ReadFile("../../examples/default.yaml")
+		Expect(err).ToNot(HaveOccurred())
+		decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
+		kinds := []string{}
+		for {
+			obj := &unstructured.Unstructured{}
+			if err := decoder.Decode(obj); err != nil {
+				Expect(err).To(Equal(io.EOF))
+				break
+			}
+			if obj.GetKind() == "" {
+				continue
+			}
+			Expect(env.Client.Create(ctx, obj)).To(Succeed(), "creating %s %s", obj.GetKind(), obj.GetName())
+			kinds = append(kinds, obj.GetKind())
+		}
+		Expect(kinds).To(ConsistOf("VultrNodeClass", "NodePool"))
+	})
+
+	It("accepts a NodeClass with every field set", func() {
+		tag, userData, vpcOnly, maxPods := "team-a", "#cloud-config\npackages: [htop]\n", true, int32(60)
+		full := &v1alpha1.VultrNodeClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "full"},
+			Spec: v1alpha1.VultrNodeClassSpec{
+				Tag: &tag, UserData: &userData, VPCOnly: &vpcOnly,
+				Kubelet: &v1alpha1.KubeletConfiguration{
+					MaxPods:        &maxPods,
+					KubeReserved:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")},
+					SystemReserved: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("200Mi")},
+					EvictionHard:   map[string]string{"memory.available": "5%"},
+				},
+			},
+		}
+		Expect(env.Client.Create(ctx, full)).To(Succeed())
+		stored := &v1alpha1.VultrNodeClass{}
+		Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(full), stored)).To(Succeed())
+		Expect(stored.Spec).To(Equal(full.Spec))
+		Expect(stored.Hash()).To(Equal(full.Hash()))
+	})
+})
 
 var _ = Describe("Provisioning", func() {
 	It("offers Karpenter only the eligible plans", func() {

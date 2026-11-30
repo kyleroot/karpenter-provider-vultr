@@ -2,7 +2,7 @@
 
 A [Karpenter](https://karpenter.sh) cloud provider for [Vultr Kubernetes Engine](https://www.vultr.com/kubernetes/) (VKE).
 
-**Status: early development, not yet run against a real cluster. Launching, finding and deleting nodes through VKE node pools, NodeClass validation, garbage collection of leaked pools and catalogue refresh are implemented, and tested against an in-memory fake of the Vultr API only. The Helm chart is still to come.**
+**Status: early development, not yet run against a real cluster. Launching, finding and deleting nodes through VKE node pools, NodeClass validation, garbage collection of leaked pools and catalogue refresh are implemented, and tested against an in-memory fake of the Vultr API only. There is a Helm chart, but no published container image or release.**
 
 This is a community project. It is not affiliated with or endorsed by Vultr.
 
@@ -16,9 +16,13 @@ Karpenter watches for pods that cannot be scheduled and launches nodes sized for
 
 VKE only accepts workers through node pools, so the provider works through them and does not create instances directly.
 
-## Design
+## Documentation
 
-See [docs/design.md](docs/design.md) for the design, milestones and open risks.
+- [docs/install.md](docs/install.md): installing, settings, labels and known limits.
+- [docs/design.md](docs/design.md): the design, milestones and open risks.
+- [examples/default.yaml](examples/default.yaml): a minimal VultrNodeClass and NodePool.
+
+The Helm chart in `charts/karpenter-provider-vultr` is adapted from the reference chart in [kubernetes-sigs/karpenter](https://github.com/kubernetes-sigs/karpenter) (Apache-2.0), and bundles that project's CRDs.
 
 ## Development
 

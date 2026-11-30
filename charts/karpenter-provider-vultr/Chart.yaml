@@ -1,0 +1,17 @@
+apiVersion: v2
+name: karpenter-provider-vultr
+description: Karpenter for Vultr Kubernetes Engine (VKE). A community project, not affiliated with Vultr.
+type: application
+version: 0.1.0
+appVersion: 0.1.0
+keywords:
+  - cluster
+  - node
+  - scheduler
+  - autoscaling
+  - lifecycle
+  - vultr
+home: https://github.com/kyleroot/karpenter-provider-vultr
+sources:
+  - https://github.com/kyleroot/karpenter-provider-vultr
+  - https://github.com/kubernetes-sigs/karpenter
