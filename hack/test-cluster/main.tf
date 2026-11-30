@@ -31,6 +31,6 @@ resource "local_sensitive_file" "kubeconfig" {
     base64decode(data.vultr_kubernetes_kubeconfig.test.kube_config),
     data.vultr_kubernetes_kubeconfig.test.kube_config,
   )
-  filename        = "${path.module}/kubeconfig"
+  filename        = coalesce(var.kubeconfig_path, "${path.module}/kubeconfig")
   file_permission = "0600"
 }

@@ -4,7 +4,7 @@ Terraform for a small VKE cluster to test the provider on, and to tear it down a
 
 **This spends money.** The control plane is free, but the system node and every node Karpenter launches bill by the hour until they are destroyed. With the defaults that is one `vc2-2c-4gb` node, a few cents an hour, plus whatever the test launches.
 
-This configuration validates against the Vultr provider but has not been applied yet.
+This configuration was last applied and destroyed on 2026-11-30. Destroying the cluster also removed its instances and its VPC.
 
 ## What it creates
 
@@ -36,7 +36,7 @@ kubectl get nodeclaims.karpenter.sh     # wait until none are left
 terraform destroy
 ```
 
-Then check the Vultr console for anything left behind. Terraform only knows about what it created. Load balancers and block storage volumes that workloads asked for are separate Vultr resources and keep billing until deleted. Whether deleting a cluster also removes node pools Karpenter created in it has not been confirmed yet: look for stray instances after the first teardown.
+Then check the Vultr console for anything left behind. Terraform only knows about what it created. Load balancers and block storage volumes that workloads asked for are separate Vultr resources and keep billing until deleted. Deleting a cluster while Karpenter-created pools still exist has not been tried: look for stray instances if you skip the first step.
 
 ## Settings
 
@@ -48,8 +48,18 @@ Then check the Vultr console for anything left behind. Terraform only knows abou
 | `system_plan` | `vc2-2c-4gb` | Plan of the system pool |
 | `system_nodes` | `1` | Nodes in the system pool |
 
+| `kubeconfig_path` | `./kubeconfig` | Where the kubeconfig is written |
+
 Override with `-var`, for example `terraform apply -var region=ams`.
 
 ## Files that must stay out of git
 
 `terraform.tfstate` and `kubeconfig` hold the cluster's admin credentials. Both are in this directory's `.gitignore`, along with `*.tfvars`.
+
+If this checkout is in a synced folder, keep them elsewhere:
+
+```sh
+S=~/.local/state/karpenter-test && mkdir -p "$S"
+terraform apply -state="$S/terraform.tfstate" -var kubeconfig_path="$S/kubeconfig"
+terraform destroy -state="$S/terraform.tfstate" -var kubeconfig_path="$S/kubeconfig"
+```

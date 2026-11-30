@@ -27,3 +27,9 @@ variable "system_nodes" {
   type        = number
   default     = 1
 }
+
+variable "kubeconfig_path" {
+  description = "Where to write the kubeconfig. Defaults to ./kubeconfig; set it to keep the credential out of a synced folder."
+  type        = string
+  default     = null
+}

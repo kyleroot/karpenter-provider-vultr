@@ -1,6 +1,6 @@
 # Installing
 
-**Nothing here has been run on a real VKE cluster yet, and no container image is published.** These are the intended steps; expect them to change after the first live test.
+**The chart has not been installed on a real VKE cluster yet, and no container image is published.** These are the intended steps; expect them to change after the first live test.
 
 ## Before you start
 
@@ -87,7 +87,8 @@ A pool whose NodeClaim has disappeared is deleted after about two minutes.
 
 ## Known limits
 
-- Not tested on a real cluster.
+- Tested once on a real cluster (2026-11-30); the chart itself has not been installed on one.
+- Give every NodePool the requirement `karpenter.sh/capacity-type In [on-demand]`. Without it, consolidation cannot replace nodes.
 - Out-of-stock plans are only detected from Vultr's availability listing, not from a failed launch.
 - No node repair and no in-place reboot.
 - Only x86 plans with local disks. GPU plans are off by default.

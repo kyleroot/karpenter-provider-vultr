@@ -9,7 +9,7 @@ Decisions so far (2026-11-29):
 - **Target:** managed VKE clusters, through node pools. Raw instances on self-managed clusters are out of scope for now.
 - **Audience:** public open source, Apache-2.0, at `github.com/kyleroot/karpenter-provider-vultr`.
 - **Testing:** property-based tests (`pgregory.net/rapid`) are required alongside unit tests; each feature lands with its properties.
-- **Test setup:** no Vultr account yet, so early work runs against a fake Vultr API.
+- **Test setup:** unit, property and integration tests run against a fake Vultr API; live tests use a throwaway cluster from `hack/test-cluster`.
 
 Research findings that shape the design:
 
@@ -100,22 +100,21 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 4. **VKE instance provider and CloudProvider (done 2026-11-29)**, with the state-machine properties. The catalogue is loaded once at start-up until the refresh controller of milestone 5 exists. Out-of-stock detection works against the fake only: the real API's error for it is unknown, so the client has no matcher yet.
 5. **Controllers and envtest (done 2026-11-29):** NodeClass status, orphan-pool garbage collection, catalogue refresh, and an integration suite (`test/integration`) that runs core's scheduler and provisioner against the provider. There is no hash controller: drift compares the hash recorded on the NodeClaim with one computed from the NodeClass directly. Not done: a finalizer that keeps a NodeClass from being deleted while NodeClaims use it.
 6. **Helm chart and docs (done 2026-11-29).** One chart, `charts/karpenter-provider-vultr`, adapted from core's reference chart, with the CRDs in its `crds/` directory; a separate CRD chart can follow if upgrades need it. `docs/install.md`, an example, and a `Dockerfile` that has not been built yet. The chart lints and renders but has not been installed anywhere.
-7. **Live spike (needs a Vultr account).** `hack/test-cluster` holds the Terraform that creates and destroys the test cluster. Measure on a real VKE cluster:
-   - maximum pools per cluster, and whether it can be raised;
-   - whether the create response includes the node id, and how long until it appears;
-   - whether node id = instance id = the providerID on the Node;
-   - pool-create to Node-Ready time for three plans, and pool delete time;
-   - whether VKE accepts `karpenter.sh/*` label and taint keys and re-applies them after removal;
-   - real capacity, allocatable and max pods;
-   - error bodies for an unavailable plan and for the pool cap;
-   - whether PVs carry node affinity, and whether VKE replaces NotReady nodes;
-   - whether a pool is listed immediately after it is created (the retry logic relies on it to avoid a second pool);
-   - the pool `status` values, in particular while a pool is being deleted (the code assumes `deleting`), and the exact JSON of the pool and cluster responses.
-
-   **Go:** cap of about 50 or more (or raisable), node id within about a minute, Ready in under about 5 minutes. **No-go on the cap** means switching to shared pools per plan or reconsidering raw instances.
+7. **Live spike (done 2026-11-30)** on VKE v1.36.6 in `ewr`, using `hack/test-cluster`. Verdict: **go**. Results:
+   - **Pool cap:** 60 pools in one cluster were accepted; the real limit is higher and still unknown.
+   - **Node id:** present in the create response, and equal to the instance id and to the Node's `vultr://` providerID.
+   - **Read after write:** a new pool is in the list immediately.
+   - **Time to Ready:** 2m37s (`vhf-1c-2gb`), 3m53s (`vc2-1c-2gb`), 7m16s (`vhp-2c-4gb-amd`); Karpenter-launched nodes registered in about 3 to 4 minutes.
+   - **Delete:** synchronous, 4 to 17 seconds, then the pool and instance are gone. No `deleting` status exists; a pool is `pending` or `active`. A `pending` pool cannot be deleted (403).
+   - **Labels and taints:** `karpenter.sh/*` keys are accepted, reach the Node (taints through the kubelet's register-with-taints), and are not restored after removal.
+   - **Kubelet:** 110 pods; kube-reserved and system-reserved are each 100m CPU and 100Mi memory on every plan size; no memory eviction threshold. Memory capacity is about 4.5% below the plan's nominal figure. The provider's estimates were too generous on CPU.
+   - **Errors:** too-small, unknown, out-of-region and out-of-stock plans all return 422 `Invalid NodePool plan`.
+   - **Nodes carry no zone label** from VKE, only region; Karpenter adds the zone from the NodeClaim.
+   - **End to end**, with the controller run from a workstation against the cluster: pending pods produced a pool of the chosen plan, the node registered and ran them, an empty node was removed, an underused node was replaced by a cheaper plan, and deleting the NodePool removed every pool. Nothing was left on the account after teardown.
+   - **Bugs found:** allocatable overestimated (#3), spot requested for consolidation replacements unless the NodePool says on-demand (#4), and the smaller items in #5 to #8. Checks not yet done are in #15.
 8. **Apply spike results, live e2e, first release.**
 
-Milestones 1 to 6 need no Vultr account. The spike is a small hourly cost (free control plane, a few small workers for an hour or two).
+The spike cost about $1.50. Open work is tracked in the repository's GitHub issues.
 
 ## Risks
 

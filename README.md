@@ -2,7 +2,7 @@
 
 A [Karpenter](https://karpenter.sh) cloud provider for [Vultr Kubernetes Engine](https://www.vultr.com/kubernetes/) (VKE).
 
-**Status: early development, not yet run against a real cluster. Launching, finding and deleting nodes through VKE node pools, NodeClass validation, garbage collection of leaked pools and catalogue refresh are implemented, and tested against an in-memory fake of the Vultr API only. There is a Helm chart, but no published container image or release.**
+**Status: early development. On 2026-11-30 it launched, consolidated and removed nodes on a real VKE cluster, with the controller run from a workstation. That test also found bugs that are not fixed yet (see the issues), and there is no published container image or release.**
 
 This is a community project. It is not affiliated with or endorsed by Vultr.
 
