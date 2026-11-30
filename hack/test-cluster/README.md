@@ -38,6 +38,20 @@ terraform destroy
 
 Then check the Vultr console for anything left behind. Terraform only knows about what it created. Load balancers and block storage volumes that workloads asked for are separate Vultr resources and keep billing until deleted. Deleting a cluster while Karpenter-created pools still exist has not been tried: look for stray instances if you skip the first step.
 
+## If something is left behind
+
+`hack/cleanup-account.py` lists what tests left in the account, and deletes it when asked:
+
+```sh
+export VULTR_API_KEY=...
+hack/cleanup-account.py            # list test clusters (label starting "karpenter-test")
+hack/cleanup-account.py --delete   # delete them, with their node pools, load balancers and volumes
+```
+
+For an account used only for testing, `--everything` also covers every instance, load balancer, volume and VPC. It refuses to run unless `VULTR_TEST_ACCOUNT_EMAIL` matches the account the key belongs to, so that it cannot empty the wrong account.
+
+The listing has been run against a real account. The delete path has not been exercised yet.
+
 ## Settings
 
 | Variable | Default | Meaning |
