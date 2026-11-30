@@ -1,0 +1,7 @@
+# Terraform state holds the cluster's admin credentials. Never commit it.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+kubeconfig
