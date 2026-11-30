@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -49,6 +50,16 @@ type APIError struct {
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("vultr api: status %d: %s", e.StatusCode, e.Body)
+}
+
+// Is lets errors.Is recognise the responses that have a meaning of their
+// own, such as ErrPlanUnavailable.
+func (e *APIError) Is(target error) bool {
+	switch target {
+	case ErrPlanUnavailable:
+		return e.StatusCode == http.StatusUnprocessableEntity && strings.Contains(e.Body, invalidPlanMessage)
+	}
+	return false
 }
 
 // Client talks to the Vultr API over HTTP. It limits its own request rate

@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
@@ -147,4 +149,40 @@ func TestHonoursCancelledContext(t *testing.T) {
 	if _, err := c.ListPlans(ctx); err == nil {
 		t.Fatal("expected an error from a cancelled context")
 	}
+}
+
+// The body is what the live API returned for an out-of-stock plan.
+func TestCreateNodePoolReportsAnUnavailablePlan(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "", func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		fmt.Fprint(w, `{"error":"Invalid NodePool plan","status":422}`)
+	})
+	_, err := c.CreateNodePool(context.Background(), "cluster", vultr.NodePoolCreate{Plan: "vc2-16c-64gb", NodeQuantity: 1})
+	if !vultr.IsPlanUnavailable(err) {
+		t.Fatalf("err = %v, want it to report an unavailable plan", err)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("made %d calls, want 1", calls.Load())
+	}
+}
+
+// Property: only a 422 that names the plan counts as an unavailable plan.
+func TestOnlyInvalidPlanResponsesAreUnavailablePlans(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		status := rapid.SampledFrom([]int{400, 401, 403, 404, 422, 429, 500, 503}).Draw(t, "status")
+		body := rapid.SampledFrom([]string{
+			`{"error":"Invalid NodePool plan","status":422}`,
+			`{"error":"Invalid NodePool label","status":422}`,
+			`{"error":"VKE request error: Cannot close Node Pool until it is active.","status":403}`,
+			`{"error":"Nodepool not found.","status":404}`,
+			``,
+		}).Draw(t, "body")
+		err := fmt.Errorf("creating: %w", &vultr.APIError{StatusCode: status, Body: body})
+		want := status == 422 && body == `{"error":"Invalid NodePool plan","status":422}`
+		if got := vultr.IsPlanUnavailable(err); got != want {
+			t.Fatalf("IsPlanUnavailable(%d, %q) = %v, want %v", status, body, got, want)
+		}
+	})
 }

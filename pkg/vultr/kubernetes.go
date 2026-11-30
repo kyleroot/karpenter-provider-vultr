@@ -90,13 +90,16 @@ type NodePoolCreate struct {
 	UserData string `json:"user_data,omitempty"`
 }
 
-// ErrPlanUnavailable reports that a pool could not be created because the
-// plan is out of stock in the region.
+// ErrPlanUnavailable reports that a pool could not be created because VKE
+// will not launch the plan in the cluster's region.
 //
-// The real API's response for this case is not documented, so Client never
-// returns it yet: only the fake does. A matcher for the real response is to
-// be added once it has been observed on a live cluster.
+// The API answers 422 "Invalid NodePool plan" for a plan that is out of
+// stock in the region, and gives the same answer for a plan that is too
+// small for VKE, not offered in the region or unknown (observed 2026-11-30).
+// All of them mean the same to the caller: choose another plan.
 var ErrPlanUnavailable = errors.New("plan is not available in the region")
+
+const invalidPlanMessage = "Invalid NodePool plan"
 
 // IsPlanUnavailable reports whether err means the plan is out of stock.
 func IsPlanUnavailable(err error) bool {
