@@ -130,7 +130,7 @@ func TestDefaultsLeaveRoomForPods(t *testing.T) {
 		p := genEligiblePlan(o).Draw(t, "plan")
 		it := instancetype.NewInstanceType(p, true, nil, o)
 		allocatable := it.Allocatable()
-		if cpu := allocatable.Cpu().MilliValue(); cpu < int64(p.VCPUCount)*900 {
+		if cpu := allocatable.Cpu().MilliValue(); cpu < int64(p.VCPUCount)*1000-200 {
 			t.Fatalf("only %dm CPU allocatable on %d vCPUs", cpu, p.VCPUCount)
 		}
 		capacity := it.Capacity.Memory().Value()
@@ -216,29 +216,55 @@ func TestDefaultPlanTypesExcludeUnverifiedFamilies(t *testing.T) {
 	}
 }
 
-// Property: the default reservations never exceed capacity and never shrink
-// as the node grows.
-func TestKubeReservedMonotone(t *testing.T) {
+// Property: with default settings every plan holds back exactly what VKE's
+// kubelet does: 200m CPU and 200Mi memory, and nothing else.
+func TestDefaultReservationsAreFlat(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		a := rapid.Int64Range(0, 1<<42).Draw(t, "a")
-		b := rapid.Int64Range(a, 1<<42).Draw(t, "b")
-		ra, rb := instancetype.KubeReservedMemoryBytes(a), instancetype.KubeReservedMemoryBytes(b)
-		if ra < 0 || ra > a {
-			t.Fatalf("memory reservation %d outside [0, %d]", ra, a)
+		o := genOptions().Draw(t, "options")
+		p := genEligiblePlan(o).Draw(t, "plan")
+		it := instancetype.NewInstanceType(p, true, nil, o)
+		allocatable := it.Allocatable()
+		if got, want := allocatable.Cpu().MilliValue(), int64(p.VCPUCount)*1000-200; got != want {
+			t.Fatalf("allocatable cpu = %dm, want %dm", got, want)
 		}
-		if ra > rb {
-			t.Fatalf("memory reservation shrank: f(%d)=%d > f(%d)=%d", a, ra, b, rb)
+		if got, want := allocatable.Memory().Value(), it.Capacity.Memory().Value()-200<<20; got != want {
+			t.Fatalf("allocatable memory = %d, want %d", got, want)
 		}
-		ca := rapid.Int64Range(0, 1_000_000).Draw(t, "cpu a")
-		cb := rapid.Int64Range(ca, 1_000_000).Draw(t, "cpu b")
-		rca, rcb := instancetype.KubeReservedCPUMillis(ca), instancetype.KubeReservedCPUMillis(cb)
-		if rca < 0 || rca > ca {
-			t.Fatalf("cpu reservation %d outside [0, %d]", rca, ca)
-		}
-		if rca > rcb {
-			t.Fatalf("cpu reservation shrank: f(%d)=%d > f(%d)=%d", ca, rca, cb, rcb)
+		for _, name := range []corev1.ResourceName{corev1.ResourceEphemeralStorage, corev1.ResourcePods} {
+			if a, c := allocatable[name], it.Capacity[name]; a.Cmp(c) != 0 {
+				t.Fatalf("allocatable %s = %s, want capacity %s", name, a.String(), c.String())
+			}
 		}
 	})
+}
+
+// The estimates must never promise more than real nodes offer: a pod that
+// Karpenter believes fits would stay pending and trigger another node. The
+// figures are what nodes reported on VKE v1.36.6 in ewr on 2026-11-30.
+func TestEstimatesDoNotExceedMeasuredNodes(t *testing.T) {
+	o := instancetype.Options{Region: "ewr"}.WithDefaults()
+	for _, m := range []struct {
+		plan                   vultr.Plan
+		cpuMillis, memKi, stKi int64
+	}{
+		{vultr.Plan{ID: "vc2-1c-2gb", VCPUCount: 1, RAM: 2048, Disk: 55}, 800, 1804244, 53486060},
+		{vultr.Plan{ID: "vhf-1c-2gb", VCPUCount: 1, RAM: 2048, Disk: 64}, 800, 1804244, 62336588},
+		{vultr.Plan{ID: "vc2-2c-4gb", VCPUCount: 2, RAM: 4096, Disk: 80}, 1800, 3798852, 78067612},
+		{vultr.Plan{ID: "vhp-2c-4gb-amd", VCPUCount: 2, RAM: 4096, Disk: 100}, 1800, 3798860, 97732204},
+	} {
+		allocatable := instancetype.NewInstanceType(m.plan, true, nil, o).Allocatable()
+		if got := allocatable.Cpu().MilliValue(); got != m.cpuMillis {
+			t.Errorf("%s: cpu %dm, measured %dm", m.plan.ID, got, m.cpuMillis)
+		}
+		mem, measured := allocatable.Memory().Value(), m.memKi<<10
+		if mem > measured || mem < measured*95/100 {
+			t.Errorf("%s: memory %d, want within 5%% below the measured %d", m.plan.ID, mem, measured)
+		}
+		st, measuredSt := allocatable.StorageEphemeral().Value(), m.stKi<<10
+		if st > measuredSt || st < measuredSt*95/100 {
+			t.Errorf("%s: storage %d, want within 5%% below the measured %d", m.plan.ID, st, measuredSt)
+		}
+	}
 }
 
 // Property: a plan with more memory never has less allocatable memory.
@@ -256,27 +282,6 @@ func TestAllocatableMemoryMonotone(t *testing.T) {
 			t.Fatalf("%d MiB allocates %d bytes but %d MiB allocates only %d", small.RAM, ma, big.RAM, mb)
 		}
 	})
-}
-
-func TestKubeReservedKnownValues(t *testing.T) {
-	const gi = int64(1) << 30
-	for _, tc := range []struct{ capacity, want int64 }{
-		{gi / 2, 255 << 20},
-		{4 * gi, gi},
-		{8 * gi, gi + 4*gi/5},
-		{16 * gi, gi + 4*gi/5 + 8*gi/10},
-	} {
-		got := instancetype.KubeReservedMemoryBytes(tc.capacity)
-		// Integer division per tier may lose a few bytes.
-		if diff := tc.want - got; diff < 0 || diff > 1024 {
-			t.Errorf("KubeReservedMemoryBytes(%d) = %d, want about %d", tc.capacity, got, tc.want)
-		}
-	}
-	for capacity, want := range map[int64]int64{1000: 60, 2000: 70, 4000: 80, 8000: 90} {
-		if got := instancetype.KubeReservedCPUMillis(capacity); got != want {
-			t.Errorf("KubeReservedCPUMillis(%d) = %d, want %d", capacity, got, want)
-		}
-	}
 }
 
 func TestExplicitKubeletSettingsWin(t *testing.T) {

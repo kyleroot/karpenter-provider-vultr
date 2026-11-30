@@ -39,7 +39,6 @@ import (
 
 const (
 	mebibyte = int64(1) << 20
-	gibibyte = int64(1) << 30
 
 	// MinVCPU and MinRAMMiB are the smallest plan VKE accepts as a worker.
 	MinVCPU   = 1
@@ -48,12 +47,19 @@ const (
 	// DefaultMaxPods is the kubelet's default pod limit.
 	DefaultMaxPods = 110
 	// DefaultVMMemoryOverheadPercent is the share of a plan's advertised
-	// memory assumed to be unavailable to the operating system. It is an
-	// estimate until measured on real VKE nodes.
-	DefaultVMMemoryOverheadPercent = 0.075
+	// memory assumed to be unavailable to the operating system. Nodes
+	// measured on VKE v1.36 lacked 4.2% (2 GB plans) and 4.5% (4 GB plans).
+	DefaultVMMemoryOverheadPercent = 0.05
 
-	defaultMemoryEvictionBytes  = 100 * mebibyte
-	defaultStorageEvictionRatio = 0.10
+	// VKE runs every kubelet, whatever the plan size, with kube-reserved and
+	// system-reserved of 100m CPU and 100Mi memory each, and with no memory
+	// or disk eviction threshold (measured on VKE v1.36).
+	defaultReservedCPUMillis   = 100
+	defaultReservedMemoryBytes = 100 * mebibyte
+
+	// storageRatio is the share of a plan's advertised disk that a node
+	// reports as ephemeral storage. Measured nodes reported 99.6% or more.
+	storageRatio = 0.97
 
 	localStorage = "local_storage"
 
@@ -157,7 +163,7 @@ func Capacity(p vultr.Plan, kubelet *v1alpha1.KubeletConfiguration, o Options) c
 	capacity := corev1.ResourceList{
 		corev1.ResourceCPU:              *resource.NewQuantity(int64(p.VCPUCount), resource.DecimalSI),
 		corev1.ResourceMemory:           *resource.NewQuantity(ramBytes-vmOverhead, resource.BinarySI),
-		corev1.ResourceEphemeralStorage: *resource.NewScaledQuantity(int64(p.Disk), resource.Giga),
+		corev1.ResourceEphemeralStorage: *resource.NewQuantity(int64(float64(p.Disk)*storageRatio*1e9), resource.DecimalSI),
 		corev1.ResourcePods:             *resource.NewQuantity(maxPods, resource.DecimalSI),
 	}
 	if p.GPUCount > 0 && strings.EqualFold(p.GPUBrand, "nvidia") {
@@ -166,22 +172,13 @@ func Capacity(p vultr.Plan, kubelet *v1alpha1.KubeletConfiguration, o Options) c
 	return capacity
 }
 
-// Overhead estimates what the kubelet holds back from pods. Explicit values
-// in the NodeClass win over the defaults. Each part is capped so that the
+// Overhead estimates what the kubelet holds back from pods. The defaults are
+// what VKE configures; explicit values in the NodeClass win over them. Each part is capped so that the
 // total never exceeds capacity: Karpenter does not clamp allocatable at zero.
 func Overhead(capacity corev1.ResourceList, kubelet *v1alpha1.KubeletConfiguration) *cloudprovider.InstanceTypeOverhead {
-	cpuMillis := capacity.Cpu().MilliValue()
-	memBytes := capacity.Memory().Value()
-
-	kubeReserved := corev1.ResourceList{
-		corev1.ResourceCPU:    *resource.NewMilliQuantity(KubeReservedCPUMillis(cpuMillis), resource.DecimalSI),
-		corev1.ResourceMemory: *resource.NewQuantity(KubeReservedMemoryBytes(memBytes), resource.BinarySI),
-	}
-	systemReserved := corev1.ResourceList{}
-	eviction := corev1.ResourceList{
-		corev1.ResourceMemory:           *resource.NewQuantity(defaultMemoryEvictionBytes, resource.BinarySI),
-		corev1.ResourceEphemeralStorage: ratioOf(capacity[corev1.ResourceEphemeralStorage], defaultStorageEvictionRatio),
-	}
+	kubeReserved := defaultReserved()
+	systemReserved := defaultReserved()
+	eviction := corev1.ResourceList{}
 	if kubelet != nil {
 		for name, q := range kubelet.KubeReserved {
 			kubeReserved[name] = q.DeepCopy()
@@ -229,49 +226,11 @@ func takeFrom(remaining, want corev1.ResourceList) corev1.ResourceList {
 	return out
 }
 
-// KubeReservedCPUMillis is the default CPU reservation for a node with the
-// given CPU capacity: 6% of the first core, 1% of the second, 0.5% of the
-// next two and 0.25% of the rest. This is the tiered formula GKE publishes
-// and other providers reuse; VKE's real values are not documented.
-func KubeReservedCPUMillis(capacityMillis int64) int64 {
-	tiers := []struct {
-		upto  int64
-		ratio float64
-	}{{1000, 0.06}, {2000, 0.01}, {4000, 0.005}, {math.MaxInt64, 0.0025}}
-	var reserved float64
-	prev := int64(0)
-	for _, t := range tiers {
-		if capacityMillis <= prev {
-			break
-		}
-		reserved += float64(min(capacityMillis, t.upto)-prev) * t.ratio
-		prev = t.upto
+func defaultReserved() corev1.ResourceList {
+	return corev1.ResourceList{
+		corev1.ResourceCPU:    *resource.NewMilliQuantity(defaultReservedCPUMillis, resource.DecimalSI),
+		corev1.ResourceMemory: *resource.NewQuantity(defaultReservedMemoryBytes, resource.BinarySI),
 	}
-	return int64(math.Ceil(reserved))
-}
-
-// KubeReservedMemoryBytes is the default memory reservation for a node with
-// the given memory capacity: 255Mi below 1Gi, otherwise 25% of the first
-// 4Gi, 20% of the next 4Gi, 10% of the next 8Gi, 6% of the next 112Gi and 2%
-// of the rest.
-func KubeReservedMemoryBytes(capacityBytes int64) int64 {
-	if capacityBytes < gibibyte {
-		return min(255*mebibyte, max(capacityBytes, 0))
-	}
-	tiers := []struct {
-		upto     int64
-		per100of int64
-	}{{4 * gibibyte, 25}, {8 * gibibyte, 20}, {16 * gibibyte, 10}, {128 * gibibyte, 6}, {math.MaxInt64, 2}}
-	var reserved int64
-	prev := int64(0)
-	for _, t := range tiers {
-		if capacityBytes <= prev {
-			break
-		}
-		reserved += (min(capacityBytes, t.upto) - prev) / 100 * t.per100of
-		prev = t.upto
-	}
-	return reserved
 }
 
 // evictionQuantity parses a kubelet eviction threshold, which is either a

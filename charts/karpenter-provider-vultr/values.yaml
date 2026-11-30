@@ -191,6 +191,6 @@ vultr:
   # Leave empty for the defaults (vc2, vhf, vhp, voc).
   allowedPlanTypes: ""
   # -- Share of a plan's advertised memory, from 0 up to 1, assumed unavailable to the
-  # operating system. Leave empty for the default (0.075).
+  # operating system. Leave empty for the default (0.05).
   vmMemoryOverheadPercent: ""
 
