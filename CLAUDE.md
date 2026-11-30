@@ -1,6 +1,6 @@
 # karpenter-provider-vultr
 
-A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 2026-11-29. **Meant to be public** (Apache-2.0, `github.com/kyleroot/karpenter-provider-vultr`): no private data in any tracked file, including this one.
+A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 2026-11-29. **Meant to be a full open-source project on GitHub** (Apache-2.0, `github.com/kyleroot/karpenter-provider-vultr`; GitHub-native, not mirrored from sourcehut; code todos in its GitHub Issues once Kyle OKs opening them): no private data in any tracked file, including this one.
 
 ## Start with
 - `docs/design.md`: the approved design, milestones, live-spike checklist and risks. Keep it current when a decision changes.
