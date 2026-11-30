@@ -28,7 +28,7 @@ No test below the last row needs a Vultr account or costs anything.
 | Property tests | Beside each package, using [rapid](https://pgregory.net/rapid) | Rules that must hold for any input: allocatable never exceeds capacity; the cheapest plan that fits is the one launched; taints reach the pool exactly once |
 | State-machine properties | `pkg/providers/instance/vke`, `pkg/controllers/garbagecollection` | Random sequences of create, delete, crash, lost response and API failure against the fake Vultr API. They check that a NodeClaim never has two nodes, that no pool outlives its NodeClaim, and that pools Karpenter does not own are never touched. |
 | Fuzzing | `pkg/vultr` | The decoder for Vultr's plan list |
-| Integration | `test/integration` | Karpenter's real scheduler and controllers, with this provider, against a local Kubernetes API server and the fake Vultr API |
+| Integration | `test/integration` | Karpenter's real scheduler, consolidation, drift, expiry and garbage collection, with this provider, against a local Kubernetes API server and the fake Vultr API. CI runs it on every Kubernetes minor VKE offers. |
 | Live | `hack/test-cluster` | A real VKE cluster, created and destroyed with Terraform |
 
 **Every new feature lands with property tests**, not only examples. When a property fails, rapid prints the smallest sequence that breaks it.

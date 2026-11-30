@@ -1,0 +1,475 @@
+/*
+Copyright The karpenter-provider-vultr Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+package integration_test
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
+	corecloudprovider "sigs.k8s.io/karpenter/pkg/cloudprovider"
+	"sigs.k8s.io/karpenter/pkg/controllers/disruption"
+	"sigs.k8s.io/karpenter/pkg/controllers/dynamicresources/deviceallocation"
+	nodeclaimdisruption "sigs.k8s.io/karpenter/pkg/controllers/nodeclaim/disruption"
+	"sigs.k8s.io/karpenter/pkg/controllers/nodeclaim/expiration"
+	nodeclaimgc "sigs.k8s.io/karpenter/pkg/controllers/nodeclaim/garbagecollection"
+	nodeclaimlifecycle "sigs.k8s.io/karpenter/pkg/controllers/nodeclaim/lifecycle"
+	"sigs.k8s.io/karpenter/pkg/controllers/provisioning"
+	"sigs.k8s.io/karpenter/pkg/controllers/state/informer"
+	"sigs.k8s.io/karpenter/pkg/state/cost"
+	"sigs.k8s.io/karpenter/pkg/state/nodepoolhealth"
+	"sigs.k8s.io/karpenter/pkg/state/virtualpods"
+	coretest "sigs.k8s.io/karpenter/pkg/test"
+	. "sigs.k8s.io/karpenter/pkg/test/expectations"
+
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
+)
+
+// nopValidator accepts every disruption command at once. Core's own
+// validator waits out a real-time delay first, to see whether pods churn.
+type nopValidator struct{}
+
+func (nopValidator) Validate(_ context.Context, cmd disruption.Command, _ time.Duration) (disruption.Command, error) {
+	return cmd, nil
+}
+
+var (
+	recorder            *coretest.EventRecorder
+	nodeState           *informer.NodeController
+	nodeClaimState      *informer.NodeClaimController
+	podState            *informer.PodController
+	queue               *disruption.Queue
+	disruptionCtrl      *disruption.Controller
+	nodeClaimDisruption *nodeclaimdisruption.Controller
+)
+
+func onDemand() karpv1.NodeSelectorRequirementWithMinValues {
+	return karpv1.NodeSelectorRequirementWithMinValues{Key: karpv1.CapacityTypeLabelKey, Operator: corev1.NodeSelectorOpIn, Values: []string{karpv1.CapacityTypeOnDemand}}
+}
+
+func instanceType(names ...string) karpv1.NodeSelectorRequirementWithMinValues {
+	return karpv1.NodeSelectorRequirementWithMinValues{Key: corev1.LabelInstanceTypeStable, Operator: corev1.NodeSelectorOpIn, Values: names}
+}
+
+// setUpDisruption builds core's disruption machinery around the provider, as
+// core's own disruption suite does around its fake provider.
+func setUpDisruption() {
+	GinkgoHelper()
+	recorder = coretest.NewEventRecorder()
+	prov = provisioning.NewProvisioner(env.Client, recorder, cloudProvider, cluster, env.Clock,
+		deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))
+	clusterCost := cost.NewClusterCost(ctx, cloudProvider, env.Client)
+	ExpectSingletonReconciled(ctx, informer.NewPricingController(env.Client, cloudProvider, clusterCost))
+	nodeState = informer.NewNodeController(env.Client, cluster)
+	nodeClaimState = informer.NewNodeClaimController(env.Client, cloudProvider, cluster, clusterCost)
+	podState = informer.NewPodController(env.Client, cluster)
+	queue = disruption.NewQueue(env.Client, recorder, cluster, env.Clock, prov)
+	consolidation := disruption.MakeConsolidation(env.Clock, cluster, env.Client, prov, cloudProvider, recorder, queue)
+	disruptionCtrl = disruption.NewController(ctx, env.Clock, env.Client, prov, cloudProvider, recorder, cluster, queue, clusterCost,
+		disruption.WithMethods(
+			disruption.NewStaticDrift(cluster, prov, cloudProvider, recorder),
+			disruption.NewDrift(env.Client, cluster, prov, recorder, env.Clock),
+			disruption.NewEmptiness(consolidation, disruption.WithValidator(nopValidator{})),
+			disruption.NewMultiNodeConsolidation(consolidation, disruption.WithValidator(nopValidator{})),
+			disruption.NewSingleNodeConsolidation(consolidation, disruption.WithValidator(nopValidator{})),
+		))
+	nodeClaimDisruption = nodeclaimdisruption.NewController(env.Clock, env.Client, cloudProvider)
+	env.Clock.SetTime(time.Now())
+	cluster.MarkUnconsolidated()
+
+	nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{onDemand()}
+	nodePool.Spec.Disruption.ConsolidationPolicy = karpv1.ConsolidationPolicyWhenEmptyOrUnderutilized
+	nodePool.Spec.Disruption.ConsolidateAfter = karpv1.MustParseNillableDuration("0s")
+	ExpectApplied(ctx, env.Client, nodePool)
+}
+
+// launch provisions a node for the pod and returns its NodeClaim and Node.
+func launch(p *corev1.Pod) (*karpv1.NodeClaim, *corev1.Node) {
+	GinkgoHelper()
+	ExpectApplied(ctx, env.Client, p)
+	ExpectProvisioned(ctx, env.Client, cluster, cloudProvider, prov, p)
+	node := ExpectScheduled(ctx, env.Client, p)
+	for _, nc := range ExpectNodeClaims(ctx, env.Client) {
+		if nc.Status.ProviderID == node.Spec.ProviderID {
+			return nc, node
+		}
+	}
+	Fail("no NodeClaim for node " + node.Name)
+	return nil, nil
+}
+
+// settle marks every node and NodeClaim initialized and consolidatable, and
+// brings cluster state up to date, standing in for the kubelet and for the
+// controllers this suite does not run.
+func settle() {
+	GinkgoHelper()
+	nodeClaims := ExpectNodeClaims(ctx, env.Client)
+	for _, nc := range nodeClaims {
+		nc.StatusConditions().SetTrue(karpv1.ConditionTypeConsolidatable)
+		ExpectApplied(ctx, env.Client, nc)
+	}
+	ExpectMakeNodesAndNodeClaimsInitializedAndStateUpdated(ctx, env.Client, env.Clock, nodeState, nodeClaimState, ExpectNodes(ctx, env.Client), nodeClaims)
+}
+
+// removePod deletes a pod and tells cluster state.
+func removePod(p *corev1.Pod) {
+	GinkgoHelper()
+	ExpectDeleted(ctx, env.Client, p)
+	ExpectReconcileSucceeded(ctx, podState, client.ObjectKeyFromObject(p))
+}
+
+// disrupt runs one pass of the disruption controller and returns the one
+// command it queued, or nil if it queued none.
+func disrupt() *disruption.Command {
+	GinkgoHelper()
+	ExpectSingletonReconciled(ctx, disruptionCtrl)
+	cmds := queue.GetCommands()
+	if len(cmds) == 0 {
+		return nil
+	}
+	Expect(cmds).To(HaveLen(1))
+	return cmds[0]
+}
+
+// carryOut launches a command's replacements through the provider, lets the
+// queue delete the candidates, and finishes their termination.
+func carryOut(cmd *disruption.Command) {
+	GinkgoHelper()
+	for _, replacement := range cmd.Replacements {
+		nc := &karpv1.NodeClaim{}
+		Expect(env.Client.Get(ctx, client.ObjectKey{Name: replacement.Name}, nc)).To(Succeed())
+		nc, node := ExpectNodeClaimDeployedAndStateUpdated(ctx, env.Client, cluster, cloudProvider, nc)
+		ExpectMakeNodeClaimsInitialized(ctx, env.Client, env.Clock, nc)
+		ExpectMakeNodesInitialized(ctx, env.Client, env.Clock, node)
+	}
+	for _, candidate := range cmd.Candidates {
+		ExpectObjectReconciled(ctx, env.Client, queue, candidate.NodeClaim)
+		terminate(candidate.NodeClaim)
+	}
+}
+
+// terminate does what core's termination does to a NodeClaim that has been
+// deleted: asks the provider to delete the instance until it reports it
+// gone, then lets the NodeClaim and its Node go.
+func terminate(nodeClaim *karpv1.NodeClaim) {
+	GinkgoHelper()
+	// Without core's lifecycle controller the NodeClaim has no finalizer,
+	// so it may be gone already; otherwise it must at least be deleting.
+	stored := &karpv1.NodeClaim{}
+	err := env.Client.Get(ctx, client.ObjectKeyFromObject(nodeClaim), stored)
+	if apierrors.IsNotFound(err) {
+		stored = nodeClaim
+	} else {
+		Expect(err).ToNot(HaveOccurred())
+		Expect(stored.DeletionTimestamp.IsZero()).To(BeFalse(), "NodeClaim %s was not deleted", stored.Name)
+	}
+	Eventually(func() bool {
+		return corecloudprovider.IsNodeClaimNotFoundError(cloudProvider.Delete(ctx, stored))
+	}).Should(BeTrue())
+	ExpectNodeClaimsCascadeDeletion(ctx, env.Client, stored)
+	ExpectNotFound(ctx, env.Client, stored)
+}
+
+var _ = Describe("Consolidation", func() {
+	BeforeEach(setUpDisruption)
+
+	It("removes a node once it is empty, and its node pool with it", func() {
+		p := pod("1", "1Gi", nil)
+		launch(p)
+		Expect(api.Pools()).To(HaveLen(1))
+		removePod(p)
+		settle()
+
+		cmd := disrupt()
+		Expect(cmd).ToNot(BeNil())
+		Expect(cmd.Replacements).To(BeEmpty())
+		carryOut(cmd)
+		Expect(api.Pools()).To(BeEmpty())
+		Expect(ExpectNodeClaims(ctx, env.Client)).To(BeEmpty())
+	})
+
+	It("replaces an underused node with a cheaper plan", func() {
+		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{onDemand(), instanceType("vc2-4c-8gb")}
+		ExpectApplied(ctx, env.Client, nodePool)
+		launch(pod("500m", "512Mi", nil))
+		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+
+		// Every plan is allowed again, so a smaller one would do.
+		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{onDemand()}
+		ExpectApplied(ctx, env.Client, nodePool)
+		settle()
+
+		cmd := disrupt()
+		Expect(cmd).ToNot(BeNil())
+		Expect(cmd.Replacements).To(HaveLen(1))
+		carryOut(cmd)
+		Expect(poolPlans()).To(Equal([]string{"vc2-2c-4gb"}))
+		Expect(ExpectNodeClaims(ctx, env.Client)).To(HaveLen(1))
+	})
+
+	It("leaves a node alone when no cheaper plan would hold its pods", func() {
+		launch(pod("1", "1Gi", nil))
+		Expect(poolPlans()).To(Equal([]string{"vc2-2c-4gb"}))
+		settle()
+		Expect(disrupt()).To(BeNil())
+		Expect(api.Pools()).To(HaveLen(1))
+	})
+
+	// Why every NodePool on Vultr needs the on-demand requirement: without
+	// it core narrows the replacement to spot, which no Vultr plan offers.
+	It("cannot replace a node when the NodePool does not require on-demand", func() {
+		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{instanceType("vc2-4c-8gb")}
+		ExpectApplied(ctx, env.Client, nodePool)
+		launch(pod("500m", "512Mi", nil))
+		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{karpv1.ArchitectureAmd64}}}
+		ExpectApplied(ctx, env.Client, nodePool)
+		settle()
+
+		cmd := disrupt()
+		Expect(cmd).ToNot(BeNil())
+		Expect(cmd.Replacements).To(HaveLen(1))
+		replacement := &karpv1.NodeClaim{}
+		Expect(env.Client.Get(ctx, client.ObjectKey{Name: cmd.Replacements[0].Name}, replacement)).To(Succeed())
+		_, err := cloudProvider.Create(ctx, replacement)
+		Expect(corecloudprovider.IsInsufficientCapacityError(err)).To(BeTrue(), "Create returned %v", err)
+		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+	})
+})
+
+var _ = Describe("Drift", func() {
+	BeforeEach(setUpDisruption)
+
+	drifted := func(nc *karpv1.NodeClaim) (bool, string) {
+		GinkgoHelper()
+		ExpectObjectReconciled(ctx, env.Client, nodeClaimDisruption, nc)
+		stored := &karpv1.NodeClaim{}
+		Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		cond := stored.StatusConditions().Get(karpv1.ConditionTypeDrifted)
+		if cond == nil {
+			return false, ""
+		}
+		return cond.IsTrue(), cond.Reason
+	}
+
+	It("does not report drift when nothing has changed", func() {
+		nc, _ := launch(pod("1", "1Gi", nil))
+		settle()
+		isDrifted, _ := drifted(nc)
+		Expect(isDrifted).To(BeFalse())
+		Expect(disrupt()).To(BeNil())
+	})
+
+	It("replaces a node after its VultrNodeClass changes", func() {
+		nc, _ := launch(pod("1", "1Gi", nil))
+		tag := "team-b"
+		nodeClass.Spec.Tag = &tag
+		ExpectApplied(ctx, env.Client, nodeClass)
+
+		isDrifted, reason := drifted(nc)
+		Expect(isDrifted).To(BeTrue())
+		Expect(reason).To(Equal(string(cloudprovider.NodeClassDrift)))
+		settle()
+
+		cmd := disrupt()
+		Expect(cmd).ToNot(BeNil())
+		Expect(cmd.Replacements).To(HaveLen(1))
+		carryOut(cmd)
+		Expect(api.Pools()).To(HaveLen(1))
+		Expect(api.Pools()[0].Tag).To(Equal("team-b"))
+	})
+
+	It("reports a node whose pool was resized behind Karpenter's back", func() {
+		nc, _ := launch(pod("1", "1Gi", nil))
+		Expect(api.UpdatePool(api.Pools()[0].ID, func(p *vultr.NodePool) { p.NodeQuantity = 2 })).To(BeTrue())
+		settle()
+		isDrifted, reason := drifted(nc)
+		Expect(isDrifted).To(BeTrue())
+		Expect(reason).To(Equal(string(cloudprovider.NodePoolAlteredDrift)))
+	})
+})
+
+var _ = Describe("Limits, daemons and storage", func() {
+	BeforeEach(setUpDisruption)
+
+	It("stops launching at the NodePool's limits", func() {
+		nodePool.Spec.Limits = karpv1.Limits{corev1.ResourceCPU: resource.MustParse("3")}
+		ExpectApplied(ctx, env.Client, nodePool)
+		launch(pod("1500m", "1Gi", nil))
+
+		second := pod("1500m", "1Gi", nil)
+		ExpectApplied(ctx, env.Client, second)
+		ExpectProvisioned(ctx, env.Client, cluster, cloudProvider, prov, second)
+		ExpectNotScheduled(ctx, env.Client, second)
+		Expect(poolPlans()).To(Equal([]string{"vc2-2c-4gb"}))
+	})
+
+	It("sizes a node for its DaemonSet pods too", func() {
+		ExpectApplied(ctx, env.Client, coretest.DaemonSet(coretest.DaemonSetOptions{PodOptions: coretest.PodOptions{
+			ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")}},
+		}}))
+		// 1500m alone fits a 2-vCPU plan (1800m allocatable); with the
+		// daemon's 1000m it does not.
+		launch(pod("1500m", "1Gi", nil))
+		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+	})
+
+	storagePod := func(size string) *corev1.Pod {
+		return coretest.UnschedulablePod(coretest.PodOptions{ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+			corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceEphemeralStorage: resource.MustParse(size),
+		}}})
+	}
+
+	It("schedules an ephemeral-storage request the plan's disk can hold", func() {
+		launch(storagePod("50Gi"))
+		Expect(api.Pools()).To(HaveLen(1))
+	})
+
+	It("launches nothing for an ephemeral-storage request no plan's disk can hold", func() {
+		p := storagePod("200Gi")
+		ExpectApplied(ctx, env.Client, p)
+		ExpectProvisioned(ctx, env.Client, cluster, cloudProvider, prov, p)
+		ExpectNotScheduled(ctx, env.Client, p)
+		Expect(api.Pools()).To(BeEmpty())
+	})
+})
+
+var _ = Describe("Several NodePools", func() {
+	BeforeEach(setUpDisruption)
+
+	It("keeps each NodePool's nodes, plans and taints apart", func() {
+		batch := coretest.NodePool(karpv1.NodePool{
+			ObjectMeta: metav1.ObjectMeta{Name: "batch"},
+			Spec: karpv1.NodePoolSpec{Template: karpv1.NodeClaimTemplate{Spec: karpv1.NodeClaimTemplateSpec{
+				NodeClassRef: &karpv1.NodeClassReference{Group: apis.Group, Kind: "VultrNodeClass", Name: nodeClass.Name},
+				Requirements: []karpv1.NodeSelectorRequirementWithMinValues{onDemand(),
+					{Key: "karpenter.ksroot.com/instance-family", Operator: corev1.NodeSelectorOpIn, Values: []string{"vhp"}}},
+				Taints: []corev1.Taint{{Key: "dedicated", Value: "batch", Effect: corev1.TaintEffectNoSchedule}},
+			}}},
+		})
+		ExpectApplied(ctx, env.Client, batch)
+
+		plain := pod("1", "1Gi", nil)
+		tolerant := coretest.UnschedulablePod(coretest.PodOptions{
+			NodeSelector: map[string]string{karpv1.NodePoolLabelKey: "batch"},
+			Tolerations:  []corev1.Toleration{{Key: "dedicated", Operator: corev1.TolerationOpEqual, Value: "batch", Effect: corev1.TaintEffectNoSchedule}},
+			ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+				corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi"),
+			}},
+		})
+		ExpectApplied(ctx, env.Client, plain, tolerant)
+		ExpectProvisioned(ctx, env.Client, cluster, cloudProvider, prov, plain, tolerant)
+		plainNode, tolerantNode := ExpectScheduled(ctx, env.Client, plain), ExpectScheduled(ctx, env.Client, tolerant)
+		Expect(plainNode.Name).ToNot(Equal(tolerantNode.Name))
+
+		byNodePool := map[string]vultr.NodePool{}
+		for _, p := range api.Pools() {
+			byNodePool[p.Labels[vke.LabelNodePool]] = p
+		}
+		Expect(byNodePool).To(HaveLen(2))
+		Expect(byNodePool[nodePool.Name].Plan).To(Equal("vc2-2c-4gb"))
+		Expect(byNodePool["batch"].Plan).To(Equal("vhp-2c-4gb-amd"))
+		hasDedicated := func(p vultr.NodePool) bool {
+			for _, t := range p.Taints {
+				if t.Key == "dedicated" {
+					return true
+				}
+			}
+			return false
+		}
+		Expect(hasDedicated(byNodePool["batch"])).To(BeTrue())
+		Expect(hasDedicated(byNodePool[nodePool.Name])).To(BeFalse())
+	})
+})
+
+var _ = Describe("NodeClaim lifecycle", func() {
+	BeforeEach(setUpDisruption)
+
+	It("launches one node when the response to creating the pool is lost", func() {
+		lifecycle := nodeclaimlifecycle.NewController(env.Clock, env.Client, cloudProvider, recorder, cluster, nodepoolhealth.NewState(), nil)
+		nc := coretest.NodeClaim(karpv1.NodeClaim{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{karpv1.NodePoolLabelKey: nodePool.Name}},
+			Spec: karpv1.NodeClaimSpec{
+				NodeClassRef: &karpv1.NodeClassReference{Group: apis.Group, Kind: "VultrNodeClass", Name: nodeClass.Name},
+				Requirements: []karpv1.NodeSelectorRequirementWithMinValues{onDemand()},
+				Resources:    karpv1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")}},
+			},
+		})
+		// The test helper fills in a provider id; this claim has not
+		// been launched yet.
+		nc.Status = karpv1.NodeClaimStatus{}
+		ExpectApplied(ctx, env.Client, nc)
+		api.FailNext(fake.OpCreateNodePool, fake.After, errors.New("connection reset"))
+
+		reconciler := reconcile.AsReconciler(env.Client, lifecycle)
+		Eventually(func() string {
+			_, _ = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(nc)})
+			stored := &karpv1.NodeClaim{}
+			Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+			return stored.Status.ProviderID
+		}).ShouldNot(BeEmpty())
+
+		Expect(api.Pools()).To(HaveLen(1))
+		stored := &karpv1.NodeClaim{}
+		Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		Expect(stored.Status.ProviderID).To(Equal("vultr://" + api.Pools()[0].Nodes[0].ID))
+	})
+
+	It("retires a NodeClaim whose instance VKE replaced", func() {
+		nc, node := launch(pod("1", "1Gi", nil))
+		settle()
+		Expect(api.ReplaceNode(api.Pools()[0].ID)).To(BeTrue())
+
+		_, err := cloudProvider.Get(ctx, nc.Status.ProviderID)
+		Expect(corecloudprovider.IsNodeClaimNotFoundError(err)).To(BeTrue(), "Get returned %v", err)
+
+		// The old Node object goes with its instance; core then sees a
+		// registered NodeClaim that the provider no longer lists.
+		ExpectDeleted(ctx, env.Client, node)
+		ExpectSingletonReconciled(ctx, nodeclaimgc.NewController(env.Clock, env.Client, cloudProvider))
+		terminate(nc)
+		Expect(api.Pools()).To(BeEmpty())
+	})
+
+	It("removes a node and its pool when the NodeClaim expires", func() {
+		nodePool.Spec.Template.Spec.ExpireAfter = karpv1.MustParseNillableDuration("1h")
+		ExpectApplied(ctx, env.Client, nodePool)
+		nc, _ := launch(pod("1", "1Gi", nil))
+		settle()
+
+		expiry := expiration.NewController(env.Clock, env.Client, cloudProvider)
+		ExpectObjectReconciled(ctx, env.Client, expiry, nc)
+		Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(nc), nc)).To(Succeed())
+		Expect(nc.DeletionTimestamp.IsZero()).To(BeTrue(), "expired early")
+
+		env.Clock.Step(2 * time.Hour)
+		ExpectObjectReconciled(ctx, env.Client, expiry, nc)
+		terminate(nc)
+		Expect(api.Pools()).To(BeEmpty())
+	})
+})
