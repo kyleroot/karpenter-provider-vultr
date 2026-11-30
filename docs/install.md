@@ -88,7 +88,7 @@ A pool whose NodeClaim has disappeared is deleted after about two minutes.
 ## Known limits
 
 - Tested once on a real cluster (2026-11-30); the chart itself has not been installed on one.
-- Give every NodePool the requirement `karpenter.sh/capacity-type In [on-demand]`. Without it, consolidation cannot replace nodes.
+- Every NodePool needs the requirement `karpenter.sh/capacity-type In [on-demand]`, as in the example. Without it Karpenter asks for spot nodes when consolidating, which Vultr does not have, so nodes are never replaced. Karpenter puts a `CapacityTypeNotRestricted` warning event on a NodePool that lacks it.
 - Out-of-stock plans are only detected from Vultr's availability listing, not from a failed launch.
 - No node repair and no in-place reboot.
 - Only x86 plans with local disks. GPU plans are off by default.

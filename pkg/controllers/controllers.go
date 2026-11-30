@@ -22,21 +22,24 @@ import (
 	"github.com/awslabs/operatorpkg/controller"
 	"k8s.io/utils/clock"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/karpenter/pkg/events"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/catalogue"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/garbagecollection"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/nodeclass"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/nodepool"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instancetype"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
 // NewControllers returns the provider's own controllers.
-func NewControllers(kubeClient client.Client, clk clock.Clock, api vultr.API, clusterID string,
+func NewControllers(kubeClient client.Client, clk clock.Clock, recorder events.Recorder, api vultr.API, clusterID string,
 	instanceTypes *instancetype.Provider, pools *vke.Provider) []controller.Controller {
 	return []controller.Controller{
 		nodeclass.NewController(kubeClient, api, clusterID, clk),
 		garbagecollection.NewController(kubeClient, pools, clk),
 		catalogue.NewController(instanceTypes, clk),
+		nodepool.NewController(recorder),
 	}
 }

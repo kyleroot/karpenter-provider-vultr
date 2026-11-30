@@ -69,7 +69,7 @@ func main() {
 	clusterState := state.NewCluster(op.Clock, op.GetClient(), cloudProvider, state.WithRepairPolicyMatcher(repairPolicyMatcher))
 
 	op.
-		WithControllers(ctx, vultrcontrollers.NewControllers(op.GetClient(), op.Clock, api, opts.ClusterID, instanceTypes, instances)...).
+		WithControllers(ctx, vultrcontrollers.NewControllers(op.GetClient(), op.Clock, op.EventRecorder, api, opts.ClusterID, instanceTypes, instances)...).
 		WithControllers(ctx, controllers.NewControllers(
 			ctx,
 			op.Manager,

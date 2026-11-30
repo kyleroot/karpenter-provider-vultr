@@ -1,0 +1,112 @@
+/*
+Copyright The karpenter-provider-vultr Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+package nodepool_test
+
+import (
+	"context"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"pgregory.net/rapid"
+	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
+	"sigs.k8s.io/karpenter/pkg/test"
+
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/nodepool"
+)
+
+func pool(group string, labels map[string]string, reqs ...corev1.NodeSelectorRequirement) *karpv1.NodePool {
+	np := &karpv1.NodePool{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "uid-1"}}
+	np.Spec.Template.Labels = labels
+	np.Spec.Template.Spec.NodeClassRef = &karpv1.NodeClassReference{Group: group, Kind: "VultrNodeClass", Name: "default"}
+	for _, r := range reqs {
+		np.Spec.Template.Spec.Requirements = append(np.Spec.Template.Spec.Requirements, karpv1.NodeSelectorRequirementWithMinValues{Key: r.Key, Operator: r.Operator, Values: r.Values})
+	}
+	return np
+}
+
+func capacityType(op corev1.NodeSelectorOperator, values ...string) corev1.NodeSelectorRequirement {
+	return corev1.NodeSelectorRequirement{Key: karpv1.CapacityTypeLabelKey, Operator: op, Values: values}
+}
+
+func TestAllowsSpot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		pool *karpv1.NodePool
+		want bool
+	}{
+		"no requirement":      {pool(apis.Group, nil), true},
+		"unrelated":           {pool(apis.Group, nil, corev1.NodeSelectorRequirement{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{"amd64"}}), true},
+		"on-demand only":      {pool(apis.Group, nil, capacityType(corev1.NodeSelectorOpIn, "on-demand")), false},
+		"both":                {pool(apis.Group, nil, capacityType(corev1.NodeSelectorOpIn, "on-demand", "spot")), true},
+		"spot only":           {pool(apis.Group, nil, capacityType(corev1.NodeSelectorOpIn, "spot")), true},
+		"not spot":            {pool(apis.Group, nil, capacityType(corev1.NodeSelectorOpNotIn, "spot")), false},
+		"not reserved":        {pool(apis.Group, nil, capacityType(corev1.NodeSelectorOpNotIn, "reserved")), true},
+		"exists":              {pool(apis.Group, nil, capacityType(corev1.NodeSelectorOpExists)), true},
+		"template label":      {pool(apis.Group, map[string]string{karpv1.CapacityTypeLabelKey: "on-demand"}), false},
+		"template label spot": {pool(apis.Group, map[string]string{karpv1.CapacityTypeLabelKey: "spot"}), true},
+	} {
+		if got := nodepool.AllowsSpot(tc.pool); got != tc.want {
+			t.Errorf("%s: AllowsSpot = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// Property: a NodePool with an In requirement on capacity type allows spot
+// exactly when "spot" is among the values, whatever else it requires.
+func TestAllowsSpotFollowsTheInRequirement(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		values := rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"on-demand", "spot", "reserved"}), 1, 3, rapid.ID[string]).Draw(t, "values")
+		reqs := []corev1.NodeSelectorRequirement{capacityType(corev1.NodeSelectorOpIn, values...)}
+		if rapid.Bool().Draw(t, "extra requirement") {
+			reqs = append(reqs, corev1.NodeSelectorRequirement{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{"amd64"}})
+		}
+		if rapid.Bool().Draw(t, "reverse") {
+			reqs[0], reqs[len(reqs)-1] = reqs[len(reqs)-1], reqs[0]
+		}
+		want := false
+		for _, v := range values {
+			want = want || v == "spot"
+		}
+		if got := nodepool.AllowsSpot(pool(apis.Group, nil, reqs...)); got != want {
+			t.Fatalf("AllowsSpot = %v with values %v, want %v", got, values, want)
+		}
+	})
+}
+
+func TestWarnsOnlyVultrNodePoolsThatAllowSpot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		pool  *karpv1.NodePool
+		warns int
+	}{
+		"allows spot":      {pool(apis.Group, nil), 1},
+		"on-demand":        {pool(apis.Group, nil, capacityType(corev1.NodeSelectorOpIn, "on-demand")), 0},
+		"another provider": {pool("karpenter.k8s.aws", nil), 0},
+		"no node class":    {&karpv1.NodePool{}, 0},
+	} {
+		recorder := test.NewEventRecorder()
+		result, err := nodepool.NewController(recorder).Reconcile(context.Background(), tc.pool)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := recorder.Calls(nodepool.ReasonCapacityTypeNotRestricted); got != tc.warns {
+			t.Errorf("%s: %d warnings, want %d", name, got, tc.warns)
+		}
+		if nodepool.UsesVultr(tc.pool) && result.RequeueAfter != nodepool.RecheckAfter {
+			t.Errorf("%s: requeue after %v, want %v", name, result.RequeueAfter, nodepool.RecheckAfter)
+		}
+	}
+}

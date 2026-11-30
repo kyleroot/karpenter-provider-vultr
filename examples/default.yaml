@@ -17,6 +17,11 @@ spec:
         kind: VultrNodeClass
         name: default
       requirements:
+        # Required: Vultr has no spot capacity. Without this, Karpenter asks
+        # for spot nodes when consolidating and can never replace a node.
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
         # Vultr plan families to choose from.
         - key: karpenter.ksroot.com/instance-family
           operator: In
