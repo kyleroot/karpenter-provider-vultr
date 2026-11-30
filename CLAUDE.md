@@ -18,7 +18,7 @@ A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 202
 ## Models to read
 - `kubernetes-sigs/karpenter` (`kwok/` is the minimal wiring reference; `pkg/cloudprovider/types.go` is the interface).
 - Pool-per-node providers: `no-inspi/karpenter-scaleway`, `nikmmd/karpenter-doks`. Shared pools: `linode/karpenter-provider-linode`. Small clean layout: `exoscale/karpenter-provider-exoscale`.
-- `crob1140/karpenter-provider-vultr` is prior art to read only; don't copy from it (its licence file is incomplete).
+- `crob1140/karpenter-provider-vultr` is an earlier Vultr provider for self-managed clusters. This project shares no code with it; keep it that way, and speak of it and of every other project courteously in anything tracked here (Kyle, 2026-11-30: the repo is to be published).
 
 ## Rules
 - Umbrella rules apply (`../CLAUDE.md`). The GitHub repo is private for now. Standing OK (Kyle, 2026-11-29) to commit and push to it without asking. Ask before changing its visibility, or opening issues or pull requests anywhere.

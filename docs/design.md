@@ -19,11 +19,11 @@ Decisions so far (2026-11-29):
 Research findings that shape the design:
 
 - Vultr documents no way to join a plain instance to VKE. Workers come only from node pools: one plan per pool, minimum one node, pools created and deleted by API.
-- Mixed node sizes still work, because the provider creates one pool per node Karpenter asks for, each with the plan Karpenter chose. The Scaleway and DigitalOcean providers do exactly this; Linode's shares pools per plan and pays for it with about 300 lines of claim-and-lock code.
+- Mixed node sizes still work, because the provider creates one pool per node Karpenter asks for, each with the plan Karpenter chose. The Scaleway and DigitalOcean providers do exactly this; Linode's has also worked on sharing a pool per plan among nodes, which needs extra logic to decide which node belongs to which claim.
 - Karpenter core is v1.15.1 (`karpenter.sh/v1`, Go 1.26.10, controller-runtime v0.24). The provider interface is ten methods; the kwok provider in the core repo is the wiring reference.
 - Vultr has no zones, no spot on ordinary plans and no ARM. Prices, including per-region overrides, come from the public `GET /v2/plans`, but govultr's `Plan` struct drops the cost fields, so the provider decodes that response itself.
 - The Vultr cloud controller sets providerID `vultr://<instance-id>`. A VKE node id appears to equal the instance id (two Vultr codebases rely on it; not documented).
-- Prior art `crob1140/karpenter-provider-vultr` is small, self-managed only and never run on a real cluster. Read it, don't build on it.
+- An earlier project, [crob1140/karpenter-provider-vultr](https://github.com/crob1140/karpenter-provider-vultr), launches Vultr instances for self-managed clusters. This project targets VKE instead, so it starts from a different design and shares no code with it.
 
 ## Design
 
