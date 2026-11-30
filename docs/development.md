@@ -1,0 +1,78 @@
+---
+title: Development
+nav_order: 8
+---
+
+# Development
+
+Requires Go 1.26.10 or later. Go downloads the right toolchain on first build.
+
+| Command | What it does |
+|---|---|
+| `make build` | Builds the controller into `bin/` |
+| `make generate` | Regenerates the CRD and deepcopy code |
+| `make test` | Unit, property and integration tests. Downloads a local test API server on first use. |
+| `make test-unit` | Only the tests that need no API server |
+| `make fuzz` | Fuzzes the plans decoder for 30 seconds |
+| `make chart-lint` | Lints and renders the Helm chart |
+| `make verify` | Regenerates code and CRDs, vets, lints the chart, and fails if generated files were out of date |
+
+## How the project is tested
+
+No test below the last row needs a Vultr account or costs anything.
+
+| Layer | Where | What it covers |
+|---|---|---|
+| Unit tests | Beside each package | Individual behaviours, including responses recorded from the real Vultr API |
+| Property tests | Beside each package, using [rapid](https://pgregory.net/rapid) | Rules that must hold for any input: allocatable never exceeds capacity; the cheapest plan that fits is the one launched; taints reach the pool exactly once |
+| State-machine properties | `pkg/providers/instance/vke`, `pkg/controllers/garbagecollection` | Random sequences of create, delete, crash, lost response and API failure against the fake Vultr API. They check that a NodeClaim never has two nodes, that no pool outlives its NodeClaim, and that pools Karpenter does not own are never touched. |
+| Fuzzing | `pkg/vultr` | The decoder for Vultr's plan list |
+| Integration | `test/integration` | Karpenter's real scheduler and controllers, with this provider, against a local Kubernetes API server and the fake Vultr API |
+| Live | `hack/test-cluster` | A real VKE cluster, created and destroyed with Terraform |
+
+**Every new feature lands with property tests**, not only examples. When a property fails, rapid prints the smallest sequence that breaks it.
+
+### The fake Vultr API
+
+`pkg/fake` is an in-memory Vultr API. It can delay a node's appearance, keep a pool pending, refuse to delete a pending pool as the real API does, run out of stock, enforce a pool cap, and fail any call either before or after it takes effect. The last is what lets tests cover "the pool was created but the response was lost".
+
+When the real API turns out to behave differently from the fake, the fake is corrected and the difference becomes a test.
+
+## Running against a real cluster
+
+[`hack/test-cluster`](https://github.com/kyleroot/karpenter-provider-vultr/tree/main/hack/test-cluster) holds Terraform for a small VKE cluster. **It spends money**: read its README first.
+
+With the cluster up, the controller can run from your machine, with no image needed:
+
+```sh
+export KUBECONFIG=...                 # the test cluster's kubeconfig
+kubectl apply --server-side -f charts/karpenter-provider-vultr/crds/
+kubectl create namespace karpenter
+
+make build
+SYSTEM_NAMESPACE=karpenter DISABLE_LEADER_ELECTION=true \
+VKE_CLUSTER_ID=... VULTR_API_KEY=... \
+  bin/controller
+```
+
+Then apply `examples/default.yaml` and a workload, as in [Installation](installation.md#scale-up).
+
+Destroy the cluster when done, and check the Vultr console for anything left.
+
+## Environment variables
+
+The chart sets these from its values.
+
+| Variable | Meaning |
+|---|---|
+| `VULTR_API_KEY` | The Vultr API key. Required. |
+| `VKE_CLUSTER_ID` | The VKE cluster's id. Required. |
+| `VKE_NODE_POOL_QUOTA` | Most node pools the cluster may hold. Unset means no check. |
+| `VULTR_ALLOWED_PLAN_TYPES` | Plan families to offer, comma-separated |
+| `VM_MEMORY_OVERHEAD_PERCENT` | Share of plan memory assumed unavailable, from 0 up to 1 |
+
+Karpenter core's own settings (log level, batching, feature gates) are in [its documentation](https://karpenter.sh/docs/reference/settings/).
+
+## Contributing
+
+Issues and pull requests are welcome. Please run `make verify` and `make test` before sending a change, and include property tests for new behaviour. Never put a Vultr API key, a kubeconfig or Terraform state in a commit.

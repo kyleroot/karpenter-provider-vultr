@@ -2,37 +2,105 @@
 
 A [Karpenter](https://karpenter.sh) cloud provider for [Vultr Kubernetes Engine](https://www.vultr.com/kubernetes/) (VKE).
 
-**Status: early development. On 2026-11-30 it launched, consolidated and removed nodes on a real VKE cluster, with the controller run from a workstation. That test also found bugs that are not fixed yet (see the issues), and there is no published container image or release.**
+Karpenter watches for pods that cannot be scheduled, launches nodes sized for them, and removes or replaces nodes as demand changes. This provider lets it do that on VKE, choosing a Vultr plan for each node from the whole catalogue, by price.
 
 This is a community project. It is not affiliated with or endorsed by Vultr.
 
-## What it will do
+## Status
 
-Karpenter watches for pods that cannot be scheduled and launches nodes sized for them, then consolidates and replaces nodes as demand changes. This provider teaches Karpenter how to do that on VKE:
+**Early development, not ready for production.**
 
-- It picks a Vultr plan for each new node from the full catalogue, using the prices the Vultr API publishes.
-- It creates one VKE node pool per node, with the chosen plan, and lets VKE join the node to the cluster.
-- It deletes the pool when Karpenter removes the node.
+- On 2026-11-30 it launched, consolidated and removed nodes on a real VKE cluster (Kubernetes v1.36), with the controller run from a workstation.
+- No container image or release is published yet, and the Helm chart has not been installed on a real cluster.
+- The `VultrNodeClass` API is `v1alpha1` and may change.
 
-VKE only accepts workers through node pools, so the provider works through them and does not create instances directly.
+Open work is in the [issues](https://github.com/kyleroot/karpenter-provider-vultr/issues).
+
+## How it works
+
+VKE accepts workers only through node pools, and a pool has one plan. The provider gives each node Karpenter asks for its own pool:
+
+1. Karpenter finds pods that fit nowhere and decides what node would hold them.
+2. The provider picks the cheapest Vultr plan in stock that fits, and creates a VKE node pool with one node of that plan.
+3. VKE boots the node and joins it to the cluster.
+4. When Karpenter no longer needs the node, the provider deletes the pool.
+
+Pools you create yourself are never touched: Karpenter only manages pools carrying its own label.
+
+Compared with the VKE cluster autoscaler, which grows and shrinks pools whose plan you fixed in advance, Karpenter chooses the node size per workload, takes price into account, and replaces nodes with cheaper ones as load changes. [The comparison page](docs/comparison.md) has the details and the trade-offs.
+
+## Quick look
+
+```yaml
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: default
+spec: {}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: default
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.ksroot.com
+        kind: VultrNodeClass
+        name: default
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: karpenter.ksroot.com/instance-family
+          operator: In
+          values: ["vc2", "vhp"]
+  limits:
+    cpu: "64"
+```
 
 ## Documentation
 
-- [docs/install.md](docs/install.md): installing, settings, labels and known limits.
-- [docs/design.md](docs/design.md): the design, milestones and open risks.
-- [examples/default.yaml](examples/default.yaml): a minimal VultrNodeClass and NodePool.
+| | |
+|---|---|
+| [Installation](docs/installation.md) | Prerequisites, the chart, a first NodePool, scaling up and down, removing everything |
+| [Architecture](docs/architecture.md) | How a pending pod becomes a VKE node |
+| [Resources](docs/resources.md) | `VultrNodeClass`, NodePools on Vultr, labels, the node pools Karpenter creates |
+| [Operations](docs/operations.md) | Upgrades, cleanup, cost, troubleshooting, known limits |
+| [Compatibility](docs/compatibility.md) | Kubernetes and Karpenter versions |
+| [Comparison](docs/comparison.md) | The VKE cluster autoscaler and other Karpenter providers |
+| [Development](docs/development.md) | Building, how the project is tested, running against a real cluster |
+| [Design notes](docs/design.md) | The original design and the live test results |
 
-The Helm chart in `charts/karpenter-provider-vultr` is adapted from the reference chart in [kubernetes-sigs/karpenter](https://github.com/kubernetes-sigs/karpenter) (Apache-2.0), and bundles that project's CRDs.
+Karpenter's own concepts (NodePools, scheduling, disruption) are documented at [karpenter.sh](https://karpenter.sh/docs/).
+
+## Related projects
+
+- [kubernetes-sigs/karpenter](https://github.com/kubernetes-sigs/karpenter): Karpenter's core, which this project builds on.
+- [aws/karpenter-provider-aws](https://github.com/aws/karpenter-provider-aws): the original provider, and home of the Karpenter documentation.
+- [Azure/karpenter-provider-azure](https://github.com/Azure/karpenter-provider-azure): AKS.
+- [linode/karpenter-provider-linode](https://github.com/linode/karpenter-provider-linode): LKE, also through node pools.
+- [Karpenter Provider for OCI](https://docs.oracle.com/en-us/iaas/Content/ContEng/Tasks/conteng-kpo.htm): Oracle's OKE.
+- [kubernetes-sigs/karpenter-provider-cluster-api](https://github.com/kubernetes-sigs/karpenter-provider-cluster-api): Cluster API.
+- [no-inspi/karpenter-scaleway](https://github.com/no-inspi/karpenter-scaleway) and [nikmmd/karpenter-doks](https://github.com/nikmmd/karpenter-doks): Scaleway and DigitalOcean, which also create a node pool per node.
+- [exoscale/karpenter-provider-exoscale](https://github.com/exoscale/karpenter-provider-exoscale): Exoscale.
+- [crob1140/karpenter-provider-vultr](https://github.com/crob1140/karpenter-provider-vultr): an earlier, independent provider for self-managed clusters on Vultr.
 
 ## Development
 
 Requires Go 1.26.10 or later.
 
-- `make generate` regenerates the CRD and deepcopy code.
-- `make build` builds the controller into `bin/`.
-- `make test` runs the unit, property and integration tests. The integration suite runs Karpenter's scheduler against the provider with a local test API server, which is downloaded on first use.
-- `make test-unit` runs only the tests that need no API server.
-- `make fuzz` fuzzes the plans decoder for 30 seconds.
+```sh
+make build   # controller binary in bin/
+make test    # unit, property and integration tests
+```
+
+Tests run against an in-memory fake of the Vultr API, so no Vultr account is needed. Property-based tests are part of the project's standard: see [Development](docs/development.md).
+
+## Acknowledgements
+
+The Helm chart is adapted from the reference chart in [kubernetes-sigs/karpenter](https://github.com/kubernetes-sigs/karpenter) (Apache-2.0) and bundles that project's CRDs.
 
 ## Licence
 

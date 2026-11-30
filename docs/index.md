@@ -1,0 +1,37 @@
+---
+title: Home
+nav_order: 1
+---
+
+# Karpenter provider for Vultr
+
+A [Karpenter](https://karpenter.sh) cloud provider for [Vultr Kubernetes Engine](https://www.vultr.com/kubernetes/) (VKE).
+
+Karpenter watches for pods that cannot be scheduled, launches nodes sized for them, and removes or replaces nodes as demand changes. This provider lets it do that on VKE: it picks a Vultr plan for each node from the whole catalogue, by price, and creates and deletes VKE node pools to match.
+
+This is a community project. It is not affiliated with or endorsed by Vultr.
+
+## Status
+
+Early development, not ready for production.
+
+- On 2026-11-30 the provider launched, consolidated and removed nodes on a real VKE cluster (Kubernetes v1.36), with the controller run from a workstation.
+- No container image or release is published yet, so the Helm chart cannot be installed without building the image yourself.
+- The API (`karpenter.ksroot.com/v1alpha1`) may change.
+
+Open work is tracked in the [GitHub issues](https://github.com/kyleroot/karpenter-provider-vultr/issues).
+
+## Where to go
+
+| Page | What it covers |
+|---|---|
+| [Installation](installation.md) | Prerequisites, installing the chart, a first NodePool, scaling up and down, removing everything |
+| [Architecture](architecture.md) | How a pending pod becomes a VKE node, and what each part of the controller does |
+| [Resources](resources.md) | `VultrNodeClass`, what a NodePool needs on Vultr, labels, and the node pools Karpenter creates |
+| [Operations](operations.md) | Upgrades, finding and cleaning up what Karpenter made, troubleshooting, limits |
+| [Compatibility](compatibility.md) | Supported Kubernetes and Karpenter versions |
+| [Comparison](comparison.md) | How this differs from the VKE cluster autoscaler and from other Karpenter providers |
+| [Development](development.md) | Building, the test layers, running against a throwaway cluster |
+| [Design notes](design.md) | The original design, the live test results and open risks |
+
+Karpenter itself is documented at [karpenter.sh](https://karpenter.sh/docs/). NodePools, scheduling and disruption work the same here as there; these pages cover only what is specific to Vultr.

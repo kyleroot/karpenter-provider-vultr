@@ -1,0 +1,34 @@
+---
+title: Compatibility
+nav_order: 6
+---
+
+# Compatibility
+
+## Karpenter
+
+The provider is built on Karpenter core [`sigs.k8s.io/karpenter`](https://github.com/kubernetes-sigs/karpenter) **v1.15.1**, with the `karpenter.sh/v1` API for NodePools and NodeClaims.
+
+## Kubernetes
+
+Karpenter publishes which Kubernetes versions each of its releases supports in its [compatibility matrix](https://karpenter.sh/docs/upgrading/compatibility/). As of 2026-11-30 it lists Karpenter 1.15.x for Kubernetes 1.31 to 1.37.
+
+VKE offers three Kubernetes minor versions at a time. On 2026-11-30 those were v1.35, v1.36 and v1.37.
+
+| Kubernetes on VKE | Karpenter core says | This provider |
+|---|---|---|
+| v1.37 | Supported by 1.15.x | Not yet tested |
+| v1.36 | Supported (1.13 and later) | Tested live once (v1.36.6), and in the integration suite |
+| v1.35 | Supported (1.9 and later) | Not yet tested |
+
+"Not yet tested" means exactly that: nothing is known to be wrong. Testing every version VKE offers, on every release, is [planned](https://github.com/kyleroot/karpenter-provider-vultr/issues/9).
+
+## Vultr
+
+- Any VKE region. The provider reads the region from the cluster.
+- Plan families `vc2`, `vhf`, `vhp` and `voc` by default.
+- Values measured on VKE, such as the kubelet's reservations, were taken on v1.36 in `ewr` with 2 GB and 4 GB plans. Other versions and sizes may differ; see [Resources](resources.md#speckubelet).
+
+## API stability
+
+`VultrNodeClass` is `v1alpha1`. Fields may change or be removed between releases without a conversion path until it reaches `v1beta1`.

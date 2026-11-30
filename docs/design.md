@@ -1,3 +1,8 @@
+---
+title: Design notes
+nav_order: 9
+---
+
 # Karpenter provider for Vultr (VKE): design
 
 ## Context
@@ -99,7 +104,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 3. **Fake API and catalogue (done 2026-11-29)**, with properties and the decoder fuzz test. The fake covers plans and availability so far; its node-pool half lands with milestone 4. The catalogue is not yet wired into `GetInstanceTypes`, which needs the NodeClass lookup from milestone 4.
 4. **VKE instance provider and CloudProvider (done 2026-11-29)**, with the state-machine properties. The catalogue is loaded once at start-up until the refresh controller of milestone 5 exists. Out-of-stock detection at launch was added after the live spike showed the real error.
 5. **Controllers and envtest (done 2026-11-29):** NodeClass status, orphan-pool garbage collection, catalogue refresh, and an integration suite (`test/integration`) that runs core's scheduler and provisioner against the provider. There is no hash controller: drift compares the hash recorded on the NodeClaim with one computed from the NodeClass directly. Not done: a finalizer that keeps a NodeClass from being deleted while NodeClaims use it.
-6. **Helm chart and docs (done 2026-11-29).** One chart, `charts/karpenter-provider-vultr`, adapted from core's reference chart, with the CRDs in its `crds/` directory; a separate CRD chart can follow if upgrades need it. `docs/install.md`, an example, and a `Dockerfile` that has not been built yet. The chart lints and renders but has not been installed anywhere.
+6. **Helm chart and docs (done 2026-11-29).** One chart, `charts/karpenter-provider-vultr`, adapted from core's reference chart, with the CRDs in its `crds/` directory; a separate CRD chart can follow if upgrades need it. `docs/installation.md` (then `install.md`), an example, and a `Dockerfile` that has not been built yet. The chart lints and renders but has not been installed anywhere.
 7. **Live spike (done 2026-11-30)** on VKE v1.36.6 in `ewr`, using `hack/test-cluster`. Verdict: **go**. Results:
    - **Pool cap:** 60 pools in one cluster were accepted; the real limit is higher and still unknown.
    - **Node id:** present in the create response, and equal to the instance id and to the Node's `vultr://` providerID.

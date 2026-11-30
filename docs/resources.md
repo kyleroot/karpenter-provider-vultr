@@ -1,0 +1,162 @@
+---
+title: Resources
+nav_order: 4
+---
+
+# Resources
+
+Karpenter is configured with three kinds of object. Two come from Karpenter itself and one from this provider.
+
+| Kind | API group | Who creates it | Purpose |
+|---|---|---|---|
+| `NodePool` | `karpenter.sh/v1` | You | Which nodes Karpenter may create: requirements, limits, taints, disruption rules |
+| `VultrNodeClass` | `karpenter.ksroot.com/v1alpha1` | You | Vultr-specific settings for the nodes of the NodePools that reference it |
+| `NodeClaim` | `karpenter.sh/v1` | Karpenter | One per node Karpenter has asked for |
+
+Behind each NodeClaim there is one VKE node pool, described [below](#the-node-pools-karpenter-creates).
+
+## VultrNodeClass
+
+Cluster-scoped. A minimal one is valid:
+
+```yaml
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: default
+spec: {}
+```
+
+A full one:
+
+```yaml
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: default
+spec:
+  tag: team-a
+  vpcOnly: false
+  userData: |
+    #cloud-config
+    packages: [htop]
+  kubelet:
+    maxPods: 110
+    kubeReserved:
+      cpu: 100m
+      memory: 100Mi
+    systemReserved:
+      cpu: 100m
+      memory: 100Mi
+    evictionHard:
+      memory.available: 100Mi
+```
+
+### Spec
+
+| Field | Type | Meaning | Changing it |
+|---|---|---|---|
+| `tag` | string, up to 255 characters | Tag put on each node pool. VKE allows one tag per pool. | Replaces nodes (drift) |
+| `userData` | string, up to 64 KiB | Extra cloud-init in plain text, run on first boot. The provider base64-encodes it for the API. | Replaces nodes (drift) |
+| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. | Replaces nodes (drift) |
+| `kubelet` | object | What the nodes' kubelets reserve. See below. | Affects new scheduling decisions only |
+
+### spec.kubelet
+
+`kubelet` **does not configure the kubelet**. VKE does that, and offers no way to change it. These fields tell Karpenter what your nodes reserve so that its estimate of what fits on a node matches reality. Leave them unset unless your nodes differ from stock VKE.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `maxPods` | `110` | Pod limit per node |
+| `kubeReserved` | `cpu: 100m`, `memory: 100Mi` | Kubelet's kube-reserved |
+| `systemReserved` | `cpu: 100m`, `memory: 100Mi` | Kubelet's system-reserved |
+| `evictionHard` | none | Hard eviction thresholds. Only `memory.available` and `nodefs.available` are understood, as a quantity (`100Mi`) or a percentage (`10%`). |
+
+The defaults are what VKE v1.36 nodes were measured to run with. If pods that Karpenter expected to fit stay pending, compare `kubectl describe node` with these values.
+
+### Status
+
+| Field | Meaning |
+|---|---|
+| `conditions` | `ValidationSucceeded` and `Ready`. A NodePool whose NodeClass is not Ready launches nothing. |
+| `clusterVersion` | The VKE cluster's Kubernetes version, as last seen |
+| `region` | The cluster's Vultr region |
+
+`ValidationSucceeded` is `False` with reason `InvalidSpec` for a setting Karpenter cannot use, and `ClusterUnreachable` when the Vultr API could not be reached for a NodeClass that has never been validated. An outage does not un-ready a NodeClass that was working.
+
+## NodePool
+
+NodePools are Karpenter's own; see [the Karpenter documentation](https://karpenter.sh/docs/concepts/nodepools/). On Vultr:
+
+```yaml
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: default
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.ksroot.com
+        kind: VultrNodeClass
+        name: default
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: karpenter.ksroot.com/instance-family
+          operator: In
+          values: ["vc2", "vhp"]
+      expireAfter: 720h
+  limits:
+    cpu: "64"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 10m
+```
+
+- **`capacity-type In [on-demand]` is required.** Karpenter's consolidation narrows a replacement node to spot whenever the NodePool allows both spot and on-demand, and a NodePool with no capacity-type requirement allows both. Vultr has no spot, so every replacement would fail. The provider puts a `CapacityTypeNotRestricted` warning event on a NodePool that allows spot.
+- **Set `limits`.** They are the cap on what Karpenter can spend.
+- **Keep `consolidateAfter` generous.** Vultr bills by the hour, and a node takes minutes to join.
+- **Taints and startup taints** in the template are put on the node pool, and so are on the node from the moment it registers.
+
+## Labels to select on
+
+Use these in NodePool requirements and in pod node selectors and affinities.
+
+| Label | Example | Notes |
+|---|---|---|
+| `node.kubernetes.io/instance-type` | `vc2-2c-4gb` | The Vultr plan id |
+| `karpenter.ksroot.com/instance-family` | `vc2`, `vhf`, `vhp`, `voc` | The plan's type |
+| `karpenter.ksroot.com/instance-cpu` | `2` | vCPUs. Supports `Gt` and `Lt`. |
+| `karpenter.ksroot.com/instance-memory` | `4096` | MiB. Supports `Gt` and `Lt`. |
+| `karpenter.ksroot.com/instance-cpu-vendor` | `amd`, `intel` | Absent where Vultr does not say |
+| `karpenter.sh/capacity-type` | `on-demand` | Always |
+| `kubernetes.io/arch` | `amd64` | Always |
+| `topology.kubernetes.io/region` | `ewr` | The cluster's region |
+| `topology.kubernetes.io/zone` | `ewr` | The region again: Vultr regions have no zones |
+| `karpenter.sh/nodepool` | `default` | Set by Karpenter |
+
+### Which plans are offered
+
+A plan is offered when it has at least 1 vCPU and 2 GB of memory, has local disk, can be deployed on demand, has a price, and its family is in `allowedPlanTypes` (default `vc2`, `vhf`, `vhp`, `voc`). GPU plans (`vcg`) are opt-in. A plan that is out of stock in the region is offered as unavailable, and one that Vultr refuses at launch is avoided for about three minutes.
+
+Prices are Vultr's published hourly prices, including per-region prices where a region has its own.
+
+## The node pools Karpenter creates
+
+Each NodeClaim has one VKE node pool, named after the NodeClaim, holding one node. Karpenter recognises its pools by these pool labels, which VKE also copies onto the node:
+
+| Pool label | Value |
+|---|---|
+| `karpenter.ksroot.com/managed` | `true` |
+| `karpenter.ksroot.com/nodeclaim` | The NodeClaim's name |
+| `karpenter.ksroot.com/nodeclaim-uid` | The NodeClaim's UID |
+| `karpenter.ksroot.com/nodepool` | The NodePool's name |
+| `karpenter.ksroot.com/pool-strategy` | `per-claim` |
+
+Karpenter only ever changes or deletes pools with the `managed` label. Pools you create yourself are left alone.
+
+Do not edit Karpenter's pools. Resizing one, switching its autoscaler on or changing its plan makes Karpenter treat the node as drifted and replace it. Removing the labels makes Karpenter lose track of the pool, which then bills until you delete it.
+
+A managed pool whose NodeClaim no longer exists is deleted after about two minutes.

@@ -1,0 +1,92 @@
+---
+title: Operations
+nav_order: 5
+---
+
+# Operations
+
+## Finding what Karpenter created
+
+In the cluster:
+
+```sh
+kubectl get nodeclaims.karpenter.sh -o wide
+kubectl get nodes -l karpenter.ksroot.com/managed=true
+```
+
+In Vultr, Karpenter's node pools are the ones labelled `karpenter.ksroot.com/managed: "true"`. Each is named after its NodeClaim:
+
+```sh
+curl -s -H "Authorization: Bearer $VULTR_API_KEY" \
+  "https://api.vultr.com/v2/kubernetes/clusters/$CLUSTER_ID/node-pools?per_page=500" |
+  jq -r '.node_pools[] | select(.labels["karpenter.ksroot.com/managed"] == "true") | [.id, .label, .plan, .status] | @tsv'
+```
+
+## Cleaning up by hand
+
+Normally you never need to: deleting a NodePool or NodeClaim removes its pool, and a pool whose NodeClaim is gone is collected after about two minutes while Karpenter runs.
+
+If Karpenter is no longer running, delete what the listing above shows:
+
+```sh
+curl -s -X DELETE -H "Authorization: Bearer $VULTR_API_KEY" \
+  "https://api.vultr.com/v2/kubernetes/clusters/$CLUSTER_ID/node-pools/$POOL_ID"
+```
+
+A pool whose status is still `pending` answers 403 "Cannot close Node Pool until it is active". Wait for it to turn `active`, which takes a few minutes, and delete again.
+
+Deleting the VKE cluster removes its node pools, instances and VPC. Load balancers and block storage volumes that workloads created are separate Vultr resources and keep billing until deleted.
+
+## Upgrading the cluster's Kubernetes version
+
+VKE replaces every non-bare-metal node during a cluster upgrade: node IPs change and data on the nodes is lost. Each replaced node gets a new instance id, so Karpenter sees its NodeClaim's instance as gone, removes the NodeClaim and launches new capacity for the pods.
+
+**This has not been tested with Karpenter nodes yet.** Until it has, the cautious procedure is:
+
+1. Check the target version in the [compatibility table](compatibility.md).
+2. Make sure workloads have PodDisruptionBudgets and can tolerate a rolling replacement.
+3. Upgrade at a quiet time and watch `kubectl get nodeclaims -w`.
+
+## Cost
+
+- Vultr bills instances by the hour. A node that lives ten minutes costs an hour.
+- Set `limits` on every NodePool. They are the only ceiling on what Karpenter launches.
+- Keep `consolidateAfter` at several minutes or more, and consider [disruption budgets](https://karpenter.sh/docs/concepts/disruption/#nodepool-disruption-budgets) to slow replacement further.
+- `vultr.nodePoolQuota` stops Karpenter creating pools beyond a number you choose.
+
+## Troubleshooting
+
+Work from the cluster outwards.
+
+```sh
+kubectl get nodepools,vultrnodeclasses,nodeclaims
+kubectl describe nodeclaim <name>
+kubectl get events -A --field-selector reason=CapacityTypeNotRestricted
+kubectl -n karpenter logs deploy/karpenter
+```
+
+Set the chart's `logLevel` to `debug` for more.
+
+| Symptom | Likely cause |
+|---|---|
+| Pods stay pending and no NodeClaim appears | The NodePool's `limits` are reached, its VultrNodeClass is not `Ready`, or no plan satisfies the pod's requests and the NodePool's requirements together. `kubectl describe pod` shows Karpenter's reason. |
+| VultrNodeClass is not Ready, reason `ClusterUnreachable` | The API key is wrong, the cluster id is wrong, or the key's access control list does not include the address Karpenter calls from. |
+| VultrNodeClass is not Ready, reason `InvalidSpec` | The message names the field. |
+| A NodeClaim exists but no node joins | Normal for the first minutes. Past ten or so, look at the pool and its instance in the Vultr console. Karpenter gives up on a node that has not registered after 15 minutes and tries again. |
+| NodeClaims fail with "insufficient capacity" | Vultr refused the plan, usually because it is out of stock in the region. Karpenter avoids that plan for about three minutes and tries the next cheapest. Allow more instance families if it keeps happening. |
+| Replacement NodeClaims appear and vanish every half minute, with "no available Vultr plan" | The NodePool lacks the `capacity-type In [on-demand]` requirement. See [Resources](resources.md#nodepool). |
+| A pod stays pending though Karpenter launched a node for it | Karpenter's estimate of the node's allocatable resources is too high. Compare `kubectl describe node` with the NodeClass's `kubelet` values, and please open an issue with the plan name. |
+| Nodes with only system pods are replaced, not removed | VKE's own pods (for example `calico-typha`) have no node selector and can land on Karpenter's nodes. Karpenter must then move them before it can remove the node. |
+| "Cannot close Node Pool until it is active" in the debug log | Expected when a node is deleted minutes after it was created. Karpenter retries. |
+
+## Known limits
+
+- Tested once on a real cluster (VKE v1.36, 2026-11-30). The Helm chart has not been installed on one.
+- No published image or release.
+- One region per cluster, no zones, on-demand only, x86 only.
+- No node auto-repair and no in-place reboot.
+- GPU plans are off by default and untested.
+- The kubelet cannot be configured; `spec.kubelet` only informs Karpenter's estimates.
+- The largest number of node pools a VKE cluster accepts is not known. Sixty were accepted in testing.
+- Deleting a VultrNodeClass that NodePools still use is not prevented.
+- The Vultr API key is account-wide. Anyone who can read the Secret can act on the whole account.

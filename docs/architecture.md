@@ -1,0 +1,90 @@
+---
+title: Architecture
+nav_order: 3
+---
+
+# Architecture
+
+The provider is Karpenter's core (`sigs.k8s.io/karpenter`, the scheduler, the disruption logic and the NodePool and NodeClaim controllers) built into one binary with a Vultr implementation of its cloud-provider interface and three small controllers of its own. It talks to two APIs: the cluster's Kubernetes API and the Vultr API.
+
+## One node pool per node
+
+VKE accepts workers only through node pools, and a node pool has one plan. A cluster autoscaler therefore scales pools you sized in advance. To let Karpenter choose a plan per node, the provider gives **every NodeClaim its own node pool holding exactly one node**:
+
+- `node_quantity: 1`, `min_nodes: 1`, `max_nodes: 1`, `auto_scaler: false`
+- the plan Karpenter chose
+- labels recording which NodeClaim owns it
+
+Deleting the node is deleting the pool. Nothing is shared between NodeClaims, so there is no pool to lock and no last-node case to handle.
+
+## From pending pod to node
+
+```mermaid
+sequenceDiagram
+    participant S as Karpenter core
+    participant P as Vultr provider
+    participant V as Vultr API
+    participant K as VKE node
+    S->>P: GetInstanceTypes(NodePool)
+    P-->>S: plans in stock, with prices and allocatable
+    S->>S: schedule pending pods, create NodeClaim
+    S->>P: Create(NodeClaim)
+    P->>V: list node pools (one for this NodeClaim already?)
+    P->>V: create node pool, 1 node, chosen plan
+    V-->>P: pool and node id
+    P-->>S: providerID vultr://<node id>
+    K->>S: kubelet registers the Node
+    S->>S: match Node to NodeClaim, lift the unregistered taint
+```
+
+1. **Catalogue.** The provider keeps the Vultr plan list (`GET /v2/plans`, refreshed hourly) and the plans in stock in the cluster's region (`GET /v2/regions/{id}/availability`, every five minutes). It turns each eligible plan into an instance type with a price, capacity and allocatable resources. If a refresh fails it keeps serving the last good copy.
+2. **Scheduling.** Core decides which pods need a node and which instance types would do, and creates a NodeClaim.
+3. **Create.** The provider picks the cheapest in-stock plan that satisfies the NodeClaim, looks for a pool already labelled with the NodeClaim's UID, and creates one only if there is none. That lookup is what makes a retried Create safe after a crash or a lost response: it never launches a second node. A pool creation is never retried blindly, because it may have taken effect.
+4. **Registration.** VKE boots the instance and the kubelet registers. The Node's provider id is `vultr://<instance id>`, which equals the node id in the pool, so core can match Node to NodeClaim. The pool carries the NodeClaim's taints, its startup taints and `karpenter.sh/unregistered`; core lifts the last one when it has adopted the node.
+
+## Removing a node
+
+When core deletes a NodeClaim (scale-down, consolidation, drift, expiry) it calls Delete until the provider reports the instance gone. The provider finds the pool by NodeClaim UID and deletes it. Two details come from how VKE behaves:
+
+- A pool that is still `pending` cannot be deleted. The provider reports "not yet" and the next call tries again.
+- Delete is synchronous on VKE: when the call returns, pool and instance are gone.
+
+The provider never modifies or deletes a pool that lacks its `managed` label, even one that carries a NodeClaim's UID.
+
+## Controllers the provider adds
+
+| Controller | What it does |
+|---|---|
+| NodeClass status | Validates each `VultrNodeClass`, checks the cluster is reachable, and sets `Ready`. Records the cluster's version and region in status. |
+| Garbage collection | Every minute, deletes a managed pool that has had no NodeClaim for two minutes. Core does not do this itself. The two minutes are timed from when the pool was first seen orphaned. |
+| Catalogue refresh | Keeps plans and stock current. |
+| NodePool check | Warns on a NodePool that would accept spot capacity (see [Resources](resources.md#nodepool)). |
+
+## Drift
+
+A node is drifted, and core replaces it, when:
+
+- the `VultrNodeClass` settings that shape a node (`tag`, `userData`, `vpcOnly`) differ from those the node was launched with (`NodeClassDrift`); or
+- its pool no longer has one node, autoscaling off and the expected plan (`NodePoolAltered`).
+
+Core adds its own drift checks for NodePool changes.
+
+## What Vultr does not have
+
+- **Zones.** A Vultr region has none. The region id is used as the zone label, so zone-based topology spread sees one zone.
+- **Spot.** Every offering is `on-demand`.
+- **ARM.** Every instance type is `amd64`.
+- **In-place reboot.** VKE's "recycle" destroys and redeploys a node, so the provider does not implement Karpenter's reboot.
+
+## Code layout
+
+| Path | Contents |
+|---|---|
+| `cmd/controller` | Wiring |
+| `pkg/apis/v1alpha1` | `VultrNodeClass` and its CRD |
+| `pkg/cloudprovider` | The Karpenter cloud-provider interface, and drift |
+| `pkg/providers/instance/vke` | Node pools: create, find, delete, ownership |
+| `pkg/providers/instancetype` | Plans to instance types: filtering, capacity, prices |
+| `pkg/controllers` | The four controllers above |
+| `pkg/vultr` | A small Vultr API client with rate limiting and retry rules |
+| `pkg/fake` | An in-memory Vultr API for tests |
