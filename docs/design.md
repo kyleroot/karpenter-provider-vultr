@@ -1,6 +1,6 @@
 ---
 title: Design notes
-nav_order: 9
+weight: 9
 ---
 
 # Karpenter provider for Vultr (VKE): design

@@ -1,6 +1,6 @@
 ---
 title: Compatibility
-nav_order: 6
+weight: 6
 ---
 
 # Compatibility

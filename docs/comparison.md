@@ -1,6 +1,6 @@
 ---
 title: Comparison
-nav_order: 7
+weight: 7
 ---
 
 # Comparison

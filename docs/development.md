@@ -1,6 +1,6 @@
 ---
 title: Development
-nav_order: 8
+weight: 8
 ---
 
 # Development
@@ -15,6 +15,7 @@ Requires Go 1.26.10 or later. Go downloads the right toolchain on first build.
 | `make test-unit` | Only the tests that need no API server |
 | `make fuzz` | Fuzzes the plans decoder for 30 seconds |
 | `make chart-lint` | Lints and renders the Helm chart |
+| `make docs`, `make docs-serve` | Builds or previews this documentation site with [Hugo](https://gohugo.io) |
 | `make verify` | Regenerates code and CRDs, vets, lints the chart, and fails if generated files were out of date |
 
 ## How the project is tested

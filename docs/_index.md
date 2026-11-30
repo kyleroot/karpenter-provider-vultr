@@ -1,6 +1,7 @@
 ---
-title: Home
-nav_order: 1
+title: Karpenter provider for Vultr
+layout: docs
+weight: 1
 ---
 
 # Karpenter provider for Vultr

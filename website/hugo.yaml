@@ -1,0 +1,54 @@
+# The documentation site. Pages are the Markdown files in ../docs, so they
+# also read well on GitHub. Build with `make docs`; preview with `make docs-serve`.
+baseURL: https://kyleroot.github.io/karpenter-provider-vultr/
+title: Karpenter provider for Vultr
+languageCode: en
+enableGitInfo: false
+
+module:
+  imports:
+    - path: github.com/imfing/hextra
+  mounts:
+    - source: ../docs
+      target: content
+
+markup:
+  goldmark:
+    renderHooks:
+      link:
+        # Resolve links such as [Installation](installation.md) to pages.
+        enableDefault: true
+    renderer:
+      unsafe: false
+  highlight:
+    noClasses: false
+
+menu:
+  main:
+    - name: Documentation
+      pageRef: /
+      weight: 1
+    - name: Search
+      weight: 2
+      params:
+        type: search
+    - name: GitHub
+      weight: 3
+      url: https://github.com/kyleroot/karpenter-provider-vultr
+      params:
+        icon: github
+
+params:
+  description: A Karpenter cloud provider for Vultr Kubernetes Engine (VKE)
+  navbar:
+    displayTitle: true
+    displayLogo: false
+  page:
+    width: wide
+  footer:
+    displayCopyright: false
+    displayPoweredBy: false
+  # Off: with pages mounted from ../docs, the theme would build the edit
+  # link from the absolute path on the machine that ran the build.
+  editURL:
+    enable: false

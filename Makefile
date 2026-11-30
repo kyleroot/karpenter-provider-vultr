@@ -4,7 +4,7 @@ ENVTEST_K8S_VERSION := 1.36.x
 HELM := go run helm.sh/helm/v3/cmd/helm@v3.19.0
 CHART := charts/karpenter-provider-vultr
 
-.PHONY: all generate build test test-unit fuzz vet verify chart-crds chart-lint
+.PHONY: all generate build test test-unit fuzz vet verify chart-crds chart-lint docs docs-serve
 
 all: generate build test
 
@@ -38,3 +38,9 @@ chart-lint: ## Lint the Helm chart and render it once
 
 verify: generate chart-crds vet chart-lint ## Fail if generated files are out of date
 	git diff --exit-code -- pkg/apis $(CHART)/crds
+
+docs: ## Build the documentation site into website/public
+	cd website && hugo --gc --minify
+
+docs-serve: ## Preview the documentation site at http://localhost:1313
+	cd website && hugo server

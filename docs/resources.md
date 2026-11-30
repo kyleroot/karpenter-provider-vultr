@@ -1,6 +1,6 @@
 ---
 title: Resources
-nav_order: 4
+weight: 4
 ---
 
 # Resources
