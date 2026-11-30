@@ -82,6 +82,8 @@ The defaults are what VKE v1.36 nodes were measured to run with. If pods that Ka
 | `clusterVersion` | The VKE cluster's Kubernetes version, as last seen |
 | `region` | The cluster's Vultr region |
 
+A VultrNodeClass that you delete stays, marked for deletion, until no NodeClaim uses it: Karpenter needs it to manage the nodes launched from it. Delete or repoint the NodePools that reference it and it goes once their nodes are gone. A `WaitingOnNodeClaimTermination` event on the NodeClass says what it is waiting for.
+
 `ValidationSucceeded` is `False` with reason `InvalidSpec` for a setting Karpenter cannot use, and `ClusterUnreachable` when the Vultr API could not be reached for a NodeClass that has never been validated. An outage does not un-ready a NodeClass that was working.
 
 ## NodePool

@@ -88,5 +88,4 @@ Set the chart's `logLevel` to `debug` for more.
 - GPU plans are off by default and untested.
 - The kubelet cannot be configured; `spec.kubelet` only informs Karpenter's estimates.
 - The largest number of node pools a VKE cluster accepts is not known. Sixty were accepted in testing.
-- Deleting a VultrNodeClass that NodePools still use is not prevented.
 - The Vultr API key is account-wide. Anyone who can read the Secret can act on the whole account.
