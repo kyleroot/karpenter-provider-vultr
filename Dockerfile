@@ -1,5 +1,5 @@
-# Builds the controller image. Not yet built or published anywhere: there is
-# no release.
+# Builds the controller image. CI builds it on every change; the "image"
+# workflow publishes it for version tags.
 FROM golang:1.26 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
