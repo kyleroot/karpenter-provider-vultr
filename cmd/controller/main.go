@@ -29,6 +29,7 @@ import (
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
+	vultrcontrollers "github.com/kyleroot/karpenter-provider-vultr/pkg/controllers"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/operator/options"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instancetype"
@@ -51,7 +52,8 @@ func main() {
 		AllowedPlanTypes:        opts.AllowedPlanTypes,
 		VMMemoryOverheadPercent: opts.VMMemoryOverheadPercent,
 	})
-	// Until periodic refresh exists, the catalogue is loaded once here.
+	// Load the catalogue before the first scheduling pass; the catalogue
+	// controller keeps it fresh afterwards.
 	if err := instanceTypes.RefreshPlans(ctx); err != nil {
 		logger.Error(err, "loading the plan catalogue; no nodes can be launched")
 	}
@@ -67,6 +69,7 @@ func main() {
 	clusterState := state.NewCluster(op.Clock, op.GetClient(), cloudProvider, state.WithRepairPolicyMatcher(repairPolicyMatcher))
 
 	op.
+		WithControllers(ctx, vultrcontrollers.NewControllers(op.GetClient(), op.Clock, api, opts.ClusterID, instanceTypes, instances)...).
 		WithControllers(ctx, controllers.NewControllers(
 			ctx,
 			op.Manager,

@@ -19,7 +19,10 @@ limitations under the License.
 package instancetype
 
 import (
+	"errors"
+	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -294,4 +297,45 @@ func evictionQuantity(value string, capacity resource.Quantity) (resource.Quanti
 
 func ratioOf(q resource.Quantity, ratio float64) resource.Quantity {
 	return *resource.NewQuantity(int64(math.Ceil(float64(q.Value())*ratio)), q.Format)
+}
+
+// evictionSignals are the kubelet eviction signals the estimates understand.
+var evictionSignals = map[string]bool{"memory.available": true, "nodefs.available": true}
+
+// ValidateKubelet reports every setting in a kubelet configuration that the
+// allocatable estimate cannot use: negative reservations, unknown eviction
+// signals and thresholds that are neither a quantity nor a percentage.
+func ValidateKubelet(kubelet *v1alpha1.KubeletConfiguration) error {
+	if kubelet == nil {
+		return nil
+	}
+	var errs []error
+	for field, list := range map[string]corev1.ResourceList{"kubeReserved": kubelet.KubeReserved, "systemReserved": kubelet.SystemReserved} {
+		names := make([]string, 0, len(list))
+		for name := range list {
+			names = append(names, string(name))
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if q := list[corev1.ResourceName(name)]; q.Sign() < 0 {
+				errs = append(errs, fmt.Errorf("kubelet.%s[%s] is negative: %s", field, name, q.String()))
+			}
+		}
+	}
+	signals := make([]string, 0, len(kubelet.EvictionHard))
+	for signal := range kubelet.EvictionHard {
+		signals = append(signals, signal)
+	}
+	sort.Strings(signals)
+	for _, signal := range signals {
+		value := kubelet.EvictionHard[signal]
+		if !evictionSignals[signal] {
+			errs = append(errs, fmt.Errorf("kubelet.evictionHard[%s] is not supported; use memory.available or nodefs.available", signal))
+			continue
+		}
+		if q, ok := evictionQuantity(value, resource.MustParse("1Gi")); !ok || q.Sign() < 0 {
+			errs = append(errs, fmt.Errorf("kubelet.evictionHard[%s] = %q is neither a non-negative quantity nor a percentage from 0%% to 100%%", signal, value))
+		}
+	}
+	return errors.Join(errs...)
 }

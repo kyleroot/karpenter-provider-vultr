@@ -41,7 +41,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - `pkg/providers/instancetype/`: catalogue, filtering, capacity and overhead, pricing.
 - `pkg/cache/`: unavailable-offerings cache.
 - `pkg/cloudprovider/`: the ten interface methods and drift.
-- `pkg/controllers/`: NodeClass status and hash, orphan-pool garbage collection, catalogue refresh.
+- `pkg/controllers/`: NodeClass status, orphan-pool garbage collection, catalogue refresh.
 - `pkg/fake/`: stateful fake Vultr API.
 - `charts/`, `examples/`, `docs/`, `test/e2e/`.
 
@@ -98,7 +98,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 2. **Scaffold (done 2026-11-29):** Go module, `VultrNodeClass` CRD, kwok-style wiring that compiles against core v1.15.1.
 3. **Fake API and catalogue (done 2026-11-29)**, with properties and the decoder fuzz test. The fake covers plans and availability so far; its node-pool half lands with milestone 4. The catalogue is not yet wired into `GetInstanceTypes`, which needs the NodeClass lookup from milestone 4.
 4. **VKE instance provider and CloudProvider (done 2026-11-29)**, with the state-machine properties. The catalogue is loaded once at start-up until the refresh controller of milestone 5 exists. Out-of-stock detection works against the fake only: the real API's error for it is unknown, so the client has no matcher yet.
-5. **Controllers and envtest:** NodeClass status and hash, orphan-pool garbage collection, catalogue refresh.
+5. **Controllers and envtest (done 2026-11-29):** NodeClass status, orphan-pool garbage collection, catalogue refresh, and an integration suite (`test/integration`) that runs core's scheduler and provisioner against the provider. There is no hash controller: drift compares the hash recorded on the NodeClaim with one computed from the NodeClass directly. Not done: a finalizer that keeps a NodeClass from being deleted while NodeClaims use it.
 6. **Helm charts and docs.**
 7. **Live spike (needs a Vultr account; runs as soon as one exists, ideally before milestone 4).** Measure on a real VKE cluster:
    - maximum pools per cluster, and whether it can be raised;

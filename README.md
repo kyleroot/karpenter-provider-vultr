@@ -2,7 +2,7 @@
 
 A [Karpenter](https://karpenter.sh) cloud provider for [Vultr Kubernetes Engine](https://www.vultr.com/kubernetes/) (VKE).
 
-**Status: early development, not yet run against a real cluster. Launching, finding and deleting nodes through VKE node pools is implemented and tested against an in-memory fake of the Vultr API only. The NodeClass controller, garbage collection of leaked pools and the Helm chart are still to come.**
+**Status: early development, not yet run against a real cluster. Launching, finding and deleting nodes through VKE node pools, NodeClass validation, garbage collection of leaked pools and catalogue refresh are implemented, and tested against an in-memory fake of the Vultr API only. The Helm chart is still to come.**
 
 This is a community project. It is not affiliated with or endorsed by Vultr.
 
@@ -26,7 +26,8 @@ Requires Go 1.26.10 or later.
 
 - `make generate` regenerates the CRD and deepcopy code.
 - `make build` builds the controller into `bin/`.
-- `make test` runs the unit and property tests.
+- `make test` runs the unit, property and integration tests. The integration suite runs Karpenter's scheduler against the provider with a local test API server, which is downloaded on first use.
+- `make test-unit` runs only the tests that need no API server.
 - `make fuzz` fuzzes the plans decoder for 30 seconds.
 
 ## Licence
