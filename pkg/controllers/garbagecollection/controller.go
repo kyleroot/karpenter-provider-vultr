@@ -107,7 +107,11 @@ func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
 			continue
 		}
 		if err := c.pools.DeletePool(ctx, pool.PoolID); err != nil {
-			errs = append(errs, err)
+			// VKE refuses to delete a pool it is still setting up.
+			// That is expected, and the next pass tries again.
+			if !errors.Is(err, vke.ErrPoolPending) {
+				errs = append(errs, err)
+			}
 			stillOrphaned[pool.PoolID] = since
 			continue
 		}

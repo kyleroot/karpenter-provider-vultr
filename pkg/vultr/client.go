@@ -58,6 +58,8 @@ func (e *APIError) Is(target error) bool {
 	switch target {
 	case ErrPlanUnavailable:
 		return e.StatusCode == http.StatusUnprocessableEntity && strings.Contains(e.Body, invalidPlanMessage)
+	case ErrPoolNotActive:
+		return e.StatusCode == http.StatusForbidden && strings.Contains(e.Body, poolNotActiveMessage)
 	}
 	return false
 }
@@ -100,7 +102,8 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 	c := &Client{
 		baseURL: DefaultBaseURL,
 		apiKey:  apiKey,
-		http:    &http.Client{Timeout: 30 * time.Second},
+		// Deleting a node pool took up to 17 seconds on the live API.
+		http: &http.Client{Timeout: 60 * time.Second},
 		limiter: rate.NewLimiter(defaultRequestsPerSecond, defaultBurst),
 		backoff: func(n int) time.Duration { return time.Duration(n) * 500 * time.Millisecond },
 	}

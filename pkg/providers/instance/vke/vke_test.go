@@ -69,6 +69,7 @@ func TestPoolsStayOneToOneWithClaims(t *testing.T) {
 		ctx := context.Background()
 		api := fake.NewAPI()
 		api.NodeDelay = rapid.IntRange(0, 2).Draw(t, "node delay")
+		api.ActiveDelay = rapid.IntRange(0, 2).Draw(t, "active delay")
 		api.DeleteDelay = rapid.IntRange(0, 2).Draw(t, "delete delay")
 		api.PoolCap = rapid.SampledFrom([]int{0, 3, 5}).Draw(t, "pool cap")
 		plans := []string{"vc2-2c-4gb", "vhp-4c-8gb-amd"}
@@ -201,7 +202,7 @@ func TestPoolsStayOneToOneWithClaims(t *testing.T) {
 					if err != nil {
 						t.Fatalf("Delete without faults: %v", err)
 					}
-					if i > api.DeleteDelay+2 {
+					if i > api.NodeDelay+api.ActiveDelay+api.DeleteDelay+2 {
 						t.Fatalf("Delete did not converge to not-found for %s", uid)
 					}
 					api.Tick()
@@ -472,5 +473,34 @@ func TestParseProviderID(t *testing.T) {
 		if _, err := instance.ParseProviderID(bad); err == nil {
 			t.Errorf("ParseProviderID(%q) should fail", bad)
 		}
+	}
+}
+
+// A pool that VKE is still setting up cannot be deleted. Delete must say so
+// without an error, leave the pool for the next attempt, and finish the job
+// once the pool is active.
+func TestDeleteWaitsForAPendingPool(t *testing.T) {
+	api := fake.NewAPI()
+	api.ActiveDelay = 2
+	ctx := context.Background()
+	p := newProvider(api, 0)
+	inst, err := p.Create(ctx, request("uid-1"))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	for tick := range 2 {
+		if err := p.Delete(ctx, "uid-1", inst.ID); err != nil {
+			t.Fatalf("Delete of a pending pool after %d ticks = %v, want nil", tick, err)
+		}
+		if len(api.Pools()) != 1 {
+			t.Fatalf("the pending pool was deleted after %d ticks", tick)
+		}
+		api.Tick()
+	}
+	if err := p.Delete(ctx, "uid-1", inst.ID); err != nil {
+		t.Fatalf("Delete of the active pool: %v", err)
+	}
+	if err := p.Delete(ctx, "uid-1", inst.ID); !errors.Is(err, instance.ErrNotFound) {
+		t.Fatalf("Delete after the pool is gone = %v, want ErrNotFound", err)
 	}
 }

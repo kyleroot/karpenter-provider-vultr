@@ -22,10 +22,12 @@ package vke
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"time"
 
 	"k8s.io/utils/clock"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
@@ -44,6 +46,9 @@ const (
 	// StrategyPerClaim marks a pool that serves a single NodeClaim.
 	StrategyPerClaim = "per-claim"
 
+	// statusDeleting was never seen on the live API, where a delete is
+	// synchronous and the pool is gone when the call returns. The handling
+	// stays as a guard in case a slow delete ever shows the pool again.
 	statusDeleting = "deleting"
 	maxPoolLabel   = 40
 )
@@ -198,8 +203,12 @@ func (p *Provider) Delete(ctx context.Context, nodeClaimUID, instanceID string) 
 		if pool.Status == statusDeleting {
 			continue
 		}
-		if err := p.api.DeleteNodePool(ctx, p.opts.ClusterID, pool.ID); err != nil && !vultr.IsNotFound(err) {
-			return fmt.Errorf("deleting node pool %s: %w", pool.ID, err)
+		// A pending pool stays until a later call: the caller keeps
+		// calling until the pool is reported gone.
+		if err := p.deletePool(ctx, pool.ID); errors.Is(err, ErrPoolPending) {
+			log.FromContext(ctx).V(1).Info("node pool is still pending; deleting it later", "node-pool", pool.ID)
+		} else if err != nil {
+			return err
 		}
 	}
 	if !found {
@@ -238,7 +247,7 @@ func (p *Provider) OwnedPools(ctx context.Context) ([]OrphanCandidate, error) {
 }
 
 // DeletePool deletes an owned pool by id. It refuses pools the provider did
-// not create.
+// not create, and returns ErrPoolPending for a pool too new to delete.
 func (p *Provider) DeletePool(ctx context.Context, poolID string) error {
 	pool, err := p.api.GetNodePool(ctx, p.opts.ClusterID, poolID)
 	if vultr.IsNotFound(err) {
@@ -250,10 +259,24 @@ func (p *Provider) DeletePool(ctx context.Context, poolID string) error {
 	if !Owned(*pool) {
 		return fmt.Errorf("refusing to delete node pool %s: it is not managed by Karpenter", poolID)
 	}
-	if err := p.api.DeleteNodePool(ctx, p.opts.ClusterID, poolID); err != nil && !vultr.IsNotFound(err) {
-		return fmt.Errorf("deleting node pool %s: %w", poolID, err)
+	return p.deletePool(ctx, poolID)
+}
+
+// ErrPoolPending reports that a pool is too new for VKE to delete it yet.
+var ErrPoolPending = errors.New("node pool is still pending and cannot be deleted yet")
+
+// deletePool asks VKE to delete a pool. A pool that is already gone is not
+// an error. One that VKE is still setting up yields ErrPoolPending: it has
+// to be deleted again later.
+func (p *Provider) deletePool(ctx context.Context, poolID string) error {
+	err := p.api.DeleteNodePool(ctx, p.opts.ClusterID, poolID)
+	switch {
+	case err == nil, vultr.IsNotFound(err):
+		return nil
+	case vultr.IsPoolNotActive(err):
+		return fmt.Errorf("node pool %s: %w", poolID, ErrPoolPending)
 	}
-	return nil
+	return fmt.Errorf("deleting node pool %s: %w", poolID, err)
 }
 
 func poolRequest(req instance.CreateRequest) vultr.NodePoolCreate {

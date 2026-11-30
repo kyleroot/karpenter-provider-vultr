@@ -171,6 +171,7 @@ func TestListFailureDeletesNothing(t *testing.T) {
 func TestNoPoolOutlivesItsNodeClaim(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		f := newFixture()
+		f.api.ActiveDelay = rapid.IntRange(0, 2).Draw(t, "active delay")
 		f.api.DeleteDelay = rapid.IntRange(0, 2).Draw(t, "delete delay")
 		claims := map[string]bool{} // uid -> NodeClaim object exists
 		launched := map[string]bool{}
@@ -255,6 +256,12 @@ func TestNoPoolOutlivesItsNodeClaim(t *testing.T) {
 				collect(t)
 				f.clock.Step(garbagecollection.GracePeriod)
 				collect(t)
+				// A pool that is still pending cannot be deleted; it
+				// goes on a later pass, once it is active.
+				for range f.api.NodeDelay + f.api.ActiveDelay {
+					f.api.Tick()
+					collect(t)
+				}
 				for range f.api.DeleteDelay {
 					f.api.Tick()
 				}

@@ -72,6 +72,9 @@ type pool struct {
 	// goneIn is how many ticks remain until a deleting pool disappears;
 	// -1 while the pool is not being deleted.
 	goneIn int
+	// activeIn is how many ticks remain, once the node is listed, until
+	// the pool turns active.
+	activeIn int
 }
 
 // API is an in-memory vultr.API. It is safe for concurrent use.
@@ -94,7 +97,11 @@ type API struct {
 	// NodeDelay is how many ticks pass before a new pool lists its node.
 	// Zero means the node is in the create response.
 	NodeDelay int
-	// DeleteDelay is how many ticks a deleted pool stays listed.
+	// ActiveDelay is how many ticks a new pool stays pending after its
+	// node is listed. A pending pool cannot be deleted, as on the real API.
+	ActiveDelay int
+	// DeleteDelay is how many ticks a deleted pool stays listed. The real
+	// API deletes at once; this models a slow or eventually consistent one.
 	DeleteDelay int
 	// PoolCap is the most pools the cluster may hold; zero means no cap.
 	PoolCap int
@@ -207,6 +214,11 @@ func (a *API) Tick() {
 			if p.nodeIn == 0 {
 				a.addNode(p)
 			}
+		} else if p.activeIn > 0 {
+			p.activeIn--
+			if p.activeIn == 0 {
+				p.Status = StatusActive
+			}
 		}
 		kept = append(kept, p)
 	}
@@ -260,7 +272,9 @@ func (a *API) addNode(p *pool) {
 		Label:       fmt.Sprintf("%s-%d", p.Label, a.nextID),
 		Status:      StatusActive,
 	}}
-	p.Status = StatusActive
+	if p.activeIn == 0 {
+		p.Status = StatusActive
+	}
 }
 
 // begin counts a call and pops its next fault. If the fault strikes before
@@ -386,8 +400,9 @@ func (a *API) CreateNodePool(_ context.Context, clusterID string, req vultr.Node
 			Labels:       maps.Clone(req.Labels),
 			Taints:       slices.Clone(req.Taints),
 		},
-		nodeIn: a.NodeDelay,
-		goneIn: -1,
+		nodeIn:   a.NodeDelay,
+		activeIn: a.ActiveDelay,
+		goneIn:   -1,
 	}
 	if p.nodeIn == 0 {
 		a.addNode(p)
@@ -413,6 +428,9 @@ func (a *API) DeleteNodePool(_ context.Context, clusterID, poolID string) error 
 	for i, p := range a.pools {
 		if p.ID != poolID {
 			continue
+		}
+		if p.goneIn < 0 && p.Status == StatusPending {
+			return &vultr.APIError{StatusCode: http.StatusForbidden, Body: `{"error":"VKE request error: Cannot close Node Pool until it is active.","status":403}`}
 		}
 		if p.goneIn < 0 {
 			if a.DeleteDelay == 0 {
