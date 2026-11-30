@@ -62,7 +62,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - **Reboot:** not implemented (VKE "recycle" destroys and redeploys).
 - **Errors:** plan-unavailable maps to an insufficient-capacity error and a roughly 3-minute unavailable-offerings entry; unrecognised 400s are logged, not guessed at.
 - **Zone:** the region id is used as the zone value, as the Linode provider does. The Vultr CSI driver uses its own bare `region` key, so there is no collision.
-- **Taints:** the pool carries the NodeClaim's lasting taints only. Startup taints and `karpenter.sh/unregistered` are not sent, because a pool taint may be re-applied by VKE after Karpenter removes it; core v1.15.1 registers nodes without the unregistered taint (it only logs an event). Revisit after the live spike.
+- **Taints:** the pool carries the NodeClaim's taints, its startup taints and `karpenter.sh/unregistered`. VKE passes them to the kubelet to register with and does not restore them once removed (checked live), so Karpenter lifts them as on other providers. Still to check: that a node reboot does not bring them back.
 
 ### Instance catalogue
 

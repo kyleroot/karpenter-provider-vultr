@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -190,10 +191,52 @@ func TestCreatePassesNodeClassSettingsAndTaints(t *testing.T) {
 	if pool.Tag != "team-a" {
 		t.Errorf("tag = %q", pool.Tag)
 	}
-	// Startup taints are left to Karpenter: a pool taint would outlive them.
-	if len(pool.Taints) != 1 || pool.Taints[0].Key != "dedicated" {
-		t.Errorf("taints = %+v, want only the lasting taint", pool.Taints)
+	want := []vultr.Taint{
+		{Key: "dedicated", Value: "db", Effect: "NoSchedule"},
+		{Key: "starting", Effect: "NoSchedule"},
+		{Key: karpv1.UnregisteredTaintKey, Effect: "NoExecute"},
 	}
+	if !slices.Equal(pool.Taints, want) {
+		t.Errorf("taints = %+v, want %+v", pool.Taints, want)
+	}
+}
+
+// Property: the pool carries every taint and startup taint of the NodeClaim
+// and the unregistered taint, each key and effect once, and nothing else.
+func TestPoolCarriesRegistrationTaints(t *testing.T) {
+	genTaint := rapid.Custom(func(t *rapid.T) corev1.Taint {
+		return corev1.Taint{
+			Key:    rapid.SampledFrom([]string{"a", "b", "example.com/c", karpv1.UnregisteredTaintKey}).Draw(t, "key"),
+			Value:  rapid.SampledFrom([]string{"", "x"}).Draw(t, "value"),
+			Effect: rapid.SampledFrom([]corev1.TaintEffect{corev1.TaintEffectNoSchedule, corev1.TaintEffectNoExecute, corev1.TaintEffectPreferNoSchedule}).Draw(t, "effect"),
+		}
+	})
+	rapid.Check(t, func(t *rapid.T) {
+		e := newEnv(t.Fatalf, defaultPlans)
+		claim := e.claim("1", "1Gi")
+		claim.Spec.Taints = rapid.SliceOfN(genTaint, 0, 4).Draw(t, "taints")
+		claim.Spec.StartupTaints = rapid.SliceOfN(genTaint, 0, 4).Draw(t, "startup taints")
+		if _, err := e.cp.Create(e.ctx, claim); err != nil {
+			t.Fatal(err)
+		}
+		type keyEffect struct{ key, effect string }
+		got := map[keyEffect]int{}
+		for _, taint := range e.api.Pools()[0].Taints {
+			got[keyEffect{taint.Key, taint.Effect}]++
+		}
+		want := map[keyEffect]bool{{karpv1.UnregisteredTaintKey, "NoExecute"}: true}
+		for _, taint := range slices.Concat(claim.Spec.Taints, claim.Spec.StartupTaints) {
+			want[keyEffect{taint.Key, string(taint.Effect)}] = true
+		}
+		for ke, n := range got {
+			if n != 1 || !want[ke] {
+				t.Fatalf("pool has taint %+v %d times; wanted set %v", ke, n, want)
+			}
+		}
+		if len(got) != len(want) {
+			t.Fatalf("pool taints %v, want %v", got, want)
+		}
+	})
 }
 
 func TestCreateWithoutAReadyNodeClass(t *testing.T) {

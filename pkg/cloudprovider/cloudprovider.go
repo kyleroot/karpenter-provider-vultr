@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/awslabs/operatorpkg/status"
@@ -105,7 +106,7 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 		Tag:           deref(nodeClass.Spec.Tag),
 		UserData:      deref(nodeClass.Spec.UserData),
 		VPCOnly:       deref(nodeClass.Spec.VPCOnly),
-		Taints:        nodeClaim.Spec.Taints,
+		Taints:        registrationTaints(nodeClaim),
 	})
 	switch {
 	case errors.Is(err, instance.ErrInsufficientCapacity):
@@ -283,6 +284,25 @@ func withoutAvailability(it *cloudprovider.InstanceType) *cloudprovider.Instance
 // cheapestCompatible picks the cheapest instance type that satisfies the
 // NodeClaim's requirements, has an available offering and fits its resource
 // requests. Ties go to the name that sorts first, so the choice is stable.
+// registrationTaints are the taints a node must carry when it first joins:
+// the NodeClaim's own, its startup taints, and Karpenter's unregistered
+// taint, which keeps pods off until Karpenter has taken the node on.
+//
+// They go on the node pool, and VKE hands them to the kubelet to register
+// with. VKE does not put them back once removed (checked live, 2026-11-30),
+// so Karpenter and whoever owns a startup taint can lift them as usual.
+func registrationTaints(nodeClaim *karpv1.NodeClaim) []corev1.Taint {
+	var out []corev1.Taint
+	for _, group := range [][]corev1.Taint{nodeClaim.Spec.Taints, nodeClaim.Spec.StartupTaints, {karpv1.UnregisteredNoExecuteTaint}} {
+		for _, taint := range group {
+			if !slices.ContainsFunc(out, func(have corev1.Taint) bool { return have.MatchTaint(&taint) }) {
+				out = append(out, taint)
+			}
+		}
+	}
+	return out
+}
+
 func cheapestCompatible(types []*cloudprovider.InstanceType, nodeClaim *karpv1.NodeClaim) *cloudprovider.InstanceType {
 	reqs := scheduling.NewNodeSelectorRequirementsWithMinValues(nodeClaim.Spec.Requirements...)
 	type candidate struct {

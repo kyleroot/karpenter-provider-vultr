@@ -103,7 +103,7 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 		baseURL: DefaultBaseURL,
 		apiKey:  apiKey,
 		// Deleting a node pool took up to 17 seconds on the live API.
-		http: &http.Client{Timeout: 60 * time.Second},
+		http:    &http.Client{Timeout: 60 * time.Second},
 		limiter: rate.NewLimiter(defaultRequestsPerSecond, defaultBurst),
 		backoff: func(n int) time.Duration { return time.Duration(n) * 500 * time.Millisecond },
 	}
