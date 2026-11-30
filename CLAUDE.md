@@ -12,7 +12,8 @@ A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 202
 - Property-based tests with `pgregory.net/rapid` are required: every feature lands with its properties, alongside ordinary unit tests.
 - CRD API group: `karpenter.ksroot.com` (not a `vultr.com` name, since the project is not Vultr's).
 - Develop against the fake Vultr API in `pkg/fake/`. A live test on VKE passed on 2026-11-30 (results in `docs/design.md`); live runs use the throwaway cluster in `hack/test-cluster`, with the controller run locally (see `docs/development.md`).
-- Open work is in the GitHub issues. Docs live in `docs/` and build into a Hugo site (Hextra theme) from `website/` with `make docs`; Kyle prefers Hugo (2026-11-30). GitHub Pages is not enabled yet.
+- Open work is in the GitHub issues. Docs are the Markdown pages in `docs/`, built into a Hugo site from `website/` with `make docs` (Kyle prefers Hugo, 2026-11-30). GitHub Pages is not enabled yet.
+- **Docs site aesthetic (Kyle, 2026-11-30):** an open source project site of 2000 to 2005 (banner, breadcrumb strip, left navigation column, bar headings, small sans-serif on white, in the manner of the Apache project sites of the time), built with **modern semantic HTML and CSS and current accessibility practice**: skip link, landmarks, `aria-current`, visible focus, WCAG AA contrast, rem sizing, one column on phones, no scripts. The project's own layouts and stylesheet (`website/layouts`, `website/static/css/site.css`), no theme. Keep both halves when changing anything.
 
 ## Models to read
 - `kubernetes-sigs/karpenter` (`kwok/` is the minimal wiring reference; `pkg/cloudprovider/types.go` is the interface).

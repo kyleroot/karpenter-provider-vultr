@@ -1,6 +1,5 @@
 ---
 title: Karpenter provider for Vultr
-layout: docs
 weight: 1
 ---
 

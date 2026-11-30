@@ -1,0 +1,135 @@
+/* The look of an open source project site of about 2000 to 2005: banner,
+   breadcrumb strip, left navigation column, bar headings, small sans-serif
+   text on white. Built with current HTML and CSS and current accessibility
+   practice: landmarks, a skip link, visible focus, sizes in rem, one column
+   on narrow screens, no scripts.
+
+   Contrast (WCAG 2.2 AA needs 4.5:1): body text 21:1; links 9.4:1, visited
+   11:1 (8.1:1 and 9.5:1 on the navigation column); banner 12.6:1; h2 bar
+   6.6:1; h3 bar 4.6:1; table headers 14.7:1. */
+
+:root {
+  color-scheme: light;
+  --page: #fff;
+  --ink: #000;
+  --link: #0000ee;
+  --visited: #551a8b;
+  --active: #b00000;
+  --banner: #003366;
+  --banner-sub: #cfd8e8;
+  --bar: #525d76;          /* section heading bars */
+  --bar-minor: #6a7592;
+  --panel: #eeeeee;        /* navigation column, breadcrumb strip */
+  --panel-edge: #999999;
+  --th: #d0d8e8;
+  --code: #f4f4f4;
+  --sans: Verdana, Arial, Helvetica, "DejaVu Sans", "Liberation Sans", sans-serif;
+  --mono: "Courier New", Courier, "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { background: var(--page); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 0.9375rem;            /* rem: follows the reader's browser setting */
+  line-height: 1.55;
+  overflow-wrap: break-word;
+}
+
+/* Skip link: hidden until focused by keyboard. */
+.skip {
+  position: absolute; left: -9999px; top: 0;
+  padding: .5rem .75rem; background: #fff; color: var(--ink); border: 2px solid var(--ink);
+}
+.skip:focus { left: 1rem; top: 1rem; z-index: 10; }
+main:focus { outline: none; }
+
+/* Links: always underlined, the classic colours, a clear focus ring. */
+a { color: var(--link); text-decoration: underline; text-underline-offset: .12em; }
+a:visited { color: var(--visited); }
+a:hover, a:active { color: var(--active); }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; background: #ffff66; color: var(--ink); }
+
+/* Banner. */
+.banner { background: var(--banner); color: #fff; padding: .9rem 1.25rem .8rem; border-bottom: 3px solid var(--bar); }
+.banner p { margin: 0; }
+.project { font-size: 1.6rem; font-weight: bold; line-height: 1.2; }
+.project a, .project a:visited { color: #fff; text-decoration: none; }
+.project a:hover { text-decoration: underline; }
+.tagline { color: var(--banner-sub); font-size: .9rem; margin-top: .15rem !important; }
+.banner :focus-visible { outline-color: #fff; background: #ffff66; color: #000; }
+
+/* Breadcrumb strip. */
+.crumbs {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1.5rem;
+  background: var(--panel); border-bottom: 1px solid var(--panel-edge);
+  padding: .3rem 1.25rem; font-size: .8rem;
+}
+.crumbs ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; }
+.crumbs li + li::before { content: ">"; margin: 0 .5em; }
+.crumbs p { margin: 0; }
+
+/* Two columns; one on narrow screens, with the navigation after the banner. */
+.columns { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; }
+main { padding: 1rem 1.5rem 2rem; max-width: 58rem; }
+
+.side { background: var(--panel); border-right: 1px solid var(--panel-edge); border-bottom: 1px solid var(--panel-edge); padding: .9rem .75rem 1rem; font-size: .85rem; }
+.side section + section { margin-top: 1rem; }
+.side h2 { font-size: .85rem; margin: 0 0 .3rem; padding: .15rem .4rem; background: var(--bar); color: #fff; }
+.side ul { list-style: none; margin: 0; padding: 0 .4rem; }
+.side li { margin: .2rem 0; }
+.side a[aria-current="page"] { color: var(--ink); font-weight: bold; text-decoration: none; }
+.side a[aria-current="page"]::before { content: "\00BB\00A0"; }
+
+@media (max-width: 48rem) {
+  .columns { display: block; }
+  .side { border-right: 0; }
+  .side ul { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+  main { padding: 1rem; }
+}
+
+/* Headings: the page title plain, sections as bars. */
+h1, h2, h3, h4 { line-height: 1.25; }
+h1 { font-size: 1.5rem; margin: .25rem 0 1rem; padding-bottom: .25rem; border-bottom: 1px solid var(--panel-edge); }
+main h2 { font-size: 1.05rem; margin: 1.75rem 0 .75rem; padding: .25rem .5rem; background: var(--bar); color: #fff; }
+main h3 { font-size: .95rem; margin: 1.5rem 0 .6rem; padding: .2rem .5rem; background: var(--bar-minor); color: #fff; }
+main h4 { font-size: .95rem; margin: 1.25rem 0 .5rem; }
+main h2 code, main h3 code { background: transparent; border: 0; color: inherit; padding: 0; }
+
+p, ul, ol, dl, pre, .table-wrap { margin: 0 0 1rem; }
+li { margin: .2rem 0; }
+li > ul, li > ol { margin-bottom: .25rem; }
+
+/* "Contents" box at the top of longer pages. */
+.contents { display: inline-block; min-width: 14rem; border: 1px solid var(--panel-edge); background: var(--panel); padding: .5rem .9rem .4rem; margin: 0 0 1rem; font-size: .875rem; }
+.contents h2 { background: transparent; color: var(--ink); font-size: .875rem; margin: 0 0 .25rem; padding: 0; }
+.contents ul { margin: 0; padding-left: 1.25rem; }
+
+/* Code. */
+code, pre, kbd, samp { font-family: var(--mono); font-size: .95em; }
+:not(pre) > code { background: var(--code); border: 1px solid #ddd; padding: 0 .2em; }
+pre { background: var(--code); border: 1px solid var(--panel-edge); padding: .6rem .8rem; overflow-x: auto; line-height: 1.4; }
+pre:focus-visible { background: var(--code); }
+
+/* Tables: ruled, tinted header row; wide ones scroll within the page. */
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; font-size: .9rem; }
+th, td { border: 1px solid var(--panel-edge); padding: .3rem .6rem; text-align: left; vertical-align: top; }
+th { background: var(--th); }
+tbody tr:nth-child(even) td { background: #f7f7f7; }
+
+hr { border: 0; border-top: 1px solid var(--panel-edge); margin: 1.5rem 0; }
+
+.colophon { border-top: 1px solid var(--panel-edge); background: var(--panel); padding: .75rem 1.25rem 1rem; font-size: .78rem; text-align: center; }
+.colophon p { margin: .15rem 0; }
+
+@media print {
+  .side, .skip, .crumbs { display: none; }
+  .columns { display: block; }
+  main h2, main h3, .side h2 { background: transparent; color: #000; border-bottom: 1px solid #000; padding-left: 0; }
+  a { color: #000; }
+}

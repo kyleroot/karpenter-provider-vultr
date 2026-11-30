@@ -1,0 +1,11 @@
+{{ define "main" }}
+<h1>{{ .Title }}</h1>
+{{ $toc := .TableOfContents }}
+{{ if gt (len (findRE "<li>" $toc)) 2 }}
+<div class="contents">
+  <h2 id="contents-heading">Contents</h2>
+  <nav aria-labelledby="contents-heading">{{ $toc | replaceRE "^<nav id=\"TableOfContents\">" "" | replaceRE "</nav>$" "" | safeHTML }}</nav>
+</div>
+{{ end }}
+{{ .Content | replaceRE "(?s)^\\s*<h1[^>]*>.*?</h1>" "" | safeHTML }}
+{{ end }}

@@ -19,22 +19,28 @@ Deleting the node is deleting the pool. Nothing is shared between NodeClaims, so
 
 ## From pending pod to node
 
-```mermaid
-sequenceDiagram
-    participant S as Karpenter core
-    participant P as Vultr provider
-    participant V as Vultr API
-    participant K as VKE node
-    S->>P: GetInstanceTypes(NodePool)
-    P-->>S: plans in stock, with prices and allocatable
-    S->>S: schedule pending pods, create NodeClaim
-    S->>P: Create(NodeClaim)
-    P->>V: list node pools (one for this NodeClaim already?)
-    P->>V: create node pool, 1 node, chosen plan
-    V-->>P: pool and node id
-    P-->>S: providerID vultr://<node id>
-    K->>S: kubelet registers the Node
-    S->>S: match Node to NodeClaim, lift the unregistered taint
+```text
+ Karpenter core            Vultr provider             Vultr API         VKE node
+       |                         |                        |                 |
+       |-- GetInstanceTypes ---->|                        |                 |
+       |<-- plans in stock, -----|                        |                 |
+       |    prices, allocatable  |                        |                 |
+       |                         |                        |                 |
+  schedules pending pods,        |                        |                 |
+  creates a NodeClaim            |                        |                 |
+       |                         |                        |                 |
+       |-- Create(NodeClaim) --->|                        |                 |
+       |                         |-- list node pools ---->|                 |
+       |                         |   (one for this claim already?)          |
+       |                         |-- create pool, ------->|                 |
+       |                         |   1 node, chosen plan  |-- boots ------->|
+       |                         |<-- pool and node id ---|                 |
+       |<-- vultr://<node id> ---|                        |                 |
+       |                         |                        |                 |
+       |<------------------- kubelet registers the Node --------------------|
+       |                         |                        |                 |
+  matches Node to NodeClaim,     |                        |                 |
+  lifts the unregistered taint   |                        |                 |
 ```
 
 1. **Catalogue.** The provider keeps the Vultr plan list (`GET /v2/plans`, refreshed hourly) and the plans in stock in the cluster's region (`GET /v2/regions/{id}/availability`, every five minutes). It turns each eligible plan into an instance type with a price, capacity and allocatable resources. If a refresh fails it keeps serving the last good copy.
