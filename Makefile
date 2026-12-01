@@ -3,8 +3,11 @@ SETUP_ENVTEST := go run sigs.k8s.io/controller-runtime/tools/setup-envtest@relea
 ENVTEST_K8S_VERSION := 1.36.x
 HELM := go run helm.sh/helm/v3/cmd/helm@v3.19.0
 CHART := charts/karpenter-provider-vultr
+CHAINSAW := go run github.com/kyverno/chainsaw@v0.2.15
+# Which live tests to run: all=true, smoke=true, or category=<name>.
+E2E_SELECTOR := all=true
 
-.PHONY: all generate build test test-unit fuzz vet verify chart-crds chart-lint docs docs-serve
+.PHONY: all generate build test test-unit fuzz vet verify chart-crds chart-lint docs docs-serve e2e e2e-lint
 
 all: generate build test
 
@@ -44,3 +47,11 @@ docs: ## Build the documentation site into website/public
 
 docs-serve: ## Preview the documentation site at http://localhost:1313
 	cd website && hugo server
+
+e2e: ## Run the live end-to-end suite against the cluster in KUBECONFIG (costs money; see test/e2e/README.md)
+	@test -n "$$VULTR_API_KEY" -a -n "$$VKE_CLUSTER_ID" || { echo "VULTR_API_KEY and VKE_CLUSTER_ID must be set; see test/e2e/README.md"; exit 2; }
+	$(CHAINSAW) test test/e2e --config .chainsaw.yaml --selector $(E2E_SELECTOR)
+
+e2e-lint: ## Check the end-to-end scenario files, without a cluster
+	$(CHAINSAW) lint configuration -f .chainsaw.yaml
+	@for f in test/e2e/*/chainsaw-test.yaml; do $(CHAINSAW) lint test -f $$f || exit 1; done

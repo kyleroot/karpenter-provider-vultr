@@ -1,0 +1,32 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: consolidation-replace-node
+  labels:
+    all: "true"
+    category: consolidation
+spec:
+  description: "When a workload shrinks, its node is replaced by a cheaper plan and the old node pool is deleted."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: a 3-CPU pod gets a 4-vCPU node
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-big-node.yaml
+        - assert:
+            file: assert-ready.yaml
+    - name: the pod shrinks and the node is replaced by a smaller one
+      try:
+        - script:
+            content: kubectl -n default set resources deployment e2e-replace --requests=cpu=250m,memory=256Mi
+        - error:
+            file: big-node.yaml
+        - assert:
+            file: assert-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-replace --expect 1

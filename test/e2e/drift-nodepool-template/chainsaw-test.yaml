@@ -1,0 +1,32 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-nodepool-template
+  labels:
+    all: "true"
+    category: drift
+spec:
+  description: "Changing a label in the NodePool template replaces the node with one that carries the new label."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: launch a node
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+    - name: change the template label and wait for the replacement
+      try:
+        - script:
+            content: |
+              set -e
+              old=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-drift-pool -o jsonpath='{.items[0].metadata.name}')
+              kubectl patch nodepool e2e-drift-pool --type=merge -p '{"spec":{"template":{"metadata":{"labels":{"e2e.karpenter.ksroot.com/generation":"two"}}}}}'
+              ../../../hack/e2e/wait-replaced.sh e2e-drift-pool "$old"
+        - assert:
+            file: assert-node-two.yaml
+        - assert:
+            file: assert-ready.yaml

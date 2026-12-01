@@ -1,0 +1,8 @@
+apiVersion: karpenter.sh/v1
+kind: NodeClaim
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-baseline
+status:
+  (conditions[?type == 'Ready']):
+    - status: "True"

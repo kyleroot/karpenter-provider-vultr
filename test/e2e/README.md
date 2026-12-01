@@ -1,0 +1,64 @@
+# Live end-to-end tests
+
+These run against a real VKE cluster with the chart installed in it. They check what the unit and integration tests cannot: that a node really joins, that pods really move, and that Vultr's side ends up clean.
+
+**They spend money**, a dollar or two for the full suite, on whichever Vultr account the API key belongs to.
+
+**Status: drafted, not yet run.** The scenario files pass `make e2e-lint`, which checks their structure only. Expect corrections on the first real run.
+
+The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each scenario is a folder holding a `chainsaw-test.yaml` and the manifests it applies and asserts on.
+
+## Scenarios
+
+| Test | Category | Smoke | What it verifies |
+|---|---|---|---|
+| `baseline-scale-up-down` | baseline | yes | A pending pod gets a node with the expected labels; removing the pod removes the node and its VKE node pool |
+| `scheduling-node-selector` | scheduling | | A pod that selects a plan family gets that family, though a cheaper one is allowed |
+| `scheduling-taints-tolerations` | scheduling | | The NodePool's taint is on the node; a tolerating pod runs, another stays pending and launches nothing |
+| `scheduling-instance-size` | scheduling | | A 3-CPU pod gets a 4-vCPU plan |
+| `scheduling-ephemeral-storage` | scheduling | | A storage request that fits runs; one no plan can hold launches nothing |
+| `storage-block-volume` | storage | | A pod with a Vultr block storage volume runs on a Karpenter node |
+| `consolidation-empty-node` | consolidation | | Two pods on two nodes; when one pod goes, its node and node pool go |
+| `consolidation-replace-node` | consolidation | | When a workload shrinks, its node is replaced by a cheaper plan |
+| `drift-nodeclass` | drift | | Changing the VultrNodeClass replaces the node, and the new pool has the new setting |
+| `drift-nodepool-template` | drift | | Changing a NodePool template label replaces the node |
+
+Selectors, for `make e2e E2E_SELECTOR=...`:
+
+| Selector | Runs |
+|---|---|
+| `all=true` | Everything (the default) |
+| `smoke=true` | The baseline test only: the quickest check that the provider works at all |
+| `category=baseline`, `scheduling`, `storage`, `consolidation`, `drift` | One category |
+
+## Running
+
+You need `terraform`, `kubectl`, Go, and a Vultr API key. The key's access control list must allow the addresses the calls come from: your machine's, and the cluster's nodes, since the controller runs there. In practice that means allowing any address, so use a key for an account kept for testing.
+
+```sh
+export VULTR_API_KEY=...
+hack/e2e/up.sh                 # creates the cluster and installs the chart; prints two exports
+export KUBECONFIG=... VKE_CLUSTER_ID=...
+make e2e                       # or: make e2e E2E_SELECTOR=smoke=true
+hack/e2e/down.sh               # destroys everything, then checks the account
+```
+
+While the controller image is private, `up.sh` also needs `GHCR_USERNAME` and `GHCR_TOKEN` (a GitHub token that can read packages) to create a pull secret.
+
+`up.sh` keeps Terraform state and the kubeconfig in `~/.local/state/karpenter-e2e`, outside the repository.
+
+**Always run `down.sh`**, even after a failure. It deletes Karpenter's NodePools, waits for their nodes, destroys the cluster, and then deletes anything in the account whose name starts with the test cluster's label. If it reports that something is left, that thing is still billing.
+
+In GitHub Actions the `e2e` workflow does the same. It starts only by hand, and needs the `VULTR_API_KEY` repository secret.
+
+## Writing a test
+
+1. **One folder per scenario**, named `<category>-<what>`, with its manifests beside its `chainsaw-test.yaml`. `common/` is only for what several scenarios share.
+2. **Labels:** every test has `all: "true"` and exactly one `category`. Add `smoke: "true"` only to a test that belongs in the quick run.
+3. **Each test creates its own NodePool**, named `e2e-<something>`, and its workloads select it with `karpenter.sh/nodepool`. That is what lets tests run side by side. The shared VultrNodeClass `e2e` is created by `up.sh`; a test that changes a NodeClass makes its own.
+4. **Every test NodePool carries the taint** `e2e.karpenter.ksroot.com/test=true:NoSchedule` and a CPU limit. The taint keeps stray pods off test nodes; the limit caps what a broken test can spend.
+5. **Check Vultr's side** as well as the cluster's where it matters, with `hack/e2e/pools.py`.
+6. **Leave cleanup to Chainsaw**, which deletes what a test applied; anything a test creates with a script, it deletes itself.
+7. **Update the table above** when adding a test.
+
+Waits are long (see `.chainsaw.yaml`) because a VKE node takes three to seven minutes to join, and a node pool cannot be deleted until it is active.

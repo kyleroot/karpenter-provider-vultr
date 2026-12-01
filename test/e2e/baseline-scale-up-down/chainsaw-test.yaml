@@ -1,0 +1,39 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: baseline-scale-up-down
+  labels:
+    all: "true"
+    category: baseline
+    smoke: "true"
+spec:
+  description: "A pending pod gets a node; removing the pod removes the node and its VKE node pool."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: scale up from zero
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-nodeclaim.yaml
+        - assert:
+            file: assert-node.yaml
+        - assert:
+            file: assert-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-baseline --expect 1
+    - name: scale back to zero
+      try:
+        - delete:
+            ref:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: e2e-baseline
+              namespace: default
+        - error:
+            file: no-nodeclaim.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-baseline --expect 0

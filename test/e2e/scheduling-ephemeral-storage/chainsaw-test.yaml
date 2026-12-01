@@ -1,0 +1,30 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scheduling-ephemeral-storage
+  labels:
+    all: "true"
+    category: scheduling
+spec:
+  description: "An ephemeral-storage request a plan can hold is scheduled; one no plan can hold stays pending without a node being launched for it."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: a request that fits runs
+      try:
+        - apply:
+            file: fits.yaml
+        - assert:
+            file: assert-fits-ready.yaml
+    - name: a request no disk can hold launches nothing
+      try:
+        - apply:
+            file: too-big.yaml
+        - sleep:
+            duration: 90s
+        - assert:
+            file: assert-too-big-pending.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-storage --expect 1 --wait 0

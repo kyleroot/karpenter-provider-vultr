@@ -1,5 +1,5 @@
 # -- Overrides the chart's name.
-nameOverride: ""
+nameOverride: "karpenter"
 # -- Overrides the chart's computed fullname.
 fullnameOverride: ""
 # -- Additional labels to add into metadata.

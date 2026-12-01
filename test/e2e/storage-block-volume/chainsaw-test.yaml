@@ -1,0 +1,20 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: storage-block-volume
+  labels:
+    all: "true"
+    category: storage
+spec:
+  description: "A pod with a Vultr block storage volume runs on a node Karpenter launched. The volume is deleted with the test."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: the pod runs with its volume attached
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml

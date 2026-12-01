@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Node
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-taints
+spec:
+  (taints[?key == 'e2e.karpenter.ksroot.com/test']):
+    - effect: NoSchedule
+      value: "true"

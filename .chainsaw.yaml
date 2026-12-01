@@ -1,0 +1,24 @@
+# Settings for the live end-to-end suite in test/e2e. See test/e2e/README.md.
+apiVersion: chainsaw.kyverno.io/v1alpha2
+kind: Configuration
+metadata:
+  name: e2e
+spec:
+  # A VKE node takes three to seven minutes to join, and a node pool cannot
+  # be deleted until it is active, so waits are long.
+  timeouts:
+    apply: 1m
+    assert: 14m
+    error: 14m
+    delete: 14m
+    cleanup: 16m
+    exec: 16m
+  execution:
+    # Each test owns its NodePool, so tests can run side by side.
+    parallel: 3
+    failFast: false
+  cleanup:
+    skipDelete: false
+  report:
+    format: JUNIT-TEST
+    name: e2e-report

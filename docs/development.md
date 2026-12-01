@@ -15,6 +15,7 @@ Requires Go 1.26.10 or later. Go downloads the right toolchain on first build.
 | `make test-unit` | Only the tests that need no API server |
 | `make fuzz` | Fuzzes the plans decoder for 30 seconds |
 | `make chart-lint` | Lints and renders the Helm chart |
+| `make e2e-lint` | Checks the live test scenario files, without a cluster |
 | `make docs`, `make docs-serve` | Builds or previews this documentation site with [Hugo](https://gohugo.io). The layout and stylesheet are in `website/`. |
 | `make verify` | Regenerates code and CRDs, vets, lints the chart, and fails if generated files were out of date |
 
@@ -29,7 +30,7 @@ No test below the last row needs a Vultr account or costs anything.
 | State-machine properties | `pkg/providers/instance/vke`, `pkg/controllers/garbagecollection` | Random sequences of create, delete, crash, lost response and API failure against the fake Vultr API. They check that a NodeClaim never has two nodes, that no pool outlives its NodeClaim, and that pools Karpenter does not own are never touched. |
 | Fuzzing | `pkg/vultr` | The decoder for Vultr's plan list |
 | Integration | `test/integration` | Karpenter's real scheduler, consolidation, drift, expiry and garbage collection, with this provider, against a local Kubernetes API server and the fake Vultr API. CI runs it on every Kubernetes minor VKE offers. |
-| Live | `hack/test-cluster` | A real VKE cluster, created and destroyed with Terraform |
+| Live | `test/e2e`, `hack/test-cluster` | Ten scenarios run with [Chainsaw](https://kyverno.github.io/chainsaw/) against a real VKE cluster with the chart installed: scale up and down, scheduling, storage, consolidation, drift. Drafted and not yet run; see [the suite's README](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/README.md). |
 
 **Every new feature lands with property tests**, not only examples. When a property fails, rapid prints the smallest sequence that breaks it.
 

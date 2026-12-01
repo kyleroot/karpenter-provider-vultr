@@ -1,0 +1,22 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scheduling-node-selector
+  labels:
+    all: "true"
+    category: scheduling
+spec:
+  description: "A pod that selects a plan family gets a node of that family, though a cheaper family is allowed."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: the pod lands on the family it asked for
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-node.yaml
+        - assert:
+            file: assert-ready.yaml

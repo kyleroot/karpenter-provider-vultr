@@ -1,0 +1,36 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-nodeclass
+  labels:
+    all: "true"
+    category: drift
+spec:
+  description: "Changing the VultrNodeClass replaces the node, and the new node pool carries the new setting."
+  steps:
+    - name: create the VultrNodeClass and NodePool
+      try:
+        - apply:
+            file: nodeclass.yaml
+        - apply:
+            file: nodepool.yaml
+    - name: launch a node
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-drift-class --expect 1 --tag karpenter-e2e-before
+    - name: change the tag and wait for the replacement
+      try:
+        - script:
+            content: |
+              set -e
+              old=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-drift-class -o jsonpath='{.items[0].metadata.name}')
+              kubectl patch vultrnodeclass e2e-drift --type=merge -p '{"spec":{"tag":"karpenter-e2e-after"}}'
+              ../../../hack/e2e/wait-replaced.sh e2e-drift-class "$old"
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-drift-class --expect 1 --tag karpenter-e2e-after
+        - assert:
+            file: assert-ready.yaml

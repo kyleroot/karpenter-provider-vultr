@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-drift-pool
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: e2e-drift-pool
+  template:
+    metadata:
+      labels:
+        app: e2e-drift-pool
+    spec:
+      terminationGracePeriodSeconds: 0
+      nodeSelector:
+        karpenter.sh/nodepool: e2e-drift-pool
+      tolerations:
+        - key: e2e.karpenter.ksroot.com/test
+          operator: Exists
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 500m
+              memory: 256Mi

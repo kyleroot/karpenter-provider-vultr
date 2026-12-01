@@ -1,0 +1,30 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: consolidation-empty-node
+  labels:
+    all: "true"
+    category: consolidation
+spec:
+  description: "Two pods that refuse to share a node get two nodes; when one pod goes, its node and node pool go too."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: two pods, two nodes
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-two-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-empty --expect 2
+    - name: one pod fewer, one node fewer
+      try:
+        - script:
+            content: kubectl -n default scale deployment e2e-empty --replicas=1
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-empty --expect 1 --wait 840
+        - assert:
+            file: assert-one-ready.yaml

@@ -1,0 +1,32 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scheduling-taints-tolerations
+  labels:
+    all: "true"
+    category: scheduling
+spec:
+  description: "The NodePool taint reaches the node: a pod that tolerates it runs, one that does not stays pending and gets no node."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: the tolerating pod runs on a tainted node
+      try:
+        - apply:
+            file: tolerant.yaml
+        - assert:
+            file: assert-tolerant-ready.yaml
+        - assert:
+            file: assert-node-tainted.yaml
+    - name: the other pod stays pending and launches nothing
+      try:
+        - apply:
+            file: intolerant.yaml
+        - sleep:
+            duration: 90s
+        - assert:
+            file: assert-intolerant-pending.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-taints --expect 1 --wait 0

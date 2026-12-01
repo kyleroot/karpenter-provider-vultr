@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: e2e-volume
+  namespace: default
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: vultr-block-storage
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-volume
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: e2e-volume
+  template:
+    metadata:
+      labels:
+        app: e2e-volume
+    spec:
+      terminationGracePeriodSeconds: 0
+      nodeSelector:
+        karpenter.sh/nodepool: e2e-volume
+      tolerations:
+        - key: e2e.karpenter.ksroot.com/test
+          operator: Exists
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: e2e-volume
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 500m
+              memory: 256Mi

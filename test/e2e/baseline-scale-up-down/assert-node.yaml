@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Node
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-baseline
+    karpenter.sh/capacity-type: on-demand
+    karpenter.ksroot.com/instance-family: vc2
+    karpenter.ksroot.com/managed: "true"
+    kubernetes.io/arch: amd64
