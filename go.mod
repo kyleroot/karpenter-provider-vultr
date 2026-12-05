@@ -1,6 +1,6 @@
 module github.com/kyleroot/karpenter-provider-vultr
 
-go 1.26.10
+go 1.26.11
 
 require (
 	github.com/awslabs/operatorpkg v0.0.0-20261002163259-5e8ed3699dea
@@ -16,7 +16,7 @@ require (
 	k8s.io/utils v0.0.0-20260319190234-28399d86e0b5
 	pgregory.net/rapid v1.3.0
 	sigs.k8s.io/controller-runtime v0.24.1
-	sigs.k8s.io/karpenter v1.15.1
+	sigs.k8s.io/karpenter v1.15.2
 )
 
 require (

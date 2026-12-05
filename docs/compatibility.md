@@ -7,7 +7,7 @@ weight: 6
 
 ## Karpenter
 
-The provider is built on Karpenter core [`sigs.k8s.io/karpenter`](https://github.com/kubernetes-sigs/karpenter) **v1.15.1**, with the `karpenter.sh/v1` API for NodePools and NodeClaims.
+The provider is built on Karpenter core [`sigs.k8s.io/karpenter`](https://github.com/kubernetes-sigs/karpenter) **v1.15.2**, with the `karpenter.sh/v1` API for NodePools and NodeClaims.
 
 ## Kubernetes
 

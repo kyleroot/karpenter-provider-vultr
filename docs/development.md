@@ -5,7 +5,7 @@ weight: 8
 
 # Development
 
-Requires Go 1.26.10 or later. Go downloads the right toolchain on first build.
+Requires Go 1.26.11 or later. Go downloads the right toolchain on first build.
 
 | Command | What it does |
 |---|---|

@@ -33,5 +33,6 @@ Open work is tracked in the [GitHub issues](https://github.com/kyleroot/karpente
 | [Comparison](comparison.md) | How this differs from the VKE cluster autoscaler and from other Karpenter providers |
 | [Development](development.md) | Building, the test layers, running against a throwaway cluster |
 | [Design notes](design.md) | The original design, the live test results and open risks |
+| [Upstream watch](upstream-watch.md) | Changes coming in Karpenter core and what they mean here |
 
 Karpenter itself is documented at [karpenter.sh](https://karpenter.sh/docs/). NodePools, scheduling and disruption work the same here as there; these pages cover only what is specific to Vultr.

@@ -89,7 +89,7 @@ Karpenter's own concepts (NodePools, scheduling, disruption) are documented at [
 
 ## Development
 
-Requires Go 1.26.10 or later.
+Requires Go 1.26.11 or later.
 
 ```sh
 make build   # controller binary in bin/
