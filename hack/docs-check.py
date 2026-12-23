@@ -344,6 +344,24 @@ def check_markdown(external: dict[str, set[str]]) -> tuple[list[str], int]:
     return issues, count
 
 
+def check_e2e_inventory() -> list[str]:
+    """Every live scenario is listed in the suite's README and in the plan."""
+    e2e = os.path.join(ROOT, "test", "e2e")
+    issues = []
+    scenarios = sorted(n for n in os.listdir(e2e) if os.path.isfile(os.path.join(e2e, n, "chainsaw-test.yaml")))
+    for name in ("README.md", "PLAN.md"):
+        text = open(os.path.join(e2e, name), encoding="utf-8").read()
+        listed = set(re.findall(r"^\|(?: S\d+ \|)? `([a-z0-9-]+)` \|", text, flags=re.M))
+        for scenario in scenarios:
+            if scenario not in listed:
+                issues.append(f"test/e2e/{name}: scenario {scenario} has no row")
+        for row in sorted(listed - set(scenarios)):
+            if name == "README.md" and not os.path.isdir(os.path.join(e2e, row)):
+                continue  # the README's other tables hold selectors, not folders
+            issues.append(f"test/e2e/{name}: row {row} has no scenario folder")
+    return issues
+
+
 def check_external(external: dict[str, set[str]]) -> tuple[list[str], list[str]]:
     repo = "https://github.com/kyleroot/karpenter-provider-vultr"
 
@@ -395,6 +413,7 @@ def main() -> int:
         issues += check_site_files(out)
     md_issues, md_links = check_markdown(external)
     issues += md_issues
+    issues += check_e2e_inventory()
     for what, fg, bg, ratio, least in contrast_table():
         if ratio < least:
             issues.append(f"contrast: {what} is {ratio:.2f}:1 ({fg} on {bg}); it needs {least}:1")
