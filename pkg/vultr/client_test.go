@@ -104,6 +104,56 @@ func TestRetriesServerErrorsAndRateLimits(t *testing.T) {
 	}
 }
 
+func TestRateLimitHonoursRetryAfter(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "secret", func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprint(w, `{"available_plans":["vc2-1c-2gb"],"available_vpc_only_plans":[]}`)
+	})
+	start := time.Now()
+	if _, err := c.ListAvailablePlans(context.Background(), "ewr"); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
+		t.Errorf("elapsed = %v, want at least ~1s from Retry-After", elapsed)
+	}
+	if calls.Load() != 2 {
+		t.Errorf("made %d calls, want 2", calls.Load())
+	}
+}
+
+func TestRateLimitIgnoresInvalidRetryAfter(t *testing.T) {
+	for _, header := range []string{"", "0", "-5", "not-a-number", "Wed, 21 Oct 2015 07:28:00 GMT"} {
+		t.Run("header="+header, func(t *testing.T) {
+			var calls atomic.Int32
+			c := newTestClient(t, "secret", func(w http.ResponseWriter, _ *http.Request) {
+				if calls.Add(1) == 1 {
+					if header != "" {
+						w.Header().Set("Retry-After", header)
+					}
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				fmt.Fprint(w, `{"available_plans":["vc2-1c-2gb"],"available_vpc_only_plans":[]}`)
+			})
+			start := time.Now()
+			if _, err := c.ListAvailablePlans(context.Background(), "ewr"); err != nil {
+				t.Fatal(err)
+			}
+			if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+				t.Errorf("elapsed = %v, invalid Retry-After %q should fall back to zero backoff", elapsed, header)
+			}
+			if calls.Load() != 2 {
+				t.Errorf("made %d calls, want 2", calls.Load())
+			}
+		})
+	}
+}
+
 func TestGivesUpAfterRepeatedServerErrors(t *testing.T) {
 	var calls atomic.Int32
 	c := newTestClient(t, "", func(w http.ResponseWriter, _ *http.Request) {

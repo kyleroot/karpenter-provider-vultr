@@ -19,6 +19,7 @@ package nodeclass
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"time"
 
@@ -106,8 +107,10 @@ func (c *Controller) Reconcile(ctx context.Context, nodeClass *v1alpha1.VultrNod
 
 // Validate checks the parts of a NodeClass the CRD schema cannot.
 func Validate(nodeClass *v1alpha1.VultrNodeClass) error {
-	if ud := nodeClass.Spec.UserData; ud != nil && len(*ud) > MaxUserDataBytes {
-		return fmt.Errorf("userData is %d bytes, more than the %d allowed", len(*ud), MaxUserDataBytes)
+	if ud := nodeClass.Spec.UserData; ud != nil {
+		if encoded := base64.StdEncoding.EncodedLen(len(*ud)); encoded > MaxUserDataBytes {
+			return fmt.Errorf("userData is %d bytes (%d base64-encoded), more than the %d allowed", len(*ud), encoded, MaxUserDataBytes)
+		}
 	}
 	return instancetype.ValidateKubelet(nodeClass.Spec.Kubelet)
 }

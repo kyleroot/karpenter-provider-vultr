@@ -38,7 +38,7 @@ func TestFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.APIKey != "key" || o.ClusterID != "abc" || o.PoolQuota != 40 || o.VMMemoryOverheadPercent != 0.05 {
+	if o.APIKey != "key" || o.ClusterID != "abc" || o.PoolQuota != 40 || o.VMMemoryOverheadPercent == nil || *o.VMMemoryOverheadPercent != 0.05 {
 		t.Errorf("options = %+v", o)
 	}
 	if !o.AllowedPlanTypes.HasAll("vc2", "vhp", "vcg") || o.AllowedPlanTypes.Len() != 3 {
@@ -51,8 +51,22 @@ func TestFromEnvDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.PoolQuota != 0 || o.AllowedPlanTypes != nil || o.VMMemoryOverheadPercent != 0 {
-		t.Errorf("unset options should be zero: %+v", o)
+	if o.PoolQuota != 0 || o.AllowedPlanTypes != nil || o.VMMemoryOverheadPercent != nil {
+		t.Errorf("unset options should be zero/nil: %+v", o)
+	}
+}
+
+func TestFromEnvZeroOverheadIsPreserved(t *testing.T) {
+	o, err := options.FromEnv(env(map[string]string{
+		options.EnvAPIKey:                  "k",
+		options.EnvClusterID:               "c",
+		options.EnvVMMemoryOverheadPercent: "0",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.VMMemoryOverheadPercent == nil || *o.VMMemoryOverheadPercent != 0 {
+		t.Errorf("VMMemoryOverheadPercent = %v, want pointer to 0", o.VMMemoryOverheadPercent)
 	}
 }
 
@@ -70,4 +84,37 @@ func TestFromEnvReportsEveryProblem(t *testing.T) {
 			t.Errorf("error does not mention %s: %v", name, err)
 		}
 	}
+}
+
+func FuzzFromEnv(f *testing.F) {
+	f.Add("key", "cluster", "40", "vc2,vhp", "0.05")
+	f.Add(" key ", " c ", "0", "", "0")
+	f.Add("", "", "-1", " , ", "1.5")
+	f.Fuzz(func(t *testing.T, apiKey, clusterID, quota, planTypes, overhead string) {
+		o, err := options.FromEnv(env(map[string]string{
+			options.EnvAPIKey:                  apiKey,
+			options.EnvClusterID:               clusterID,
+			options.EnvPoolQuota:               quota,
+			options.EnvAllowedPlanTypes:        planTypes,
+			options.EnvVMMemoryOverheadPercent: overhead,
+		}))
+		if err != nil {
+			return
+		}
+		if o.APIKey == "" || o.ClusterID == "" {
+			t.Fatalf("accepted empty required field: %+v", o)
+		}
+		if o.APIKey != strings.TrimSpace(o.APIKey) || o.ClusterID != strings.TrimSpace(o.ClusterID) {
+			t.Fatalf("required fields not trimmed: %+v", o)
+		}
+		if o.PoolQuota < 0 {
+			t.Fatalf("negative PoolQuota accepted: %d", o.PoolQuota)
+		}
+		if o.AllowedPlanTypes != nil && o.AllowedPlanTypes.Len() == 0 {
+			t.Fatalf("empty non-nil AllowedPlanTypes accepted")
+		}
+		if o.VMMemoryOverheadPercent != nil && (*o.VMMemoryOverheadPercent < 0 || *o.VMMemoryOverheadPercent >= 1) {
+			t.Fatalf("out-of-range VMMemoryOverheadPercent accepted: %v", *o.VMMemoryOverheadPercent)
+		}
+	})
 }

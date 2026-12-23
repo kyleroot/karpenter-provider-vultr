@@ -1,0 +1,4 @@
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: e2e-finalizer

@@ -49,8 +49,8 @@ type Options struct {
 	// defaults.
 	AllowedPlanTypes sets.Set[string]
 	// VMMemoryOverheadPercent is the share of a plan's memory, between 0
-	// and 1, assumed lost to virtualisation; zero means the default.
-	VMMemoryOverheadPercent float64
+	// and 1, assumed lost to virtualisation; nil means the default.
+	VMMemoryOverheadPercent *float64
 }
 
 // FromEnv reads the options through getenv, which has the signature of
@@ -90,7 +90,7 @@ func FromEnv(getenv func(string) string) (Options, error) {
 		if err != nil || f < 0 || f >= 1 {
 			errs = append(errs, fmt.Errorf("%s must be a number from 0 up to but not including 1, got %q", EnvVMMemoryOverheadPercent, v))
 		}
-		o.VMMemoryOverheadPercent = f
+		o.VMMemoryOverheadPercent = &f
 	}
 	if len(errs) > 0 {
 		return Options{}, errors.Join(errs...)

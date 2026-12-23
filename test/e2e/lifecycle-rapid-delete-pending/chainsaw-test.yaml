@@ -1,0 +1,31 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: lifecycle-rapid-delete-pending
+  labels:
+    all: "true"
+    category: lifecycle
+spec:
+  description: "Deleting a NodePool while its node's VKE node pool is still pending eventually deletes both the NodeClaim and the pool."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: launch a workload and wait for the NodeClaim to appear
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-nodeclaim.yaml
+    # Deleting only the workload would leave the NodeClaim until its node had
+    # joined and been found empty. Deleting the NodePool deletes the NodeClaim
+    # at once, while VKE still refuses to delete the pending pool.
+    - name: delete the NodePool immediately and confirm everything cleans up
+      try:
+        - script:
+            content: kubectl delete nodepools.karpenter.sh e2e-rapid-delete --wait=false
+        - error:
+            file: no-nodeclaim.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-rapid-delete --expect 0

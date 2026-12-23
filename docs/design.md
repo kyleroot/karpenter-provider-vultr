@@ -31,7 +31,7 @@ Research findings that shape the design:
 
 Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `auto_scaler=false`, plan chosen by Karpenter.
 
-- Ownership is recorded in the pool's `labels` map, all under `karpenter.ksroot.com/` (managed, nodeclaim, nodeclaim-uid, nodepool, pool-strategy), since tag character rules are unknown. A pool without the managed label is never modified or deleted, even if it carries a NodeClaim's uid.
+- Ownership is recorded in the pool's `labels` map, all under `karpenter.ksroot.com/` (managed, nodeclaim, nodeclaim-uid, nodepool, pool-strategy, vultrnodeclass-hash), since tag character rules are unknown. A pool without the managed label is never modified or deleted, even if it carries a NodeClaim's uid.
 - This removes node claiming, concurrent-create races and last-node handling. Delete is "delete the pool".
 - A quota preflight (`VKE_NODE_POOL_QUOTA`, off by default until the real cap is known) refuses to create past the per-cluster pool cap and reports a plain retryable error, never a capacity error.
 - The strategy sits behind an `instance.Provider` interface, so a shared-pool or raw-instance backend can be added later. The pool-strategy label lets strategies coexist.
@@ -41,7 +41,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - `cmd/controller/main.go`: wiring, following `kwok/main.go` in core.
 - `pkg/apis/v1alpha1/`: `VultrNodeClass` type, status, labels; generated CRDs.
 - `pkg/operator/options/`: flags and environment.
-- `pkg/vultr/`: narrow `API` interface with its own small HTTP client, custom plans decode, shared rate limiter (API allows about 30 requests/s) and retry. It does not use govultr: the provider needs only seven endpoints, needs HTTP status codes that govultr's delete calls do not return, and must not retry a pool creation that may have taken effect.
+- `pkg/vultr/`: narrow `API` interface with its own small HTTP client, custom plans decode, shared rate limiter (API allows about 30 requests/s) and retry. A 429 with a `Retry-After` in seconds waits that long, up to 30 seconds, when it is longer than the backoff. It does not use govultr: the provider needs only seven endpoints, needs HTTP status codes that govultr's delete calls do not return, and must not retry a pool creation that may have taken effect.
 - `pkg/providers/instance/`: the interface, plus `vke/` (pool create/find/delete, ownership, quota, error mapping).
 - `pkg/providers/instancetype/`: catalogue, filtering, capacity and overhead, pricing.
 - `pkg/cache/`: unavailable-offerings cache.
@@ -59,11 +59,11 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 
 ### CloudProvider behaviour
 
-- **Create:** require a Ready NodeClass; pick the cheapest available offering; look for an existing pool by NodeClaim UID (crash recovery, makes Create idempotent); otherwise preflight and create the pool. If the node id is not in the response, poll briefly, then return a retryable error. Return `vultr://<node-id>` with instance-type, zone, region and capacity-type labels and the NodeClass hash. Do not wait for Ready; core's registration does that.
+- **Create:** require a Ready NodeClass; pick the cheapest available offering; look for an existing pool by NodeClaim UID (crash recovery, makes Create idempotent); otherwise preflight and create the pool. If the node id is not in the response, poll briefly, then return a retryable error. Return `vultr://<node-id>` with instance-type, zone, region and capacity-type labels and the NodeClass hash. The hash is also stored on the pool (`vultrnodeclass-hash`), so that a Create retried after the NodeClass changed reports the hash the pool was really made with, and drift then replaces it. Do not wait for Ready; core's registration does that.
 - **Delete:** find the pool by UID, cross-check the providerID, delete the pool, and return not-found only once the pool is really gone.
 - **Get / List:** owned pools that have a node id, one NodeClaim each. If VKE has replaced the node inside a pool, Get reports not-found so core retires the claim.
 - **GetInstanceTypes:** cached catalogue minus unavailable offerings.
-- **IsDrifted:** NodeClass hash mismatch, or a pool that no longer has quantity 1, autoscaler off and the expected plan.
+- **IsDrifted:** NodeClass hash mismatch, or a pool that no longer has quantity 1, autoscaler off and the plan named by the NodeClaim's instance-type label (all reported as `NodePoolAltered`).
 - **Reboot:** not implemented (VKE "recycle" destroys and redeploys).
 - **Errors:** plan-unavailable maps to an insufficient-capacity error and a roughly 3-minute unavailable-offerings entry; unrecognised 400s are logged, not guessed at.
 - **Zone:** the region id is used as the zone value, as the Linode provider does. The Vultr CSI driver uses its own bare `region` key, so there is no collision.

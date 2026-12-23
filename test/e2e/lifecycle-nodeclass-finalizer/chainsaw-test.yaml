@@ -1,0 +1,45 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: lifecycle-nodeclass-finalizer
+  labels:
+    all: "true"
+    category: lifecycle
+spec:
+  description: "A VultrNodeClass cannot be deleted while a NodeClaim still references it, and is deleted once the NodePool and NodeClaim are gone."
+  steps:
+    - name: create the VultrNodeClass, NodePool and workload
+      try:
+        - apply:
+            file: nodeclass.yaml
+        - apply:
+            file: nodepool.yaml
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+    - name: request deletion of the VultrNodeClass and confirm it waits
+      try:
+        - script:
+            content: kubectl delete vultrnodeclass e2e-finalizer --wait=false
+        - assert:
+            file: assert-event.yaml
+        - assert:
+            file: assert-nodeclass-terminating.yaml
+    - name: delete the workload and NodePool and confirm the NodeClass goes
+      try:
+        - delete:
+            ref:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: e2e-finalizer
+              namespace: default
+        - delete:
+            ref:
+              apiVersion: karpenter.sh/v1
+              kind: NodePool
+              name: e2e-finalizer
+        - error:
+            file: no-nodeclass.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-finalizer --expect 0

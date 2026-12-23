@@ -27,8 +27,16 @@ test: ## Run unit, property and integration tests (downloads a test API server o
 test-unit: ## Run the tests that need no API server
 	go test ./pkg/...
 
-fuzz: ## Fuzz the plans decoder for 30 seconds
-	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzDecodePlansPage -fuzztime 30s
+FUZZTIME ?= 10s
+fuzz: ## Fuzz all input parsers
+	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzDecodePlansPage -fuzztime $(FUZZTIME)
+	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzParseRetryAfter -fuzztime $(FUZZTIME)
+	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzAPIErrorIs -fuzztime $(FUZZTIME)
+	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzDecodeNodePools -fuzztime $(FUZZTIME)
+	go test ./pkg/providers/instance/ -run '^$$' -fuzz FuzzParseProviderID -fuzztime $(FUZZTIME)
+	go test ./pkg/providers/instancetype/ -run '^$$' -fuzz FuzzEvictionQuantity -fuzztime $(FUZZTIME)
+	go test ./pkg/controllers/nodeclass/ -run '^$$' -fuzz FuzzValidateUserData -fuzztime $(FUZZTIME)
+	go test ./pkg/operator/options/ -run '^$$' -fuzz FuzzFromEnv -fuzztime $(FUZZTIME)
 
 chart-crds: ## Copy the CRDs (core's and the provider's) into the Helm chart
 	cp "$$(go list -m -f '{{.Dir}}' sigs.k8s.io/karpenter)"/pkg/apis/crds/*.yaml $(CHART)/crds/

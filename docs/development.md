@@ -13,7 +13,7 @@ Requires Go 1.26.11 or later. Go downloads the right toolchain on first build.
 | `make generate` | Regenerates the CRD and deepcopy code |
 | `make test` | Unit, property and integration tests. Downloads a local test API server on first use. |
 | `make test-unit` | Only the tests that need no API server |
-| `make fuzz` | Fuzzes the plans decoder for 30 seconds |
+| `make fuzz` | Fuzzes all input parsers (`FUZZTIME ?= 10s` per target) |
 | `make chart-lint` | Lints and renders the Helm chart |
 | `make e2e-lint` | Checks the live test scenario files, without a cluster |
 | `make docs`, `make docs-serve` | Builds or previews this documentation site with [Hugo](https://gohugo.io). The layout and stylesheet are in `website/`. |
@@ -28,11 +28,21 @@ No test below the last row needs a Vultr account or costs anything.
 | Unit tests | Beside each package | Individual behaviours, including responses recorded from the real Vultr API |
 | Property tests | Beside each package, using [rapid](https://pgregory.net/rapid) | Rules that must hold for any input: allocatable never exceeds capacity; the cheapest plan that fits is the one launched; taints reach the pool exactly once |
 | State-machine properties | `pkg/providers/instance/vke`, `pkg/controllers/garbagecollection` | Random sequences of create, delete, crash, lost response and API failure against the fake Vultr API. They check that a NodeClaim never has two nodes, that no pool outlives its NodeClaim, and that pools Karpenter does not own are never touched. |
-| Fuzzing | `pkg/vultr` | The decoder for Vultr's plan list |
+| Fuzzing | `pkg/vultr`, `pkg/providers/instance`, `pkg/providers/instancetype`, `pkg/controllers/nodeclass`, `pkg/operator/options` | External and user-supplied inputs: Vultr JSON decoders, `Retry-After` headers, API error matching, provider IDs, kubelet eviction strings, `userData` validation, and environment variables |
 | Integration | `test/integration` | Karpenter's real scheduler, consolidation, drift, expiry and garbage collection, with this provider, against a local Kubernetes API server and the fake Vultr API. CI runs it on every Kubernetes minor VKE offers. |
-| Live | `test/e2e`, `hack/test-cluster` | Ten scenarios run with [Chainsaw](https://kyverno.github.io/chainsaw/) against a real VKE cluster with the chart installed: scale up and down, scheduling, storage, consolidation, drift. Drafted and not yet run; see [the suite's README](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/README.md). |
+| Live | `test/e2e`, `hack/test-cluster` | Fourteen scenarios run with [Chainsaw](https://kyverno.github.io/chainsaw/) against a real VKE cluster with the chart installed: scale up and down, scheduling, storage, consolidation, drift, and lifecycle. Drafted and not yet run; see [the suite's README](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/README.md). |
 
 **Every new feature lands with property tests**, not only examples. When a property fails, rapid prints the smallest sequence that breaks it.
+
+### Testing requirements
+
+Use each layer for what it is best at:
+
+- **Unit tests (required for every behaviour change):** cover concrete examples, edge cases, error paths, and payloads recorded from the real Vultr API. Aim for clear coverage of all branches introduced by a change; regression tests for bugs belong here (or as a minimized fuzz corpus entry).
+- **Property tests with `rapid` (required for every new feature):** use when stating an invariant that should hold across broad input spaces (ordering, monotonicity, clamping, round-trips, set/map equivalence, idempotency). Use state-machine properties whenever code coordinates retries, crashes, async delays, or partial failures against the fake Vultr API.
+- **Fuzz testing with Go native fuzzing (required for every input parser or boundary):** add a `Fuzz*` target whenever new code parses or validates untrusted/external data — HTTP responses or headers, JSON payloads, CRD string fields, environment variables, or ID/quantity formats — and wire it into `make fuzz`. Keep minimized crash inputs under `testdata/fuzz/`.
+- **Integration tests (required for scheduling/controller interactions):** add an envtest spec under `test/integration/` when changing how the provider interacts with Karpenter core's scheduler, consolidation, drift, expiry, limits, or garbage collection.
+- **Live e2e tests (required for VKE-only behaviour):** add a Chainsaw scenario under `test/e2e/` for anything the fake API cannot prove — real node provisioning, taints/labels on VKE nodes, CSI volumes, cloud-init/`userData`, out-of-band pool mutation, or finalizer/deletion timing. Every scenario should pass `make e2e-lint` before merge.
 
 ### The fake Vultr API
 

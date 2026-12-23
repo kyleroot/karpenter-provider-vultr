@@ -410,6 +410,7 @@ func TestDrift(t *testing.T) {
 	}
 	claim.Status.ProviderID = created.Status.ProviderID
 	claim.Annotations = created.Annotations
+	claim.Labels = created.Labels
 
 	expect := func(want corecloudprovider.DriftReason, why string) {
 		t.Helper()
@@ -433,12 +434,87 @@ func TestDrift(t *testing.T) {
 	e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.NodeQuantity = 1 })
 	expect("", "pool restored")
 
+	origPlan := e.api.Pools()[0].Plan
+	e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.Plan = "vc2-99c-99gb" })
+	expect(cloudprovider.NodePoolAlteredDrift, "pool plan changed by hand")
+	e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.Plan = origPlan })
+	expect("", "pool plan restored")
+
 	tag := "new"
 	e.nodeClass.Spec.Tag = &tag
 	if err := e.kube.Update(e.ctx, e.nodeClass); err != nil {
 		t.Fatal(err)
 	}
 	expect(cloudprovider.NodeClassDrift, "tag changed")
+}
+
+func TestCreateRetryPreservesOriginalNodeClassHash(t *testing.T) {
+	e := newEnv(t.Fatalf, defaultPlans)
+	before := "before"
+	e.nodeClass.Spec.Tag = &before
+	if err := e.kube.Update(e.ctx, e.nodeClass); err != nil {
+		t.Fatal(err)
+	}
+	oldHash := e.nodeClass.Hash()
+
+	claim := e.claim("100m", "128Mi")
+	e.api.FailNext(fake.OpCreateNodePool, fake.After, errors.New("response lost"))
+	if _, err := e.cp.Create(e.ctx, claim); err == nil {
+		t.Fatal("expected first Create to fail")
+	}
+
+	after := "after"
+	e.nodeClass.Spec.Tag = &after
+	if err := e.kube.Update(e.ctx, e.nodeClass); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := e.cp.Create(e.ctx, claim)
+	if err != nil {
+		t.Fatalf("retry Create: %v", err)
+	}
+	if got.Annotations[v1alpha1.AnnotationNodeClassHash] != oldHash {
+		t.Fatalf("NodeClassHash = %q, want original %q", got.Annotations[v1alpha1.AnnotationNodeClassHash], oldHash)
+	}
+	claim.Status.ProviderID = got.Status.ProviderID
+	claim.Annotations = got.Annotations
+	reason, err := e.cp.IsDrifted(e.ctx, claim)
+	if err != nil || reason != cloudprovider.NodeClassDrift {
+		t.Fatalf("IsDrifted = %q, %v; want %q", reason, err, cloudprovider.NodeClassDrift)
+	}
+}
+
+// Property: IsDrifted reports NodePoolAlteredDrift iff a pool's plan differs
+// from the NodeClaim's instance-type label (given matching hash and shape).
+func TestDriftOnAlteredPlanProperty(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		e := newEnv(t.Fatalf, defaultPlans)
+		claim := e.claim("100m", "128Mi")
+		created, err := e.cp.Create(e.ctx, claim)
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		claim.Status.ProviderID = created.Status.ProviderID
+		claim.Annotations = created.Annotations
+		claim.Labels = created.Labels
+		origPlan := created.Labels[corev1.LabelInstanceTypeStable]
+		actualPlan := rapid.SampledFrom([]string{origPlan, "vc2-4c-8gb", "vhp-2c-4gb-amd", "other-plan"}).Draw(t, "actualPlan")
+
+		poolID := e.api.Pools()[0].ID
+		e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.Plan = actualPlan })
+
+		got, err := e.cp.IsDrifted(e.ctx, claim)
+		if err != nil {
+			t.Fatalf("IsDrifted: %v", err)
+		}
+		var want corecloudprovider.DriftReason
+		if actualPlan != origPlan {
+			want = cloudprovider.NodePoolAlteredDrift
+		}
+		if got != want {
+			t.Fatalf("origPlan=%q actualPlan=%q: IsDrifted=%q, want %q", origPlan, actualPlan, got, want)
+		}
+	})
 }
 
 func TestGetInstanceTypesWithoutNodeClass(t *testing.T) {

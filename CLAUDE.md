@@ -9,7 +9,7 @@ A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 202
 ## Decisions (Kyle, 2026-11-29)
 - Target managed VKE through node pools, one pool per NodeClaim. Raw instances on self-managed clusters are out of scope for now.
 - Built on `sigs.k8s.io/karpenter` v1.15.2 (bumped from v1.15.1 on 2026-12-04; upcoming core changes tracked in `docs/upstream-watch.md`). The Vultr API client is the project's own (`pkg/vultr`), not govultr.
-- Property-based tests with `pgregory.net/rapid` are required: every feature lands with its properties, alongside ordinary unit tests.
+- Testing rules (detailed in `docs/development.md`): unit tests for concrete behaviours/edge cases/regressions; property-based tests with `pgregory.net/rapid` are required for every new feature (and state-machine properties for retry/crash/failure flows); Go native fuzz tests (`make fuzz`) are required for every external/untrusted input parser or boundary (JSON, headers, env vars, CRD strings, ID/quantity parsers); integration specs in `test/integration/` for Karpenter core interactions; Chainsaw scenarios in `test/e2e/` for VKE-specific behaviour (validated with `make e2e-lint`).
 - CRD API group: `karpenter.ksroot.com` (not a `vultr.com` name, since the project is not Vultr's).
 - Develop against the fake Vultr API in `pkg/fake/`. A live test on VKE passed on 2026-11-30 (results in `docs/design.md`); live runs use the throwaway cluster in `hack/test-cluster`, with the controller run locally (see `docs/development.md`).
 - Open work is in the GitHub issues. Docs are the Markdown pages in `docs/`, built into a Hugo site from `website/` with `make docs` (Kyle prefers Hugo, 2026-11-30). GitHub Pages is not enabled yet.

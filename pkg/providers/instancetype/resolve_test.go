@@ -33,9 +33,14 @@ import (
 
 func genOptions() *rapid.Generator[instancetype.Options] {
 	return rapid.Custom(func(t *rapid.T) instancetype.Options {
+		var overhead *float64
+		if rapid.Bool().Draw(t, "set vm overhead") {
+			v := rapid.SampledFrom([]float64{0, 0.01, 0.075, 0.2, 0.5}).Draw(t, "vm overhead")
+			overhead = &v
+		}
 		return instancetype.Options{
 			Region:                  rapid.SampledFrom(fake.Regions).Draw(t, "region"),
-			VMMemoryOverheadPercent: rapid.SampledFrom([]float64{0, 0.01, 0.075, 0.2, 0.5}).Draw(t, "vm overhead"),
+			VMMemoryOverheadPercent: overhead,
 		}.WithDefaults()
 	})
 }
@@ -305,5 +310,16 @@ func TestExplicitKubeletSettingsWin(t *testing.T) {
 	}
 	if got := it.Overhead.EvictionThreshold.Memory().Value(); got != 200<<20 {
 		t.Errorf("eviction memory = %d, want 200Mi", got)
+	}
+}
+
+func TestZeroVMMemoryOverheadIsPreserved(t *testing.T) {
+	zero := 0.0
+	o := instancetype.Options{Region: "ewr", VMMemoryOverheadPercent: &zero}.WithDefaults()
+	p := vultr.Plan{ID: "vc2-2c-4gb", VCPUCount: 2, RAM: 4096, Disk: 80, Type: "vc2", HourlyCost: 0.03}
+	cap := instancetype.Capacity(p, nil, o)
+	want := int64(4096) << 20
+	if got := cap.Memory().Value(); got != want {
+		t.Errorf("memory capacity = %d, want full plan RAM %d", got, want)
 	}
 }

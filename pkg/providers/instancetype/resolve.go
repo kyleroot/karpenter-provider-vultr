@@ -81,8 +81,9 @@ type Options struct {
 	// AllowedPlanTypes are the plan families to offer.
 	AllowedPlanTypes sets.Set[string]
 	// VMMemoryOverheadPercent is the share of advertised memory, between 0
-	// and 1, to subtract when estimating a node's memory capacity.
-	VMMemoryOverheadPercent float64
+	// and 1, to subtract when estimating a node's memory capacity. Nil
+	// means DefaultVMMemoryOverheadPercent.
+	VMMemoryOverheadPercent *float64
 }
 
 // WithDefaults fills the unset fields of o.
@@ -90,8 +91,9 @@ func (o Options) WithDefaults() Options {
 	if o.AllowedPlanTypes == nil {
 		o.AllowedPlanTypes = DefaultAllowedPlanTypes()
 	}
-	if o.VMMemoryOverheadPercent <= 0 || o.VMMemoryOverheadPercent >= 1 {
-		o.VMMemoryOverheadPercent = DefaultVMMemoryOverheadPercent
+	if o.VMMemoryOverheadPercent == nil || *o.VMMemoryOverheadPercent < 0 || *o.VMMemoryOverheadPercent >= 1 {
+		v := DefaultVMMemoryOverheadPercent
+		o.VMMemoryOverheadPercent = &v
 	}
 	return o
 }
@@ -155,7 +157,7 @@ func requirements(p vultr.Plan, region string) scheduling.Requirements {
 // Capacity estimates the resources a node of this plan reports.
 func Capacity(p vultr.Plan, kubelet *v1alpha1.KubeletConfiguration, o Options) corev1.ResourceList {
 	ramBytes := int64(p.RAM) * mebibyte
-	vmOverhead := int64(math.Ceil(float64(ramBytes) * o.VMMemoryOverheadPercent))
+	vmOverhead := int64(math.Ceil(float64(ramBytes) * *o.VMMemoryOverheadPercent))
 	maxPods := int64(DefaultMaxPods)
 	if kubelet != nil && kubelet.MaxPods != nil {
 		maxPods = int64(*kubelet.MaxPods)

@@ -161,6 +161,51 @@ func TestListFailureDeletesNothing(t *testing.T) {
 	}
 }
 
+func TestOwnedPoolWithoutUIDLabelIsCollectedAfterGracePeriod(t *testing.T) {
+	f := newFixture()
+	// Owned pool with nodeclaim-uid label completely missing.
+	if _, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{
+		NodeQuantity: 1, Label: "missing-uid", Plan: "vc2-2c-4gb",
+		Labels: map[string]string{vke.LabelManaged: "true"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Owned pool with empty nodeclaim-uid label.
+	if _, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{
+		NodeQuantity: 1, Label: "empty-uid", Plan: "vc2-2c-4gb",
+		Labels: map[string]string{vke.LabelManaged: "true", vke.LabelNodeClaimUID: ""},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Unowned pool with no labels at all must survive.
+	foreign, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{
+		NodeQuantity: 1, Label: "system", Plan: "system-plan",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.gc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Step(garbagecollection.GracePeriod - time.Second)
+	if _, err := f.gc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.livePools()) != 3 {
+		t.Fatalf("%d pools left before grace period ended, want 3", len(f.livePools()))
+	}
+
+	f.clock.Step(2 * time.Second)
+	if _, err := f.gc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	left := f.livePools()
+	if len(left) != 1 || left[foreign.ID].ID != foreign.ID {
+		t.Fatalf("pools left = %+v, want only unowned pool %s", left, foreign.ID)
+	}
+}
+
 // State machine: NodeClaims and their pools come and go, NodeClaims vanish
 // without their pool being deleted, pools Karpenter does not own are added,
 // API calls fail, and garbage collection runs at random moments.

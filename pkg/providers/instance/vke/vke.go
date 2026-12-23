@@ -37,11 +37,12 @@ import (
 // Labels the provider puts on the node pools it creates. They are how it
 // recognises its own pools; VKE also copies them onto the pools' nodes.
 const (
-	LabelManaged      = apis.Group + "/managed"
-	LabelNodeClaim    = apis.Group + "/nodeclaim"
-	LabelNodeClaimUID = apis.Group + "/nodeclaim-uid"
-	LabelNodePool     = apis.Group + "/nodepool"
-	LabelPoolStrategy = apis.Group + "/pool-strategy"
+	LabelManaged       = apis.Group + "/managed"
+	LabelNodeClaim     = apis.Group + "/nodeclaim"
+	LabelNodeClaimUID  = apis.Group + "/nodeclaim-uid"
+	LabelNodePool      = apis.Group + "/nodepool"
+	LabelPoolStrategy  = apis.Group + "/pool-strategy"
+	LabelNodeClassHash = apis.Group + "/vultrnodeclass-hash"
 
 	// StrategyPerClaim marks a pool that serves a single NodeClaim.
 	StrategyPerClaim = "per-claim"
@@ -297,6 +298,9 @@ func poolRequest(req instance.CreateRequest) vultr.NodePoolCreate {
 			LabelPoolStrategy: StrategyPerClaim,
 		},
 	}
+	if req.NodeClassHash != "" {
+		out.Labels[LabelNodeClassHash] = req.NodeClassHash
+	}
 	if req.UserData != "" {
 		out.UserData = base64.StdEncoding.EncodeToString([]byte(req.UserData))
 	}
@@ -331,6 +335,7 @@ func toInstance(pool vultr.NodePool) *instance.Instance {
 		NodeClaimName: pool.Labels[LabelNodeClaim],
 		NodeClaimUID:  pool.Labels[LabelNodeClaimUID],
 		NodePoolName:  pool.Labels[LabelNodePool],
+		NodeClassHash: pool.Labels[LabelNodeClassHash],
 		CreatedAt:     pool.CreatedAt(),
 		Deleting:      pool.Status == statusDeleting,
 		Altered:       altered(pool),

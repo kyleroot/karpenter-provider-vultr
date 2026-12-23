@@ -106,6 +106,7 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 		Tag:           deref(nodeClass.Spec.Tag),
 		UserData:      deref(nodeClass.Spec.UserData),
 		VPCOnly:       deref(nodeClass.Spec.VPCOnly),
+		NodeClassHash: nodeClass.Hash(),
 		Taints:        registrationTaints(nodeClaim),
 	})
 	switch {
@@ -121,9 +122,13 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 	}
 
 	// An earlier attempt may have launched the instance with another plan
-	// than the one chosen now; describe what actually exists.
+	// or NodeClass hash than the current one; describe what actually exists.
 	out := c.toNodeClaim(inst, findType(types, inst.Plan))
-	out.Annotations = map[string]string{v1alpha1.AnnotationNodeClassHash: nodeClass.Hash()}
+	hash := inst.NodeClassHash
+	if hash == "" {
+		hash = nodeClass.Hash()
+	}
+	out.Annotations = map[string]string{v1alpha1.AnnotationNodeClassHash: hash}
 	return out, nil
 }
 
@@ -211,6 +216,9 @@ func (c *CloudProvider) IsDrifted(ctx context.Context, nodeClaim *karpv1.NodeCla
 		return "", err
 	}
 	if inst.Altered != "" {
+		return NodePoolAlteredDrift, nil
+	}
+	if wanted := nodeClaim.Labels[corev1.LabelInstanceTypeStable]; wanted != "" && inst.Plan != wanted {
 		return NodePoolAlteredDrift, nil
 	}
 	return "", nil

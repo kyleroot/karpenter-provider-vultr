@@ -17,11 +17,15 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `scheduling-taints-tolerations` | scheduling | | The NodePool's taint is on the node; a tolerating pod runs, another stays pending and launches nothing |
 | `scheduling-instance-size` | scheduling | | A 3-CPU pod gets a 4-vCPU plan |
 | `scheduling-ephemeral-storage` | scheduling | | A storage request that fits runs; one no plan can hold launches nothing |
+| `scheduling-capacity-type-warning` | scheduling | | A NodePool without `capacity-type In [on-demand]` emits a `CapacityTypeNotRestricted` warning |
 | `storage-block-volume` | storage | | A pod with a Vultr block storage volume runs on a Karpenter node |
 | `consolidation-empty-node` | consolidation | | Two pods on two nodes; when one pod goes, its node and node pool go |
 | `consolidation-replace-node` | consolidation | | When a workload shrinks, its node is replaced by a cheaper plan |
 | `drift-nodeclass` | drift | | Changing the VultrNodeClass replaces the node, and the new pool has the new setting |
 | `drift-nodepool-template` | drift | | Changing a NodePool template label replaces the node |
+| `drift-pool-altered` | drift | | Altering a Karpenter-managed VKE node pool out of band triggers `NodePoolAltered` drift and replaces the node |
+| `lifecycle-rapid-delete-pending` | lifecycle | | Deleting a NodePool while its node's pool is still pending eventually deletes both the NodeClaim and the pool |
+| `lifecycle-nodeclass-finalizer` | lifecycle | | Deleting a VultrNodeClass waits until its NodeClaims are gone |
 
 Selectors, for `make e2e E2E_SELECTOR=...`:
 
@@ -29,7 +33,7 @@ Selectors, for `make e2e E2E_SELECTOR=...`:
 |---|---|
 | `all=true` | Everything (the default) |
 | `smoke=true` | The baseline test only: the quickest check that the provider works at all |
-| `category=baseline`, `scheduling`, `storage`, `consolidation`, `drift` | One category |
+| `category=baseline`, `scheduling`, `storage`, `consolidation`, `drift`, `lifecycle` | One category |
 
 ## Running
 

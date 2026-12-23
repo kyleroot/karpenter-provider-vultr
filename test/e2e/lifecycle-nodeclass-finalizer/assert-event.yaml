@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Event
+type: Normal
+reason: WaitingOnNodeClaimTermination
+involvedObject:
+  kind: VultrNodeClass
+  name: e2e-finalizer

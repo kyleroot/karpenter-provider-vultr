@@ -1,0 +1,34 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: drift-pool-altered
+  labels:
+    all: "true"
+    category: drift
+spec:
+  description: "Altering a Karpenter-managed VKE node pool out of band triggers NodePoolAltered drift and replaces the node."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: launch a node
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-drift-altered --expect 1
+    - name: enable the VKE autoscaler out of band and wait for replacement
+      try:
+        - script:
+            content: |
+              set -e
+              old=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-drift-altered -o jsonpath='{.items[0].metadata.name}')
+              python3 ../../../hack/e2e/alter-pool.py --nodepool e2e-drift-altered --auto-scaler
+              ../../../hack/e2e/wait-replaced.sh e2e-drift-altered "$old"
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-drift-altered --expect 1
+        - assert:
+            file: assert-ready.yaml

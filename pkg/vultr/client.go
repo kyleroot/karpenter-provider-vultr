@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,12 +41,14 @@ const (
 	maxAttempts              = 4
 	maxErrorBody             = 4 << 10
 	maxPages                 = 100
+	maxRetryAfter            = 30 * time.Second
 )
 
 // APIError is a non-2xx response from the Vultr API.
 type APIError struct {
 	StatusCode int
 	Body       string
+	retryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -152,24 +155,34 @@ func (c *Client) GetCluster(ctx context.Context, clusterID string) (*Cluster, er
 func (c *Client) ListNodePools(ctx context.Context, clusterID string) ([]NodePool, error) {
 	var all []NodePool
 	err := c.pages(ctx, clusterPath(clusterID)+"/node-pools", func(r io.Reader) (string, error) {
-		var page struct {
-			NodePools []NodePool `json:"node_pools"`
-			Meta      struct {
-				Links struct {
-					Next string `json:"next"`
-				} `json:"links"`
-			} `json:"meta"`
+		pools, next, err := decodeNodePoolsPage(r)
+		if err != nil {
+			return "", err
 		}
-		if err := json.NewDecoder(r).Decode(&page); err != nil {
-			return "", fmt.Errorf("decoding node pools: %w", err)
-		}
-		all = append(all, page.NodePools...)
-		return page.Meta.Links.Next, nil
+		all = append(all, pools...)
+		return next, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return all, nil
+}
+
+// decodeNodePoolsPage decodes one page of a node pool listing and returns
+// its pools and the cursor of the next page, which is empty on the last page.
+func decodeNodePoolsPage(r io.Reader) (pools []NodePool, next string, err error) {
+	var page struct {
+		NodePools []NodePool `json:"node_pools"`
+		Meta      struct {
+			Links struct {
+				Next string `json:"next"`
+			} `json:"links"`
+		} `json:"meta"`
+	}
+	if err := json.NewDecoder(r).Decode(&page); err != nil {
+		return nil, "", fmt.Errorf("decoding node pools: %w", err)
+	}
+	return page.NodePools, page.Meta.Links.Next, nil
 }
 
 func (c *Client) GetNodePool(ctx context.Context, clusterID, poolID string) (*NodePool, error) {
@@ -259,10 +272,15 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 {
+			wait := c.backoff(attempt - 1)
+			var apiErr *APIError
+			if errors.As(lastErr, &apiErr) && apiErr.retryAfter > wait {
+				wait = apiErr.retryAfter
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(c.backoff(attempt - 1)):
+			case <-time.After(wait):
 			}
 		}
 		if err := c.limiter.Wait(ctx); err != nil {
@@ -322,10 +340,32 @@ func (c *Client) doOnce(ctx context.Context, method, u string, payload []byte, d
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		return &APIError{StatusCode: resp.StatusCode, Body: string(b)}
+		apiErr := &APIError{StatusCode: resp.StatusCode, Body: string(b)}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			apiErr.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+		}
+		return apiErr
 	}
 	if decode == nil {
 		return nil
 	}
 	return decode(resp.Body)
+}
+
+// parseRetryAfter reads a Retry-After header given as a number of seconds,
+// capped at maxRetryAfter. Anything else, including the HTTP-date form,
+// counts as no hint and gives zero.
+func parseRetryAfter(v string) time.Duration {
+	v = strings.TrimSpace(v)
+	secs, err := strconv.ParseUint(v, 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return maxRetryAfter
+	}
+	if err != nil {
+		return 0
+	}
+	if secs >= uint64(maxRetryAfter/time.Second) {
+		return maxRetryAfter
+	}
+	return time.Duration(secs) * time.Second
 }

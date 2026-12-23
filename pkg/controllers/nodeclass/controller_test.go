@@ -18,6 +18,7 @@ package nodeclass_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -120,6 +121,46 @@ func TestOversizedUserData(t *testing.T) {
 	if !nc.StatusConditions().Get(v1alpha1.ConditionTypeValidationSucceeded).IsFalse() {
 		t.Error("oversized userData was accepted")
 	}
+
+	// Raw length fits, but base64-encoded length exceeds MaxUserDataBytes.
+	encodedOverflow := strings.Repeat("x", nodeclass.MaxUserDataBytes*3/4+1)
+	f2 := newFixture(t.Fatalf, v1alpha1.VultrNodeClassSpec{UserData: &encodedOverflow})
+	nc2, _ := f2.reconcile(t.Fatalf)
+	if !nc2.StatusConditions().Get(v1alpha1.ConditionTypeValidationSucceeded).IsFalse() {
+		t.Error("userData exceeding MaxUserDataBytes after base64 encoding was accepted")
+	}
+}
+
+// Property: userData passes Validate iff its base64-encoded length fits
+// within MaxUserDataBytes.
+func TestUserDataEncodedLengthBoundary(t *testing.T) {
+	maxRaw := nodeclass.MaxUserDataBytes * 3 / 4
+	rapid.Check(t, func(t *rapid.T) {
+		n := rapid.IntRange(maxRaw-16, maxRaw+16).Draw(t, "rawLen")
+		ud := strings.Repeat("a", n)
+		nc := &v1alpha1.VultrNodeClass{Spec: v1alpha1.VultrNodeClassSpec{UserData: &ud}}
+		err := nodeclass.Validate(nc)
+		wantOK := base64.StdEncoding.EncodedLen(n) <= nodeclass.MaxUserDataBytes
+		if (err == nil) != wantOK {
+			t.Fatalf("rawLen=%d encodedLen=%d: Validate err=%v, wantOK=%v",
+				n, base64.StdEncoding.EncodedLen(n), err, wantOK)
+		}
+	})
+}
+
+func FuzzValidateUserData(f *testing.F) {
+	f.Add("")
+	f.Add("#cloud-config\npackages: []\n")
+	f.Add(strings.Repeat("x", nodeclass.MaxUserDataBytes*3/4))
+	f.Add(strings.Repeat("x", nodeclass.MaxUserDataBytes*3/4+1))
+	f.Fuzz(func(t *testing.T, ud string) {
+		err := nodeclass.Validate(&v1alpha1.VultrNodeClass{Spec: v1alpha1.VultrNodeClassSpec{UserData: &ud}})
+		wantOK := base64.StdEncoding.EncodedLen(len(ud)) <= nodeclass.MaxUserDataBytes
+		if (err == nil) != wantOK {
+			t.Fatalf("rawLen=%d encodedLen=%d: err=%v, wantOK=%v",
+				len(ud), base64.StdEncoding.EncodedLen(len(ud)), err, wantOK)
+		}
+	})
 }
 
 func TestOutageDoesNotUnreadyAWorkingNodeClass(t *testing.T) {

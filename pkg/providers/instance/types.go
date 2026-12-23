@@ -61,7 +61,10 @@ type Instance struct {
 	NodeClaimUID  string
 	// NodePoolName is the Karpenter NodePool the NodeClaim belongs to.
 	NodePoolName string
-	CreatedAt    time.Time
+	// NodeClassHash is the VultrNodeClass hash recorded when the backing
+	// pool was created, if known.
+	NodeClassHash string
+	CreatedAt     time.Time
 	// Deleting reports that the instance is on its way out.
 	Deleting bool
 	// Altered describes how the backing pool no longer has the shape the
@@ -76,10 +79,12 @@ type CreateRequest struct {
 	NodeClaimUID  string
 	NodePoolName  string
 	Plan          string
-	// Tag, UserData (plain text) and VPCOnly come from the NodeClass.
-	Tag      string
-	UserData string
-	VPCOnly  bool
+	// Tag, UserData (plain text), VPCOnly and NodeClassHash come from the
+	// NodeClass.
+	Tag           string
+	UserData      string
+	VPCOnly       bool
+	NodeClassHash string
 	// Taints are the NodeClaim's lasting taints.
 	Taints []corev1.Taint
 }
