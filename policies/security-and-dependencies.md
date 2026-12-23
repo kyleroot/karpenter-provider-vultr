@@ -1,0 +1,44 @@
+# Security and dependencies
+
+## Secrets
+
+- **No Vultr API key, kubeconfig or Terraform state in a commit, ever**, nor in an issue, a log pasted into one, or a test fixture. A kubeconfig and Terraform state hold a cluster's admin credentials.
+- A key is passed in the environment, per command. It is not written to a file in the checkout and not printed.
+- Recorded API responses used as test data are checked for ids, addresses and tokens before they are committed.
+- If a key is exposed, it is revoked in the Vultr console first; cleaning the history comes second.
+
+## What the provider is trusted with
+
+A Vultr API key gives access to the whole account, not to one cluster. The project cannot narrow that, so it:
+
+- says so plainly in the user documentation ([Installation](../docs/installation.md), [Operations](../docs/operations.md));
+- takes the key from a Secret, and never logs it or puts it in an event or a status field;
+- changes or deletes only node pools that carry its own `karpenter.ksroot.com/managed` label. This rule has state-machine property tests and is not relaxed.
+
+## Known vulnerabilities
+
+- `make vuln` runs [govulncheck](https://go.dev/doc/security/vuln/), which reports advisories that reach code this project actually calls. It passes before a change is merged.
+- CI runs it on every change and once a day, since advisories are published without any change here.
+- A finding in the Go standard library is fixed by raising the `go` line in `go.mod` to a release that has the fix. Dependabot does not do this; it is done by hand, and `README.md` and `docs/development.md` are updated to match.
+- A finding in a module is fixed by raising that module, also when it is an indirect one.
+
+## Dependencies
+
+- **Few.** A new direct dependency needs a reason that the standard library or an existing dependency does not meet. The Vultr API client is the project's own (`pkg/vultr`) for this reason.
+- **Pinned.** Tools run with `go run` carry an exact version in the `Makefile`. The Hugo version is pinned in the `docs` workflow.
+- **Kubernetes libraries follow Karpenter core.** `k8s.io/*` and `sigs.k8s.io/controller-runtime` stay on the minor version the pinned `sigs.k8s.io/karpenter` builds against; a newer minor does not compile. They move when core moves. Dependabot is configured to leave them alone (`.github/dependabot.yml`).
+- **Updates are proposed weekly by Dependabot** for Go modules, GitHub Actions and the image base. One is merged when:
+  1. `ci` and `vuln` are green on it, after a rebase if `main` has moved;
+  2. its release notes have been read, and anything beyond fixes and additions has been looked at in the code;
+  3. for an action that CI does not exercise (publishing the image, deploying the site, the live suite), the notes show no change in what the workflow uses.
+- A bump of Karpenter core is also recorded in [Compatibility](../docs/compatibility.md); see [Compatibility and API stability](compatibility-and-api-stability.md).
+
+## The image and the chart
+
+- The image is built from `Dockerfile` onto a distroless base, and runs as a non-root user.
+- The Go release that builds the image should not be older than the one in `go.mod`.
+- The chart is adapted from Karpenter's own. Changes that widen what the controller may do (RBAC rules, host access, privileges) are called out in the commit message.
+
+## Reporting a vulnerability
+
+Until the project has a security policy on GitHub, report a suspected vulnerability privately to the maintainer, not in a public issue.

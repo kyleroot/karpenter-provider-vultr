@@ -103,6 +103,8 @@ make vuln    # known vulnerabilities, with govulncheck
 
 Tests run against an in-memory fake of the Vultr API, so no Vultr account is needed. Property-based tests are part of the project's standard: see [Development](docs/development.md).
 
+What a change needs (tests, security and dependencies, compatibility, and the rules for the documentation site) is set out in [`policies/`](policies/README.md).
+
 ## Acknowledgements
 
 The Helm chart is adapted from the reference chart in [kubernetes-sigs/karpenter](https://github.com/kubernetes-sigs/karpenter) (Apache-2.0) and bundles that project's CRDs.

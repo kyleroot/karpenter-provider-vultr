@@ -17,6 +17,7 @@ Requires Go 1.26.12 or later. Go downloads the right toolchain on first build. T
 | `make chart-lint` | Lints and renders the Helm chart |
 | `make e2e-lint` | Checks the live test scenario files, without a cluster |
 | `make docs`, `make docs-serve` | Builds or previews this documentation site with [Hugo](https://gohugo.io). The layout and stylesheet are in `website/`. |
+| `make docs-check` | Checks the site against [its policies](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/README.md): links, structure, contrast, no scripts. `make docs-check-links` also requests every external link. |
 | `make vuln` | Runs `govulncheck`: known vulnerabilities in the Go release and the modules this code calls. CI runs it on every change and once a day |
 | `make verify` | Regenerates code and CRDs, vets, lints the chart, and fails if generated files were out of date |
 
@@ -41,13 +42,7 @@ Every push and pull request runs, side by side: formatting and the build; `make 
 
 ### Testing requirements
 
-Use each layer for what it is best at:
-
-- **Unit tests (required for every behaviour change):** cover concrete examples, edge cases, error paths, and payloads recorded from the real Vultr API. Aim for clear coverage of all branches introduced by a change; regression tests for bugs belong here (or as a minimized fuzz corpus entry).
-- **Property tests with `rapid` (required for every new feature):** use when stating an invariant that should hold across broad input spaces (ordering, monotonicity, clamping, round-trips, set/map equivalence, idempotency). Use state-machine properties whenever code coordinates retries, crashes, async delays, or partial failures against the fake Vultr API.
-- **Fuzz testing with Go native fuzzing (required for every input parser or boundary):** add a `Fuzz*` target whenever new code parses or validates untrusted/external data — HTTP responses or headers, JSON payloads, CRD string fields, environment variables, or ID/quantity formats — and wire it into `make fuzz`. Keep minimized crash inputs under `testdata/fuzz/`.
-- **Integration tests (required for scheduling/controller interactions):** add an envtest spec under `test/integration/` when changing how the provider interacts with Karpenter core's scheduler, consolidation, drift, expiry, limits, or garbage collection.
-- **Live e2e tests (required for VKE-only behaviour):** add a Chainsaw scenario under `test/e2e/` for anything the fake API cannot prove — real node provisioning, taints/labels on VKE nodes, CSI volumes, cloud-init/`userData`, out-of-band pool mutation, or finalizer/deletion timing. Every scenario should pass `make e2e-lint` before merge.
+Which of these layers a change needs, and the rules for runs against a real cluster, are in the [testing policy](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/testing.md). In short: unit tests for every change in behaviour, property tests for every new feature, a fuzz target for every parser of outside input, an integration spec for anything that touches Karpenter core, and a live scenario for what only VKE can show.
 
 ### The fake Vultr API
 
@@ -92,4 +87,4 @@ Karpenter core's own settings (log level, batching, feature gates) are in [its d
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run `make verify` and `make test` before sending a change, and include property tests for new behaviour. Never put a Vultr API key, a kubeconfig or Terraform state in a commit.
+Issues and pull requests are welcome. The project's [policies](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/README.md) say what a change needs: tests, security and dependencies, compatibility, and the rules for this site. Please run `make verify` and `make test` before sending a change (and `make docs-check` for a change to the documentation), and include property tests for new behaviour. Never put a Vultr API key, a kubeconfig or Terraform state in a commit.

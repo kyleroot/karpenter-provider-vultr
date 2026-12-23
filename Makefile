@@ -8,7 +8,7 @@ GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # Which live tests to run: all=true, smoke=true, or category=<name>.
 E2E_SELECTOR := all=true
 
-.PHONY: all generate build test test-unit fuzz vet vuln verify chart-crds chart-lint docs docs-serve e2e e2e-lint
+.PHONY: all generate build test test-unit fuzz vet vuln verify chart-crds chart-lint docs docs-serve docs-check docs-check-links e2e e2e-lint
 
 all: generate build test
 
@@ -56,6 +56,12 @@ verify: generate chart-crds vet chart-lint ## Fail if generated files are out of
 
 docs: ## Build the documentation site into website/public
 	cd website && hugo --gc --minify
+
+docs-check: ## Check the documentation site against policies/site
+	hack/docs-check.py
+
+docs-check-links: ## The same, and request every external link (needs the network)
+	hack/docs-check.py --links
 
 docs-serve: ## Preview the documentation site at http://localhost:1313
 	cd website && hugo server

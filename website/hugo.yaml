@@ -1,6 +1,6 @@
 # The documentation site. Pages are the Markdown files in ../docs, so they
 # also read well on GitHub. Layout and styles are the project's own, in
-# layouts/ and static/css/. Build with `make docs`; preview with
+# layouts/ and assets/css/. Build with `make docs`; preview with
 # `make docs-serve`.
 baseURL: https://kyleroot.github.io/karpenter-provider-vultr/
 title: Karpenter provider for Vultr
@@ -17,7 +17,7 @@ markup:
     renderHooks:
       link:
         # Resolve links such as [Installation](installation.md) to pages.
-        enableDefault: true
+        useEmbedded: fallback
   highlight:
     # Plain <pre> blocks, no colouring.
     codeFences: false

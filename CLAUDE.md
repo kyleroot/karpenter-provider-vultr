@@ -9,11 +9,40 @@ A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 202
 ## Decisions (Kyle, 2026-11-29)
 - Target managed VKE through node pools, one pool per NodeClaim. Raw instances on self-managed clusters are out of scope for now.
 - Built on `sigs.k8s.io/karpenter` v1.15.3 (bumped from v1.15.2 on 2026-12-23; upcoming core changes tracked in `docs/upstream-watch.md`). The Vultr API client is the project's own (`pkg/vultr`), not govultr.
-- Testing rules (detailed in `docs/development.md`): unit tests for concrete behaviours/edge cases/regressions; property-based tests with `pgregory.net/rapid` are required for every new feature (and state-machine properties for retry/crash/failure flows); Go native fuzz tests (`make fuzz`) are required for every external/untrusted input parser or boundary (JSON, headers, env vars, CRD strings, ID/quantity parsers); integration specs in `test/integration/` for Karpenter core interactions; Chainsaw scenarios in `test/e2e/` for VKE-specific behaviour (validated with `make e2e-lint`).
+- Testing rules are in `policies/testing.md` (first set down 2026-11-29).
 - CRD API group: `karpenter.ksroot.com` (not a `vultr.com` name, since the project is not Vultr's).
 - Develop against the fake Vultr API in `pkg/fake/`. A live test on VKE passed on 2026-11-30, and the live suite had its first run on 2026-12-22 (results in `docs/design.md`); live runs use the throwaway cluster in `hack/test-cluster`, with the controller run locally (see `docs/development.md`).
-- Open work is in the GitHub issues. Docs are the Markdown pages in `docs/`, built into a Hugo site from `website/` with `make docs` (Kyle prefers Hugo, 2026-11-30). Published with GitHub Pages at https://kyleroot.github.io/karpenter-provider-vultr/ by the `docs` workflow on every push to main that touches `docs/` or `website/` (enabled 2026-12-23; the site is public although the repo is still private).
-- **Docs site aesthetic (Kyle, 2026-11-30):** an open source project site of 2000 to 2005 (banner, breadcrumb strip, left navigation column, bar headings, small sans-serif on white, in the manner of the Apache project sites of the time), built with **modern semantic HTML and CSS and current accessibility practice**: skip link, landmarks, `aria-current`, visible focus, WCAG AA contrast, rem sizing, one column on phones, no scripts. The project's own layouts and stylesheet (`website/layouts`, `website/assets/css/site.css`), no theme. Keep both halves when changing anything.
+- Open work is in the GitHub issues. Docs are the Markdown pages in `docs/`, built into a Hugo site from `website/` with `make docs` (Kyle prefers Hugo, 2026-11-30). Published with GitHub Pages at https://kyleroot.github.io/karpenter-provider-vultr/ by the `docs` workflow on every push to main that touches `docs/`, `website/` or `policies/` (enabled 2026-12-23; the site is public although the repo is still private).
+- **Docs site aesthetic (Kyle, 2026-11-30):** an open source project site of 2000 to 2005, built with modern semantic HTML and CSS and current accessibility practice. The full statement and the rules are in `policies/site/`. Keep both halves when changing anything.
+
+## Policies (Kyle, 2026-12-23)
+
+`policies/` holds what the project holds itself to; `policies/README.md` is the index. **Read the relevant policy before changing what it covers, and follow it.** When a decision changes, change the policy in the same commit: each rule lives in one place, and this file only points to it.
+
+The project:
+- `policies/testing.md`: read before any change to code or tests. Which layer of test each change needs; the fake Vultr API; the rules for a run against a real cluster.
+- `policies/security-and-dependencies.md`: read before touching `go.mod`, the `Makefile` tool versions, `.github/`, the `Dockerfile`, the chart's RBAC, or anything that handles the API key, and before merging a Dependabot pull request.
+- `policies/compatibility-and-api-stability.md`: read before bumping Karpenter core or the Kubernetes matrix, before changing a `VultrNodeClass` field, a label, an environment variable, a chart value or an event or drift reason, and before writing any statement about how VKE behaves.
+
+The documentation site (read all four before changing anything in `website/`, and the second and third before adding or moving a page in `docs/`):
+- `policies/site/principles.md`: what the site is for and its look.
+- `policies/site/accessibility.md`: WCAG 2.2 AA, the contrast table, structure, keyboard, reflow.
+- `policies/site/standards-and-correctness.md`: valid markup, metadata, and the link rules (the site is served from a path, not from the root of its host).
+- `policies/site/performance-and-privacy.md`: no scripts, nothing loaded from elsewhere, budgets.
+
+### Guardrails
+- Property tests for every new feature; a fuzz target for every parser of outside input; a fault found live gets a test in a lower layer.
+- Only node pools carrying the `karpenter.ksroot.com/managed` label are ever changed or deleted.
+- No API key, kubeconfig or Terraform state in a commit.
+- Kubernetes libraries stay on the minor version the pinned Karpenter core builds against.
+- A statement about VKE carries its date and how it was established; "not yet tested" is said plainly.
+- The site: no JavaScript, nothing from another host, no theme or framework, contrast of at least 4.5:1, every internal link built from Hugo's values and kept under the base path.
+
+### Before finishing
+1. Code: `make verify` and `make test` pass; `make fuzz` if a parser changed; `make e2e-lint` if a scenario changed; `make vuln` if a dependency changed.
+2. Docs, site or policies: `make docs-check` prints `OK: 0 issues`. After a layout or stylesheet change, also do the checks by hand in `policies/site/accessibility.md`. Run `make docs-check-links` when links were added.
+3. Behaviour or an interface changed: the page in `docs/` that describes it is updated in the same commit, and `README.md` if its status or quick look is affected.
+4. After pushing: CI is green, and for a docs change the `docs` workflow has deployed.
 
 ## Models to read
 - `kubernetes-sigs/karpenter` (`kwok/` is the minimal wiring reference; `pkg/cloudprovider/types.go` is the interface).

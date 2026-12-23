@@ -3,9 +3,9 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "website/**", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "website/**", "policies/**", "README.md", "hack/docs-check.py", ".github/workflows/docs.yml"]
   pull_request:
-    paths: ["docs/**", "website/**", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "website/**", "policies/**", "README.md", "hack/docs-check.py", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,8 @@ jobs:
         run: |
           curl -fsSL -o hugo.deb "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.deb"
           sudo dpkg -i hugo.deb
+      - name: Check against policies/site
+        run: make docs-check
       - name: Build
         run: make docs
       - uses: actions/upload-pages-artifact@v5
