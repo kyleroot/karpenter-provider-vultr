@@ -1,0 +1,31 @@
+name: vuln
+
+# Advisories are published without any change here, so this runs once a day
+# as well as on every change. A failure on the schedule means a new advisory
+# reaches code this project calls: usually the fix is a newer Go release
+# (the go line in go.mod) or a newer module.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vuln-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make vuln

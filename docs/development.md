@@ -17,6 +17,7 @@ Requires Go 1.26.12 or later. Go downloads the right toolchain on first build.
 | `make chart-lint` | Lints and renders the Helm chart |
 | `make e2e-lint` | Checks the live test scenario files, without a cluster |
 | `make docs`, `make docs-serve` | Builds or previews this documentation site with [Hugo](https://gohugo.io). The layout and stylesheet are in `website/`. |
+| `make vuln` | Runs `govulncheck`: known vulnerabilities in the Go release and the modules this code calls. CI runs it on every change and once a day |
 | `make verify` | Regenerates code and CRDs, vets, lints the chart, and fails if generated files were out of date |
 
 ## How the project is tested

@@ -4,10 +4,11 @@ ENVTEST_K8S_VERSION := 1.36.x
 HELM := go run helm.sh/helm/v3/cmd/helm@v3.19.0
 CHART := charts/karpenter-provider-vultr
 CHAINSAW := go run github.com/kyverno/chainsaw@v0.2.15
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # Which live tests to run: all=true, smoke=true, or category=<name>.
 E2E_SELECTOR := all=true
 
-.PHONY: all generate build test test-unit fuzz vet verify chart-crds chart-lint docs docs-serve e2e e2e-lint
+.PHONY: all generate build test test-unit fuzz vet vuln verify chart-crds chart-lint docs docs-serve e2e e2e-lint
 
 all: generate build test
 
@@ -20,6 +21,9 @@ build: ## Build the controller binary into bin/
 
 vet:
 	go vet ./...
+
+vuln: ## Report known vulnerabilities in the code this project calls
+	$(GOVULNCHECK) ./...
 
 test: ## Run unit, property and integration tests (downloads a test API server on first use)
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test ./...
