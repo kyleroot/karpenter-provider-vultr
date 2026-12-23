@@ -6,6 +6,8 @@ These run against a real VKE cluster with the chart installed in it. They check 
 
 **Status: first run on 2026-12-22** (VKE v1.36.8, controller run from a workstation rather than from the chart). Nine of thirteen scenarios passed; the other four were corrected afterwards and have not all been run to the end since, and `baseline-scale-up-down` has not yet passed as written. Details are in [the design page](../../docs/design.md). The path through `up.sh`, with the chart and image, has not been run.
 
+**[The live test plan](PLAN.md)** lists everything to be checked on a real cluster: these scenarios with their last results, the observations made by hand, and the order of a run.
+
 The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each scenario is a folder holding a `chainsaw-test.yaml` and the manifests it applies and asserts on.
 
 ## Scenarios
@@ -17,6 +19,8 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `scheduling-taints-tolerations` | scheduling | | The NodePool's taint is on the node; a tolerating pod runs, another stays pending and launches nothing |
 | `scheduling-instance-size` | scheduling | | A 3-CPU pod gets a 4-vCPU plan |
 | `scheduling-ephemeral-storage` | scheduling | | A storage request that fits runs; one no plan can hold launches nothing |
+| `scheduling-vke-labels` | scheduling | | A pod that selects on the labels VKE sets itself gets a node, and the node carries them with the values the provider declares |
+| `scheduling-vpc-only` | scheduling | | A `vpcOnly` VultrNodeClass launches a node that joins and has no public address; records the labels VKE gives it |
 | `scheduling-capacity-type-warning` | scheduling | | A NodePool without `capacity-type In [on-demand]` emits a `CapacityTypeNotRestricted` warning |
 | `storage-block-volume` | storage | | A pod with a Vultr block storage volume runs on a Karpenter node |
 | `consolidation-empty-node` | consolidation | | Two pods on two nodes; when one pod goes, its node and node pool go |
@@ -26,6 +30,9 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `drift-pool-altered` | drift | | Altering a Karpenter-managed VKE node pool out of band triggers `NodePoolAltered` drift and replaces the node |
 | `lifecycle-rapid-delete-pending` | lifecycle | | Deleting a NodePool while its node's pool is still pending eventually deletes both the NodeClaim and the pool |
 | `lifecycle-nodeclass-finalizer` | lifecycle | | Deleting a VultrNodeClass waits until its NodeClaims are gone |
+| `lifecycle-node-reboot` | lifecycle | | Rebooting a node's instance does not leave Karpenter's unregistered taint on it; the node keeps its NodeClaim and its pod runs again |
+
+The last three to be added (`scheduling-vke-labels`, `scheduling-vpc-only`, `lifecycle-node-reboot`, 2026-12-23) pass the linter and have not yet been run.
 
 Selectors, for `make e2e E2E_SELECTOR=...`:
 
@@ -85,6 +92,7 @@ In GitHub Actions the `e2e` workflow does the same. It starts only by hand, and 
 4. **Every test NodePool carries the taint** `e2e.karpenter.ksroot.com/test=true:NoSchedule` and a CPU limit. The taint keeps stray pods off test nodes; the limit caps what a broken test can spend.
 5. **Check Vultr's side** as well as the cluster's where it matters, with `hack/e2e/pools.py`.
 6. **Leave cleanup to Chainsaw**, which deletes what a test applied; anything a test creates with a script, it deletes itself.
-7. **Update the table above** when adding a test.
+7. **Update the table above** when adding a test, and give it a row in [the plan](PLAN.md).
+8. **A question whose answer is not known yet** is recorded by a step that prints what it finds and does not judge it, with a row for the observation in the plan.
 
 Waits are long (see `.chainsaw.yaml`) because a VKE node takes three to seven minutes to join, and a node pool cannot be deleted until it is active.

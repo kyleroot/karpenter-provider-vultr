@@ -1,0 +1,52 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: lifecycle-node-reboot
+  labels:
+    all: "true"
+    category: lifecycle
+spec:
+  description: "Rebooting a node's instance does not leave Karpenter's unregistered taint on it: the node keeps its NodeClaim and its NodePool taint, and its pod runs again."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: launch a node
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+    # VKE puts a pool's taints back on its node some seconds after the node
+    # joins (13 to 40 seconds, seen on 2026-12-22). Whether it does so again
+    # after a reboot is what this finds out. Either way the taint must not
+    # stay: the provider's node controller removes it.
+    - name: reboot the instance and watch the taints
+      try:
+        - script:
+            content: |
+              set -e
+              node=$(kubectl get nodes -l karpenter.sh/nodepool=e2e-reboot -o jsonpath='{.items[0].metadata.name}')
+              claim=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-reboot -o jsonpath='{.items[0].metadata.name}')
+              ../../../hack/e2e/reboot-node.py "$node"
+              seen=no
+              for _ in $(seq 1 60); do
+                taints=$(kubectl get node "$node" -o jsonpath='{range .spec.taints[*]}{.key} {end}')
+                case " $taints" in *" karpenter.sh/unregistered "*) seen=yes; echo "$(date -u +%H:%M:%S) unregistered taint present";; esac
+                sleep 3
+              done
+              echo "unregistered taint seen in the three minutes after the reboot: $seen"
+              echo "taints now: $(kubectl get node "$node" -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect} {end}')"
+              taints=$(kubectl get node "$node" -o jsonpath='{range .spec.taints[*]}{.key} {end}')
+              case " $taints" in *" karpenter.sh/unregistered "*) echo "the unregistered taint is still on $node" >&2; exit 1;; esac
+              case " $taints" in *" e2e.karpenter.ksroot.com/test "*) ;; *) echo "the NodePool's taint is gone from $node" >&2; exit 1;; esac
+              now=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-reboot -o jsonpath='{.items[*].metadata.name}')
+              if [ "$now" != "$claim" ]; then
+                echo "NodeClaim $claim was replaced: now $now" >&2
+                exit 1
+              fi
+        - assert:
+            file: assert-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-reboot --expect 1 --wait 0

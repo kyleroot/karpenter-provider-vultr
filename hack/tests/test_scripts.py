@@ -23,6 +23,7 @@ cleanup = load("cleanup_account", "cleanup-account.py")
 vke_version = load("vke_version", "vke-version.py")
 pools = load("pools", "e2e/pools.py")
 metrics = load("metrics", "e2e/metrics.py")
+reboot = load("reboot_node", "e2e/reboot-node.py")
 
 
 class FakeVultr:
@@ -176,6 +177,23 @@ class Pools(unittest.TestCase):
         self.assertIn("not active", lines[1])
         self.assertIn("nodeclaim=nc-1", lines[1])
         self.assertEqual(pools.describe([]), ["no Karpenter-managed node pools"])
+
+
+class RebootNode(unittest.TestCase):
+    def test_instance_id(self):
+        self.assertEqual(reboot.instance_id("vultr://abc-123"), "abc-123")
+        for bad in ("", "vultr://", "aws:///zone/i-1", "vultr://a/b", "vultr://a b"):
+            self.assertIsNone(reboot.instance_id(bad))
+
+    def test_came_back_needs_a_new_boot_id_and_ready(self):
+        def node(boot_id, ready):
+            return {"status": {"nodeInfo": {"bootID": boot_id},
+                               "conditions": [{"type": "Ready", "status": "True" if ready else "False"}]}}
+        self.assertFalse(reboot.came_back("one", node("one", True)))   # not rebooted yet
+        self.assertFalse(reboot.came_back("one", node("two", False)))  # rebooted, not Ready
+        self.assertFalse(reboot.came_back("one", node("", True)))
+        self.assertFalse(reboot.came_back("one", {}))
+        self.assertTrue(reboot.came_back("one", node("two", True)))
 
 
 PAGE = """# HELP karpenter_vultr_api_requests_total Requests.

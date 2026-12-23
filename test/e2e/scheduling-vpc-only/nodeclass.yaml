@@ -1,0 +1,7 @@
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: e2e-vpc-only
+spec:
+  tag: karpenter-e2e
+  vpcOnly: true

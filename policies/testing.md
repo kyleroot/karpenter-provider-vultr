@@ -37,4 +37,5 @@ A live run spends money and can leave things behind that keep billing.
 - **Every test NodePool has a CPU limit**, so that a broken test cannot launch without bound.
 - **Always tear down**, also after a failure, with `hack/e2e/down.sh`; then list the account's clusters, instances, volumes and load balancers and confirm none remain. If something cannot be removed, say so at once and record it.
 - **Save the controller's metrics** before and after the run with `hack/e2e/metrics.py`, and keep its report with the result: it shows what the run did on Vultr's side that the scenarios do not assert on.
-- **Record the result** in [the design notes](../docs/design.md) and in the suite's README: the date, the VKE version and region, what passed, what failed and why. A scenario that has not passed is said not to have passed.
+- **Follow [the live test plan](../test/e2e/PLAN.md)**, which lists the scenarios, the observations made by hand and their order. A new thing to check on a real cluster goes into the plan, not only onto an issue.
+- **Record the result** in the plan, [the design notes](../docs/design.md) and in the suite's README: the date, the VKE version and region, what passed, what failed and why. A scenario that has not passed is said not to have passed.

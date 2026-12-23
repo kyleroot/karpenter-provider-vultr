@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Node
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-vke-labels
+    karpenter.ksroot.com/instance-family: vhf
+    node.kubernetes.io/kube-proxy-ds-ready: "true"
+    vke.vultr.com/gpu: "false"
+    vke.vultr.com/private-only-node: "false"
+    vultr.com/baremetal: "false"

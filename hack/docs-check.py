@@ -56,7 +56,7 @@ CONTRAST_PAIRS = [
 ]
 
 # Markdown read on GitHub as well as on the site.
-MARKDOWN_GLOBS = ["README.md", "docs", "policies", "test/e2e/README.md", "hack/test-cluster/README.md"]
+MARKDOWN_GLOBS = ["README.md", "docs", "policies", "test/e2e/README.md", "test/e2e/PLAN.md", "hack/test-cluster/README.md"]
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 

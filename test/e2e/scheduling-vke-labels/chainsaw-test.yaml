@@ -1,0 +1,29 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scheduling-vke-labels
+  labels:
+    all: "true"
+    category: scheduling
+spec:
+  description: "A pod that selects on the labels VKE sets itself gets a node, and the node carries them with the values the provider declares, on a plan family other than vc2."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: a pod selecting on VKE's labels runs
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+        - assert:
+            file: assert-node.yaml
+    - name: record every label VKE and Karpenter put on the node
+      try:
+        - script:
+            content: |
+              set -e
+              kubectl get nodes -l karpenter.sh/nodepool=e2e-vke-labels \
+                -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{range $k, $v := .metadata.labels}}  {{$k}}={{$v}}{{"\n"}}{{end}}{{end}}'
