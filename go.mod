@@ -6,7 +6,7 @@ require (
 	github.com/awslabs/operatorpkg v0.0.0-20261002163259-5e8ed3699dea
 	github.com/mitchellh/hashstructure/v2 v2.0.2
 	github.com/onsi/ginkgo/v2 v2.39.1
-	github.com/onsi/gomega v1.45.0
+	github.com/onsi/gomega v1.47.1
 	github.com/samber/lo v1.53.0
 	golang.org/x/time v0.16.0
 	k8s.io/api v0.36.8
