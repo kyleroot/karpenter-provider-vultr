@@ -1,0 +1,34 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: lifecycle-expiry
+  labels:
+    all: "true"
+    category: lifecycle
+spec:
+  description: "A node older than the NodePool's expireAfter is replaced, and its node pool goes with it."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: launch a node
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+    # expireAfter is ten minutes, counted from the NodeClaim's creation, of
+    # which the node's joining has used several already.
+    - name: the node is replaced when it expires
+      try:
+        - script:
+            content: |
+              set -e
+              old=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-expiry -o jsonpath='{.items[0].metadata.name}')
+              echo "waiting for $old to expire"
+              ../../../hack/e2e/wait-replaced.sh e2e-expiry "$old"
+        - assert:
+            file: assert-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-expiry --expect 1 --wait 300

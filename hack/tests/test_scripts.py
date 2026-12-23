@@ -24,6 +24,7 @@ vke_version = load("vke_version", "vke-version.py")
 pools = load("pools", "e2e/pools.py")
 metrics = load("metrics", "e2e/metrics.py")
 reboot = load("reboot_node", "e2e/reboot-node.py")
+orphan = load("orphan_pool", "e2e/orphan-pool.py")
 
 
 class FakeVultr:
@@ -194,6 +195,27 @@ class RebootNode(unittest.TestCase):
         self.assertFalse(reboot.came_back("one", node("", True)))
         self.assertFalse(reboot.came_back("one", {}))
         self.assertTrue(reboot.came_back("one", node("two", True)))
+
+
+class OrphanPool(unittest.TestCase):
+    def test_the_pool_looks_like_one_of_the_providers_and_takes_no_pods(self):
+        pool = orphan.body("uid-1")
+        self.assertEqual((pool["node_quantity"], pool["min_nodes"], pool["max_nodes"], pool["auto_scaler"]), (1, 1, 1, False))
+        self.assertEqual(pool["labels"]["karpenter.ksroot.com/managed"], "true")
+        self.assertEqual(pool["labels"]["karpenter.ksroot.com/nodeclaim-uid"], "uid-1")
+        self.assertEqual(pool["taints"][0]["effect"], "NoSchedule")
+        # What the provider's own garbage collection looks for.
+        self.assertEqual(pools.describe([dict(pool, id="p", status="pending", nodes=[])])[0].split()[0], "p")
+
+    def test_delete_only_ever_picks_the_tests_own_pools(self):
+        managed = "karpenter.ksroot.com/managed"
+        nodepool = "karpenter.ksroot.com/nodepool"
+        self.assertEqual(orphan.mine([
+            {"id": "ours", "labels": {managed: "true", nodepool: "e2e-orphan"}},
+            {"id": "another-test", "labels": {managed: "true", nodepool: "e2e-baseline"}},
+            {"id": "unmanaged-lookalike", "labels": {nodepool: "e2e-orphan"}},
+            {"id": "system", "labels": None},
+        ]), ["ours"])
 
 
 PAGE = """# HELP karpenter_vultr_api_requests_total Requests.

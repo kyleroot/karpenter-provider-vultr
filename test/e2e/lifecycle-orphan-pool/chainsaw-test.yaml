@@ -1,0 +1,28 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: lifecycle-orphan-pool
+  labels:
+    all: "true"
+    category: lifecycle
+spec:
+  description: "A node pool that carries Karpenter's labels but has no NodeClaim is deleted by garbage collection, once VKE lets it be deleted."
+  steps:
+    # This test has no NodePool of its own: the pool is made through the
+    # Vultr API, as if a controller had stopped right after creating it. It
+    # carries the test taint, so nothing lands on its node.
+    - name: create a managed pool with no NodeClaim
+      try:
+        - script:
+            content: ../../../hack/e2e/orphan-pool.py create
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-orphan --expect 1 --wait 60
+      cleanup:
+        - script:
+            content: ../../../hack/e2e/orphan-pool.py delete
+    # A pool cannot be deleted until it is active, which takes as long as a
+    # node takes to join; collection then needs two more minutes.
+    - name: garbage collection removes it
+      try:
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-orphan --expect 0 --wait 840

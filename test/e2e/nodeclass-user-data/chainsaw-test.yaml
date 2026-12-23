@@ -1,0 +1,32 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: nodeclass-user-data
+  labels:
+    all: "true"
+    category: nodeclass
+spec:
+  description: "Cloud-init given in a VultrNodeClass's userData has run on the node: a file it writes is there for a pod to read."
+  steps:
+    - name: create the VultrNodeClass and NodePool
+      try:
+        - apply:
+            file: nodeclass.yaml
+        - apply:
+            file: nodepool.yaml
+    # The pod mounts the file userData writes, and cannot start without it.
+    - name: a pod reads the file userData wrote
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+        - script:
+            content: |
+              set -e
+              got=$(kubectl -n default logs deploy/e2e-user-data --tail=5)
+              echo "the pod read: $got"
+              [ "$got" = "written by userData" ]
+      catch:
+        - script:
+            content: kubectl -n default describe pods -l app=e2e-user-data | tail -30

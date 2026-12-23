@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: e2e-volume-move
+  namespace: default
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: vultr-block-storage
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-volume-move
+  namespace: default
+spec:
+  replicas: 1
+  # The volume attaches to one node at a time: the old pod has to go first.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: e2e-volume-move
+  template:
+    metadata:
+      labels:
+        app: e2e-volume-move
+    spec:
+      terminationGracePeriodSeconds: 0
+      nodeSelector:
+        karpenter.sh/nodepool: e2e-volume-move
+      tolerations:
+        - key: e2e.karpenter.ksroot.com/test
+          operator: Exists
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: e2e-volume-move
+      containers:
+        - name: writer
+          image: registry.k8s.io/e2e-test-images/busybox:1.36.1-1
+          # Writes the marker once; a later pod finds it and leaves it.
+          command: ["sh", "-c", "[ -f /data/marker ] || echo \"$HOSTNAME $(date -u +%s)\" > /data/marker; sleep 86400"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 500m
+              memory: 256Mi

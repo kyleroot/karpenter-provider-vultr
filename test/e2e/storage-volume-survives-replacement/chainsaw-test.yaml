@@ -1,0 +1,43 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: storage-volume-survives-replacement
+  labels:
+    all: "true"
+    category: storage
+spec:
+  description: "When a node is replaced, a pod's block storage volume follows it to the new node with its data. The volume is deleted with the test."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: the pod runs and writes to its volume
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+    - name: replace the node and read the volume again
+      try:
+        - script:
+            content: |
+              set -e
+              before=$(kubectl -n default exec deploy/e2e-volume-move -- cat /data/marker)
+              echo "marker before: $before"
+              echo "persistent volume, and any node affinity it carries:"
+              kubectl get pv -o jsonpath='{range .items[?(@.spec.claimRef.name=="e2e-volume-move")]}{.metadata.name} {.spec.nodeAffinity}{"\n"}{end}'
+              old=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-volume-move -o jsonpath='{.items[0].metadata.name}')
+              kubectl delete nodeclaims.karpenter.sh "$old" --wait=false
+              ../../../hack/e2e/wait-replaced.sh e2e-volume-move "$old"
+              kubectl -n default rollout status deploy/e2e-volume-move --timeout=10m
+              after=$(kubectl -n default exec deploy/e2e-volume-move -- cat /data/marker)
+              echo "marker after:  $after"
+              [ -n "$before" ] && [ "$before" = "$after" ]
+      catch:
+        - script:
+            content: |
+              kubectl -n default describe pods -l app=e2e-volume-move | tail -30
+              kubectl get volumeattachments
+        - script:
+            content: ../../../hack/e2e/pools.py --list

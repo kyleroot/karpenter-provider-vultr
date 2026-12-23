@@ -1,0 +1,13 @@
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: e2e-user-data
+spec:
+  tag: karpenter-e2e
+  userData: |
+    #cloud-config
+    write_files:
+      - path: /etc/karpenter-e2e-marker
+        permissions: "0644"
+        content: |
+          written by userData

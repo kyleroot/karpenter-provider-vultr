@@ -1,0 +1,38 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: scheduling-tight-fit
+  labels:
+    all: "true"
+    category: scheduling
+spec:
+  description: "A pod that leaves little room on a 2-vCPU plan runs on the first node Karpenter launches for it: Karpenter's sizing counts the DaemonSets VKE runs on every node."
+  steps:
+    - name: create the NodePool
+      try:
+        - apply:
+            file: nodepool.yaml
+    - name: the pod runs
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-ready.yaml
+    # Seen on 2026-12-22, before kube-proxy was counted: the pod did not fit
+    # the node chosen for it, and Karpenter launched one node after another.
+    - name: no second node was launched for it
+      try:
+        - sleep:
+            duration: 90s
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-tight-fit --expect 1 --wait 0
+        - assert:
+            file: assert-ready.yaml
+    - name: record what the node holds
+      try:
+        - script:
+            content: |
+              set -e
+              node=$(kubectl get nodes -l karpenter.sh/nodepool=e2e-tight-fit -o jsonpath='{.items[0].metadata.name}')
+              kubectl get node "$node" -o jsonpath='{.metadata.labels.node\.kubernetes\.io/instance-type}{" allocatable: cpu="}{.status.allocatable.cpu}{" memory="}{.status.allocatable.memory}{"\n"}'
+              kubectl describe node "$node" | sed -n '/Non-terminated Pods/,/Events/p'

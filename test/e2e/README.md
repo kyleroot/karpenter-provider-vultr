@@ -31,8 +31,13 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `lifecycle-rapid-delete-pending` | lifecycle | | Deleting a NodePool while its node's pool is still pending eventually deletes both the NodeClaim and the pool |
 | `lifecycle-nodeclass-finalizer` | lifecycle | | Deleting a VultrNodeClass waits until its NodeClaims are gone |
 | `lifecycle-node-reboot` | lifecycle | | Rebooting a node's instance does not leave Karpenter's unregistered taint on it; the node keeps its NodeClaim and its pod runs again |
+| `nodeclass-user-data` | nodeclass | | Cloud-init given in `userData` has run on the node: a pod reads a file it wrote |
+| `lifecycle-orphan-pool` | lifecycle | | A node pool with Karpenter's labels and no NodeClaim is deleted by garbage collection |
+| `storage-volume-survives-replacement` | storage | | A block storage volume follows its pod to the replacement node, with its data |
+| `scheduling-tight-fit` | scheduling | | A pod that leaves little room on its plan runs on the first node launched for it |
+| `lifecycle-expiry` | lifecycle | | A node older than `expireAfter` is replaced, and its node pool goes with it |
 
-The last three to be added (`scheduling-vke-labels`, `scheduling-vpc-only`, `lifecycle-node-reboot`, 2026-12-23) pass the linter and have not yet been run.
+The last eight to be added (2026-12-23: the two above the reboot scenario, and everything from it down) pass the linter and have not yet been run.
 
 Selectors, for `make e2e E2E_SELECTOR=...`:
 
@@ -40,7 +45,7 @@ Selectors, for `make e2e E2E_SELECTOR=...`:
 |---|---|
 | `all=true` | Everything (the default) |
 | `smoke=true` | The baseline test only: the quickest check that the provider works at all |
-| `category=baseline`, `scheduling`, `storage`, `consolidation`, `drift`, `lifecycle` | One category |
+| `category=baseline`, `scheduling`, `storage`, `consolidation`, `drift`, `lifecycle`, `nodeclass` | One category |
 
 ## Running
 

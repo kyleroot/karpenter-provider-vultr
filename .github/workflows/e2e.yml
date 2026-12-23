@@ -11,7 +11,7 @@ on:
         description: Which tests to run
         type: choice
         default: smoke=true
-        options: ["smoke=true", "all=true", "category=baseline", "category=scheduling", "category=storage", "category=consolidation", "category=drift", "category=lifecycle"]
+        options: ["smoke=true", "all=true", "category=baseline", "category=scheduling", "category=storage", "category=consolidation", "category=drift", "category=lifecycle", "category=nodeclass"]
       kubernetes:
         description: VKE version, a minor such as v1.37 or a full version (empty for the newest v1.36)
         required: false
