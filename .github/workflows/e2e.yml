@@ -50,7 +50,7 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: Create the cluster and install the chart
         run: hack/e2e/up.sh
       - name: Run the tests
