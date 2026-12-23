@@ -6,7 +6,7 @@ spec:
   template:
     metadata:
       labels:
-        e2e.karpenter.ksroot.com/generation: one
+        e2e.example.com/generation: one
     spec:
       nodeClassRef:
         group: karpenter.ksroot.com

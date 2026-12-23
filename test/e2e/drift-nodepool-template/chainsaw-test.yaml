@@ -24,7 +24,7 @@ spec:
             content: |
               set -e
               old=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-drift-pool -o jsonpath='{.items[0].metadata.name}')
-              kubectl patch nodepool e2e-drift-pool --type=merge -p '{"spec":{"template":{"metadata":{"labels":{"e2e.karpenter.ksroot.com/generation":"two"}}}}}'
+              kubectl patch nodepool e2e-drift-pool --type=merge -p '{"spec":{"template":{"metadata":{"labels":{"e2e.example.com/generation":"two"}}}}}'
               ../../../hack/e2e/wait-replaced.sh e2e-drift-pool "$old"
         - assert:
             file: assert-node-two.yaml

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -227,6 +228,7 @@ func TestOnlyInvalidPlanResponsesAreUnavailablePlans(t *testing.T) {
 			`{"error":"Invalid NodePool plan","status":422}`,
 			`{"error":"Invalid NodePool label","status":422}`,
 			`{"error":"VKE request error: Cannot close Node Pool until it is active.","status":403}`,
+			`{"error":"VKE request error: Cannot close Node Pool until all nodes are active.","status":403}`,
 			`{"error":"Nodepool not found.","status":404}`,
 			``,
 		}).Draw(t, "body")
@@ -235,7 +237,7 @@ func TestOnlyInvalidPlanResponsesAreUnavailablePlans(t *testing.T) {
 		if got := vultr.IsPlanUnavailable(err); got != want {
 			t.Fatalf("IsPlanUnavailable(%d, %q) = %v, want %v", status, body, got, want)
 		}
-		wantPending := status == 403 && body == `{"error":"VKE request error: Cannot close Node Pool until it is active.","status":403}`
+		wantPending := status == 403 && strings.Contains(body, "Cannot close Node Pool until ")
 		if got := vultr.IsPoolNotActive(err); got != wantPending {
 			t.Fatalf("IsPoolNotActive(%d, %q) = %v, want %v", status, body, got, wantPending)
 		}

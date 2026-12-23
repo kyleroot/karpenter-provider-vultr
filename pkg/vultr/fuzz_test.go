@@ -41,6 +41,7 @@ func FuzzParseRetryAfter(f *testing.F) {
 func FuzzAPIErrorIs(f *testing.F) {
 	f.Add(422, `{"error":"Invalid NodePool plan"}`)
 	f.Add(403, `{"error":"Cannot close Node Pool until it is active"}`)
+	f.Add(403, `{"error":"VKE request error: Cannot close Node Pool until all nodes are active.","status":403}`)
 	f.Add(500, ``)
 	f.Fuzz(func(t *testing.T, status int, body string) {
 		err := &APIError{StatusCode: status, Body: body}

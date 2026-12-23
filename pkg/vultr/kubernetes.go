@@ -105,10 +105,12 @@ const invalidPlanMessage = "Invalid NodePool plan"
 // still being set up. The API answers 403 "Cannot close Node Pool until it
 // is active" until the pool's status turns from pending to active, which
 // took one to five minutes when observed (2026-11-30). Deleting again later
-// works.
+// works. A pool that is active while a node of it is not gets the same
+// answer worded "until all nodes are active" (2026-12-22).
 var ErrPoolNotActive = errors.New("node pool is not active yet")
 
-const poolNotActiveMessage = "Cannot close Node Pool until it is active"
+// poolNotActiveMessage is the part the two wordings share.
+const poolNotActiveMessage = "Cannot close Node Pool until "
 
 // IsPoolNotActive reports whether err means the pool is too new to delete.
 func IsPoolNotActive(err error) bool {

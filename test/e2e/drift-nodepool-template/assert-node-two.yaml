@@ -3,4 +3,4 @@ kind: Node
 metadata:
   labels:
     karpenter.sh/nodepool: e2e-drift-pool
-    e2e.karpenter.ksroot.com/generation: two
+    e2e.example.com/generation: two

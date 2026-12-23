@@ -55,7 +55,7 @@ def main():
     if not patch:
         sys.exit("nothing to alter")
 
-    call("PUT", f"/kubernetes/clusters/{cluster}/node-pools/{pool['id']}", key, patch)
+    call("PATCH", f"/kubernetes/clusters/{cluster}/node-pools/{pool['id']}", key, patch)
     print(f"altered node pool {pool['id']} for {args.nodepool}: {patch}")
 
 
