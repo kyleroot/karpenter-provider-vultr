@@ -4,7 +4,7 @@ These run against a real VKE cluster with the chart installed in it. They check 
 
 **They spend money**, a dollar or two for the full suite, on whichever Vultr account the API key belongs to.
 
-**Status: drafted, not yet run.** The scenario files pass `make e2e-lint`, which checks their structure only. Expect corrections on the first real run.
+**Status: first run on 2026-12-22** (VKE v1.36.8, controller run from a workstation rather than from the chart). Nine of thirteen scenarios passed; the other four were corrected afterwards and have not all been run to the end since, and `baseline-scale-up-down` has not yet passed as written. Details are in [the design page](../../docs/design.md). The path through `up.sh`, with the chart and image, has not been run.
 
 The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each scenario is a folder holding a `chainsaw-test.yaml` and the manifests it applies and asserts on.
 

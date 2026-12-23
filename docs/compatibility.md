@@ -18,7 +18,7 @@ VKE offers three Kubernetes minor versions at a time. On 2026-11-30 those were v
 | Kubernetes on VKE | Karpenter core says | This provider |
 |---|---|---|
 | v1.37 | Supported by 1.15.x | Not yet tested |
-| v1.36 | Supported (1.13 and later) | Tested live once (v1.36.6), and in the integration suite |
+| v1.36 | Supported (1.13 and later) | Tested live (v1.36.6, v1.36.8), and in the integration suite |
 | v1.35 | Supported (1.9 and later) | Not yet tested |
 
 "Not yet tested" means exactly that: nothing is known to be wrong. Testing every version VKE offers, on every release, is [planned](https://github.com/kyleroot/karpenter-provider-vultr/issues/9).

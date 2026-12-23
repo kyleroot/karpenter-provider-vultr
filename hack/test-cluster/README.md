@@ -58,7 +58,7 @@ The listing has been run against a real account. The delete path has not been ex
 |---|---|---|
 | `label` | `karpenter-test` | Cluster name |
 | `region` | `ewr` | Vultr region id |
-| `kubernetes_version` | `v1.36.6+1` | Must be one Vultr currently offers: `curl https://api.vultr.com/v2/kubernetes/versions` |
+| `kubernetes_version` | `v1.36.8+1` | Must be one Vultr currently offers: `curl https://api.vultr.com/v2/kubernetes/versions` |
 | `system_plan` | `vc2-2c-4gb` | Plan of the system pool |
 | `system_nodes` | `1` | Nodes in the system pool |
 

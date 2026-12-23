@@ -13,7 +13,7 @@ variable "region" {
 variable "kubernetes_version" {
   description = "VKE version, exactly as `GET /v2/kubernetes/versions` lists it. Vultr retires versions, so the default goes stale."
   type        = string
-  default     = "v1.36.6+1"
+  default     = "v1.36.8+1"
 }
 
 variable "system_plan" {
