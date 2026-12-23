@@ -30,6 +30,8 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
 )
 
 const (
@@ -118,7 +120,7 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 
 func (c *Client) ListPlans(ctx context.Context) ([]Plan, error) {
 	var all []Plan
-	err := c.pages(ctx, "/plans", func(r io.Reader) (string, error) {
+	err := c.pages(ctx, metrics.OpListPlans, "/plans", func(r io.Reader) (string, error) {
 		plans, next, err := DecodePlansPage(r)
 		all = append(all, plans...)
 		return next, err
@@ -133,7 +135,7 @@ func (c *Client) ListAvailablePlans(ctx context.Context, region string) ([]strin
 	var out struct {
 		AvailablePlans []string `json:"available_plans"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/regions/"+url.PathEscape(region)+"/availability", nil, nil, decodeInto(&out)); err != nil {
+	if err := c.do(ctx, metrics.OpListAvailablePlans, http.MethodGet, "/regions/"+url.PathEscape(region)+"/availability", nil, nil, decodeInto(&out)); err != nil {
 		return nil, err
 	}
 	return out.AvailablePlans, nil
@@ -143,7 +145,7 @@ func (c *Client) GetCluster(ctx context.Context, clusterID string) (*Cluster, er
 	var out struct {
 		Cluster *Cluster `json:"vke_cluster"`
 	}
-	if err := c.do(ctx, http.MethodGet, clusterPath(clusterID), nil, nil, decodeInto(&out)); err != nil {
+	if err := c.do(ctx, metrics.OpGetCluster, http.MethodGet, clusterPath(clusterID), nil, nil, decodeInto(&out)); err != nil {
 		return nil, err
 	}
 	if out.Cluster == nil {
@@ -154,7 +156,7 @@ func (c *Client) GetCluster(ctx context.Context, clusterID string) (*Cluster, er
 
 func (c *Client) ListNodePools(ctx context.Context, clusterID string) ([]NodePool, error) {
 	var all []NodePool
-	err := c.pages(ctx, clusterPath(clusterID)+"/node-pools", func(r io.Reader) (string, error) {
+	err := c.pages(ctx, metrics.OpListNodePools, clusterPath(clusterID)+"/node-pools", func(r io.Reader) (string, error) {
 		pools, next, err := decodeNodePoolsPage(r)
 		if err != nil {
 			return "", err
@@ -189,7 +191,7 @@ func (c *Client) GetNodePool(ctx context.Context, clusterID, poolID string) (*No
 	var out struct {
 		NodePool *NodePool `json:"node_pool"`
 	}
-	if err := c.do(ctx, http.MethodGet, poolPath(clusterID, poolID), nil, nil, decodeInto(&out)); err != nil {
+	if err := c.do(ctx, metrics.OpGetNodePool, http.MethodGet, poolPath(clusterID, poolID), nil, nil, decodeInto(&out)); err != nil {
 		return nil, err
 	}
 	if out.NodePool == nil {
@@ -202,7 +204,7 @@ func (c *Client) CreateNodePool(ctx context.Context, clusterID string, req NodeP
 	var out struct {
 		NodePool *NodePool `json:"node_pool"`
 	}
-	if err := c.do(ctx, http.MethodPost, clusterPath(clusterID)+"/node-pools", nil, req, decodeInto(&out)); err != nil {
+	if err := c.do(ctx, metrics.OpCreateNodePool, http.MethodPost, clusterPath(clusterID)+"/node-pools", nil, req, decodeInto(&out)); err != nil {
 		return nil, err
 	}
 	if out.NodePool == nil {
@@ -212,7 +214,7 @@ func (c *Client) CreateNodePool(ctx context.Context, clusterID string, req NodeP
 }
 
 func (c *Client) DeleteNodePool(ctx context.Context, clusterID, poolID string) error {
-	return c.do(ctx, http.MethodDelete, poolPath(clusterID, poolID), nil, nil, nil)
+	return c.do(ctx, metrics.OpDeleteNodePool, http.MethodDelete, poolPath(clusterID, poolID), nil, nil, nil)
 }
 
 func clusterPath(clusterID string) string {
@@ -229,7 +231,7 @@ func decodeInto(v any) func(io.Reader) error {
 
 // pages walks a cursor-paginated listing, calling decode for each page.
 // decode returns the cursor of the next page, or "" on the last one.
-func (c *Client) pages(ctx context.Context, path string, decode func(io.Reader) (next string, err error)) error {
+func (c *Client) pages(ctx context.Context, operation, path string, decode func(io.Reader) (next string, err error)) error {
 	cursor := ""
 	for range maxPages {
 		q := url.Values{"per_page": {"500"}}
@@ -237,7 +239,7 @@ func (c *Client) pages(ctx context.Context, path string, decode func(io.Reader) 
 			q.Set("cursor", cursor)
 		}
 		var next string
-		err := c.do(ctx, http.MethodGet, path, q, nil, func(r io.Reader) (err error) {
+		err := c.do(ctx, operation, http.MethodGet, path, q, nil, func(r io.Reader) (err error) {
 			next, err = decode(r)
 			return err
 		})
@@ -257,7 +259,7 @@ func (c *Client) pages(ctx context.Context, path string, decode func(io.Reader) 
 // was not processed. Server errors and transport errors are retried for
 // every method except POST: after such a failure a POST may have taken
 // effect, and repeating it could create a duplicate.
-func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, decode func(io.Reader) error) error {
+func (c *Client) do(ctx context.Context, operation, method, path string, query url.Values, body any, decode func(io.Reader) error) error {
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -286,7 +288,12 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		if err := c.limiter.Wait(ctx); err != nil {
 			return err
 		}
-		err := c.doOnce(ctx, method, u, payload, decode)
+		if attempt > 1 {
+			metrics.APIRetries.WithLabelValues(operation).Inc()
+		}
+		start := time.Now()
+		status, err := c.doOnce(ctx, method, u, payload, decode)
+		metrics.ObserveAPIRequest(operation, status, time.Since(start))
 		if err == nil {
 			return nil
 		}
@@ -316,14 +323,17 @@ type transportError struct{ err error }
 func (e *transportError) Error() string { return e.err.Error() }
 func (e *transportError) Unwrap() error { return e.err }
 
-func (c *Client) doOnce(ctx context.Context, method, u string, payload []byte, decode func(io.Reader) error) error {
+// doOnce makes one attempt. Beside the error it returns the HTTP status for
+// the metrics, which is zero when no usable response arrived: the request
+// failed in transport, or the body of a successful response did not decode.
+func (c *Client) doOnce(ctx context.Context, method, u string, payload []byte, decode func(io.Reader) error) (int, error) {
 	var reqBody io.Reader
 	if payload != nil {
 		reqBody = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, reqBody)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "karpenter-provider-vultr")
@@ -335,7 +345,7 @@ func (c *Client) doOnce(ctx context.Context, method, u string, payload []byte, d
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return &transportError{err}
+		return 0, &transportError{err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -344,12 +354,15 @@ func (c *Client) doOnce(ctx context.Context, method, u string, payload []byte, d
 		if resp.StatusCode == http.StatusTooManyRequests {
 			apiErr.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 		}
-		return apiErr
+		return resp.StatusCode, apiErr
 	}
 	if decode == nil {
-		return nil
+		return resp.StatusCode, nil
 	}
-	return decode(resp.Body)
+	if err := decode(resp.Body); err != nil {
+		return 0, err
+	}
+	return resp.StatusCode, nil
 }
 
 // parseRetryAfter reads a Retry-After header given as a number of seconds,

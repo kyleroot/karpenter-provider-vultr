@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
@@ -132,6 +133,11 @@ func (p *Provider) Create(ctx context.Context, req instance.CreateRequest) (*ins
 	if err != nil {
 		return nil, err
 	}
+	if created := pool.CreatedAt(); !created.IsZero() {
+		if wait := p.clock.Since(created); wait >= 0 {
+			metrics.NodePoolNodeWait.Observe(wait.Seconds())
+		}
+	}
 	return toInstance(*pool), nil
 }
 
@@ -224,6 +230,8 @@ type OrphanCandidate struct {
 	NodeClaimUID string
 	CreatedAt    time.Time
 	Deleting     bool
+	// Status is the pool's status as the API reports it.
+	Status string
 }
 
 // OwnedPools returns every pool the provider created, with or without a
@@ -241,6 +249,7 @@ func (p *Provider) OwnedPools(ctx context.Context) ([]OrphanCandidate, error) {
 				NodeClaimUID: pool.Labels[LabelNodeClaimUID],
 				CreatedAt:    pool.CreatedAt(),
 				Deleting:     pool.Status == statusDeleting,
+				Status:       pool.Status,
 			})
 		}
 	}

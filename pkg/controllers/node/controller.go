@@ -32,6 +32,7 @@ import (
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	"sigs.k8s.io/karpenter/pkg/operator/injection"
 
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 )
 
@@ -71,6 +72,7 @@ func (c *Controller) Reconcile(ctx context.Context, node *corev1.Node) (reconcil
 		}
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
+	metrics.UnregisteredTaintsRemoved.Inc()
 	log.FromContext(ctx).Info("removed the unregistered taint that VKE put back on a registered node")
 	return reconcile.Result{}, nil
 }

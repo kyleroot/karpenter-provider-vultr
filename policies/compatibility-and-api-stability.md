@@ -36,6 +36,7 @@ Much of what the provider relies on was learned by observing VKE, not from its d
 | Environment variables | `pkg/operator/options`, [Development](../docs/development.md#environment-variables) |
 | The chart's `vultr.*` values | `charts/karpenter-provider-vultr/values.yaml`, [Installation](../docs/installation.md#settings) |
 | Drift reasons and event reasons | `pkg/cloudprovider`, `pkg/controllers` |
+| The names and labels of the `karpenter_vultr_*` metrics | `pkg/metrics`, [Monitoring](../docs/monitoring.md) |
 
 A change to any of them:
 

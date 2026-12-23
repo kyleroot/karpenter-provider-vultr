@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/karpenter/pkg/cloudprovider"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
@@ -87,6 +88,7 @@ func (p *Provider) RefreshPlans(ctx context.Context) error {
 	p.plans = eligible
 	p.plansLoaded = true
 	p.generation++
+	p.setPlanMetrics()
 	return nil
 }
 
@@ -101,6 +103,7 @@ func (p *Provider) RefreshAvailability(ctx context.Context) error {
 	defer p.mu.Unlock()
 	p.inStock = sets.New(ids...)
 	p.generation++
+	p.setPlanMetrics()
 	return nil
 }
 
@@ -152,6 +155,19 @@ func (p *Provider) available(plan vultr.Plan) bool {
 	}
 	// Until availability has been fetched, trust the plan's own locations.
 	return p.inStock == nil || p.inStock.Has(plan.ID)
+}
+
+// setPlanMetrics publishes how many plans are offered and how many of them
+// can be launched now. The caller holds the lock.
+func (p *Provider) setPlanMetrics() {
+	available := 0
+	for _, plan := range p.plans {
+		if p.available(plan) {
+			available++
+		}
+	}
+	metrics.CataloguePlans.Set(float64(len(p.plans)))
+	metrics.CataloguePlansAvailable.Set(float64(available))
 }
 
 func kubeletKey(kubelet *v1alpha1.KubeletConfiguration) (string, error) {

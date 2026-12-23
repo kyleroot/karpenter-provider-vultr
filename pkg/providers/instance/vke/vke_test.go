@@ -30,6 +30,7 @@ import (
 	"pgregory.net/rapid"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics/metricstest"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
@@ -502,5 +503,28 @@ func TestDeleteWaitsForAPendingPool(t *testing.T) {
 	}
 	if err := p.Delete(ctx, "uid-1", inst.ID); !errors.Is(err, instance.ErrNotFound) {
 		t.Fatalf("Delete after the pool is gone = %v, want ErrNotFound", err)
+	}
+}
+
+// The wait for a pool's node is observed once, when Create hands the
+// instance over, and not while the pool is still without its node.
+func TestNodeWaitIsObservedWhenTheNodeIsListed(t *testing.T) {
+	const name = "karpenter_vultr_node_pool_node_wait_duration_seconds"
+	api := fake.NewAPI()
+	api.NodeDelay = 1
+	p := newProvider(api, 0)
+	before := metricstest.Value(t, name, nil)
+	if _, err := p.Create(context.Background(), request("uid-1")); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("Create = %v, want ErrPending", err)
+	}
+	if got := metricstest.Value(t, name, nil) - before; got != 0 {
+		t.Errorf("observed %v waits before the node was listed", got)
+	}
+	api.Tick()
+	if _, err := p.Create(context.Background(), request("uid-1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := metricstest.Value(t, name, nil) - before; got != 1 {
+		t.Errorf("observed %v waits, want 1", got)
 	}
 }

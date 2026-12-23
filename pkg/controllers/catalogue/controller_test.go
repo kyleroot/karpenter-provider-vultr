@@ -26,6 +26,7 @@ import (
 	"pgregory.net/rapid"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/catalogue"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics/metricstest"
 )
 
 type refresher struct {
@@ -89,4 +90,46 @@ func TestRefreshSchedule(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The refresh timestamps move to the clock's time on a successful refresh
+// and stay where they were on a failed one.
+func TestRefreshTimestamps(t *testing.T) {
+	const name = "karpenter_vultr_catalogue_last_refresh_timestamp_seconds"
+	at := func(kind string) float64 { return metricstest.Value(t, name, map[string]string{"kind": kind}) }
+	r := &refresher{}
+	fakeClock := clocktesting.NewFakeClock(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC))
+	c := catalogue.NewController(r, fakeClock)
+
+	if _, err := c.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	first := float64(fakeClock.Now().Unix())
+	if at("plans") != first || at("availability") != first {
+		t.Fatalf("after a good run: plans %v, availability %v, want both %v", at("plans"), at("availability"), first)
+	}
+
+	fakeClock.Step(2 * time.Hour)
+	r.plansErr = errors.New("boom")
+	if _, err := c.Reconcile(context.Background()); err == nil {
+		t.Fatal("expected an error")
+	}
+	if at("plans") != first {
+		t.Errorf("a failed plans refresh moved its timestamp to %v", at("plans"))
+	}
+	if want := float64(fakeClock.Now().Unix()); at("availability") != want {
+		t.Errorf("availability timestamp = %v, want %v", at("availability"), want)
+	}
+
+	r.plansErr, r.availabilityErr = nil, errors.New("boom")
+	fakeClock.Step(time.Minute)
+	if _, err := c.Reconcile(context.Background()); err == nil {
+		t.Fatal("expected an error")
+	}
+	if want := float64(fakeClock.Now().Unix()); at("plans") != want {
+		t.Errorf("plans timestamp = %v, want %v", at("plans"), want)
+	}
+	if want := float64(fakeClock.Now().Add(-time.Minute).Unix()); at("availability") != want {
+		t.Errorf("a failed availability refresh moved its timestamp to %v, want %v", at("availability"), want)
+	}
 }

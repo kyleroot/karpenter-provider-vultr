@@ -1,6 +1,6 @@
 ---
 title: Development
-weight: 8
+weight: 9
 ---
 
 # Development
@@ -68,6 +68,8 @@ SYSTEM_NAMESPACE=karpenter DISABLE_LEADER_ELECTION=true \
 VKE_CLUSTER_ID=... VULTR_API_KEY=... \
   bin/controller
 ```
+
+The controller serves its metrics on `localhost:8080/metrics`; `hack/e2e/metrics.py` saves them and reports what a run did (see [Monitoring](monitoring.md#during-a-live-test-run)).
 
 Then apply `examples/default.yaml` and a workload, as in [Installation](installation.md#scale-up).
 

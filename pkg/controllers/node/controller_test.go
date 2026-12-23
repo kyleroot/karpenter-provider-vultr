@@ -30,6 +30,7 @@ import (
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/node"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics/metricstest"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 )
 
@@ -143,4 +144,21 @@ func TestRemovesOnlyTheUnregisteredTaint(t *testing.T) {
 			t.Fatalf("second pass changed %+v to %+v", got, again)
 		}
 	})
+}
+
+// The counter moves once for each repair, and not at all for a node that
+// needs none.
+func TestCountsRepairs(t *testing.T) {
+	const name = "karpenter_vultr_node_unregistered_taints_removed_total"
+	before := metricstest.Value(t, name, nil)
+	reconcile(t.Fatalf, newNode(registeredAndManaged, dedicated, unregistered))
+	if got := metricstest.Value(t, name, nil) - before; got != 1 {
+		t.Errorf("a repair moved the counter by %v, want 1", got)
+	}
+	before = metricstest.Value(t, name, nil)
+	reconcile(t.Fatalf, newNode(registeredAndManaged, dedicated))
+	reconcile(t.Fatalf, newNode(map[string]string{vke.LabelManaged: "true"}, unregistered))
+	if got := metricstest.Value(t, name, nil) - before; got != 0 {
+		t.Errorf("nodes needing no repair moved the counter by %v", got)
+	}
 }

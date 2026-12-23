@@ -38,6 +38,7 @@ import (
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	"sigs.k8s.io/karpenter/pkg/operator/injection"
 
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 )
 
@@ -92,6 +93,16 @@ func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
 	}
 
 	now := c.clock.Now()
+	ages := make([]metrics.PoolAge, 0, len(pools))
+	for _, pool := range pools {
+		age := metrics.PoolAge{Status: pool.Status}
+		if !pool.CreatedAt.IsZero() && now.After(pool.CreatedAt) {
+			age.Age = now.Sub(pool.CreatedAt)
+		}
+		ages = append(ages, age)
+	}
+	metrics.SetNodePools(ages)
+
 	stillOrphaned := map[string]time.Time{}
 	var errs []error
 	for _, pool := range pools {
@@ -115,6 +126,7 @@ func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
 			stillOrphaned[pool.PoolID] = since
 			continue
 		}
+		metrics.NodePoolsGarbageCollected.Inc()
 		log.FromContext(ctx).Info("deleted node pool with no nodeclaim", "node-pool-id", pool.PoolID, "nodeclaim-uid", pool.NodeClaimUID)
 	}
 	// Pools that found their NodeClaim, or are gone, start afresh if they

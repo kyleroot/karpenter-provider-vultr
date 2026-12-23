@@ -67,7 +67,7 @@ kubectl get events -A --field-selector reason=CapacityTypeNotRestricted
 kubectl -n karpenter logs deploy/karpenter
 ```
 
-Set the chart's `logLevel` to `debug` for more.
+Set the chart's `logLevel` to `debug` for more. The controller's metrics show failing requests to the Vultr API and pools that never became active: see [Monitoring](monitoring.md).
 
 | Symptom | Likely cause |
 |---|---|

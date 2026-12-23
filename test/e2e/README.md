@@ -49,6 +49,20 @@ hack/e2e/down.sh               # destroys everything, then checks the account
 
 While the controller image is private, `up.sh` also needs `GHCR_USERNAME` and `GHCR_TOKEN` (a GitHub token that can read packages) to create a pull secret.
 
+### What the run did on Vultr's side
+
+The controller counts its requests to the Vultr API, how long node pools take, and how often it has to remove a taint VKE put back (see [Monitoring](../../docs/monitoring.md)). `hack/e2e/metrics.py` saves those metrics and reports what changed over a run:
+
+```sh
+kubectl -n karpenter port-forward deploy/karpenter 8080:8080 &   # not needed when the controller runs on your machine
+hack/e2e/metrics.py save ~/.local/state/karpenter-e2e/before.prom
+make e2e
+hack/e2e/metrics.py save ~/.local/state/karpenter-e2e/after.prom
+hack/e2e/metrics.py report ~/.local/state/karpenter-e2e/after.prom --since ~/.local/state/karpenter-e2e/before.prom
+```
+
+Keep the report with the run's results. With `--strict` it exits with an error if any request to the Vultr API ended in a server error or without a response. This has not yet been used on a real run (written 2026-12-23).
+
 `up.sh` keeps Terraform state and the kubeconfig in `~/.local/state/karpenter-e2e`, outside the repository.
 
 **Always run `down.sh`**, even after a failure. It deletes Karpenter's NodePools, waits for their nodes, destroys the cluster, and then deletes anything in the account whose name starts with the test cluster's label. If it reports that something is left, that thing is still billing.

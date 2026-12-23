@@ -28,6 +28,7 @@ import (
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics/metricstest"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instancetype"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
@@ -221,4 +222,43 @@ func TestRealCatalogue(t *testing.T) {
 			t.Errorf("%s: listed=%v available=%v, want available=%v", name, ok, a, available)
 		}
 	}
+}
+
+// Property: after any successful refreshes, the plan gauges agree with what
+// List serves: the number of instance types, and how many have an available
+// offering.
+func TestPlanGaugesMatchTheCatalogue(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		ctx := context.Background()
+		opts := instancetype.Options{Region: rapid.SampledFrom(fake.Regions).Draw(t, "region")}.WithDefaults()
+		api := fake.NewAPI()
+		provider := instancetype.NewProvider(api, opts)
+		api.SetPlans(rapid.SliceOfN(fake.GenPlan(), 0, 12).Draw(t, "plans"))
+		if err := provider.RefreshPlans(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if rapid.Bool().Draw(t, "stock known") {
+			ids := []string{"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"}
+			api.SetAvailable(opts.Region, rapid.SliceOfDistinct(rapid.SampledFrom(ids), rapid.ID[string]).Draw(t, "stock"))
+			if err := provider.RefreshAvailability(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		types, err := provider.List(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		available := 0
+		for _, it := range types {
+			if len(it.Offerings.Available()) > 0 {
+				available++
+			}
+		}
+		if got := metricstest.Value(t, "karpenter_vultr_catalogue_plans", nil); int(got) != len(types) {
+			t.Fatalf("catalogue_plans = %v, List serves %d", got, len(types))
+		}
+		if got := metricstest.Value(t, "karpenter_vultr_catalogue_plans_available", nil); int(got) != available {
+			t.Fatalf("catalogue_plans_available = %v, %d types have an available offering", got, available)
+		}
+	})
 }

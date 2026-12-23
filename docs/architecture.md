@@ -93,5 +93,6 @@ Core adds its own drift checks for NodePool changes.
 | `pkg/providers/instance/vke` | Node pools: create, find, delete, ownership |
 | `pkg/providers/instancetype` | Plans to instance types: filtering, capacity, prices |
 | `pkg/controllers` | The five controllers above |
+| `pkg/metrics` | The provider's Prometheus metrics; see [Monitoring](monitoring.md) |
 | `pkg/vultr` | A small Vultr API client with rate limiting and retry rules |
 | `pkg/fake` | An in-memory Vultr API for tests |

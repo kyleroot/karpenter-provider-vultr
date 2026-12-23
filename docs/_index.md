@@ -30,6 +30,7 @@ Open work is tracked in the [GitHub issues](https://github.com/kyleroot/karpente
 | [Architecture](architecture.md) | How a pending pod becomes a VKE node, and what each part of the controller does |
 | [Resources](resources.md) | `VultrNodeClass`, what a NodePool needs on Vultr, labels, and the node pools Karpenter creates |
 | [Operations](operations.md) | Upgrades, finding and cleaning up what Karpenter made, troubleshooting, limits |
+| [Monitoring](monitoring.md) | Collecting the controller's metrics, the metrics this provider adds, example alerts |
 | [Compatibility](compatibility.md) | Supported Kubernetes and Karpenter versions |
 | [Comparison](comparison.md) | How this differs from the VKE cluster autoscaler and from other Karpenter providers |
 | [Development](development.md) | Building, the test layers, running against a throwaway cluster |

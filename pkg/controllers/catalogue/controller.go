@@ -28,6 +28,8 @@ import (
 	controllerruntime "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/karpenter/pkg/operator/injection"
+
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
 )
 
 const (
@@ -69,15 +71,22 @@ func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
 			errs = append(errs, err)
 		} else {
 			c.plansAt, c.plansEver = c.clock.Now(), true
+			metrics.CatalogueRefresh.WithLabelValues(metrics.KindPlans).Set(unixSeconds(c.plansAt))
 		}
 	}
 	if err := c.refresher.RefreshAvailability(ctx); err != nil {
 		errs = append(errs, err)
+	} else {
+		metrics.CatalogueRefresh.WithLabelValues(metrics.KindAvailability).Set(unixSeconds(c.clock.Now()))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return reconciler.Result{}, err
 	}
 	return reconciler.Result{RequeueAfter: AvailabilityInterval}, nil
+}
+
+func unixSeconds(t time.Time) float64 {
+	return float64(t.UnixNano()) / float64(time.Second)
 }
 
 func (c *Controller) Register(_ context.Context, m manager.Manager) error {

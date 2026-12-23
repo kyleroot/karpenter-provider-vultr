@@ -35,6 +35,7 @@ import (
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/garbagecollection"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics/metricstest"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
@@ -338,4 +339,65 @@ func TestNoPoolOutlivesItsNodeClaim(t *testing.T) {
 			},
 		})
 	})
+}
+
+// Each pass publishes the managed pools by status and the age of the oldest
+// one that is not active, and a collected pool moves the counter.
+func TestPassPublishesThePools(t *testing.T) {
+	pools := func(status string) float64 {
+		return metricstest.Value(t, "karpenter_vultr_node_pools", map[string]string{"status": status})
+	}
+	oldest := func() float64 { return metricstest.Value(t, "karpenter_vultr_node_pool_oldest_pending_seconds", nil) }
+	collected := func() float64 { return metricstest.Value(t, "karpenter_vultr_node_pools_garbage_collected_total", nil) }
+
+	f := newFixture()
+	if err := f.launch("a"); err != nil {
+		t.Fatal(err)
+	}
+	// A pool the provider does not own is not counted.
+	if _, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{Label: "theirs", Plan: "vc2-2c-4gb", NodeQuantity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// The next pool's node is slow, so the pool stays pending.
+	f.api.NodeDelay = 5
+	if err := f.launch("b"); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("launch = %v, want ErrPending", err)
+	}
+	for _, uid := range []string{"a", "b"} {
+		if err := f.kube.Create(f.ctx, nodeClaim(uid)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.clock.Step(10 * time.Minute)
+	if _, err := f.gc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pools("active") != 1 || pools("pending") != 1 || pools("other") != 0 {
+		t.Errorf("pools: active %v, pending %v, other %v; want 1, 1, 0", pools("active"), pools("pending"), pools("other"))
+	}
+	if oldest() != 600 {
+		t.Errorf("oldest pending = %v s, want 600", oldest())
+	}
+
+	// The NodeClaim of the active pool goes; after the grace period so
+	// does the pool.
+	before := collected()
+	if err := f.kube.Delete(f.ctx, nodeClaim("a")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := f.gc.Reconcile(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.clock.Step(garbagecollection.GracePeriod)
+	}
+	if got := collected() - before; got != 1 {
+		t.Errorf("collected counter moved by %v, want 1", got)
+	}
+	if _, err := f.gc.Reconcile(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pools("active") != 0 || pools("pending") != 1 {
+		t.Errorf("after collection: active %v, pending %v; want 0, 1", pools("active"), pools("pending"))
+	}
 }

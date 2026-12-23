@@ -71,6 +71,7 @@ The documentation site is at **<https://kyleroot.github.io/karpenter-provider-vu
 | [Architecture](docs/architecture.md) | How a pending pod becomes a VKE node |
 | [Resources](docs/resources.md) | `VultrNodeClass`, NodePools on Vultr, labels, the node pools Karpenter creates |
 | [Operations](docs/operations.md) | Upgrades, cleanup, cost, troubleshooting, known limits |
+| [Monitoring](docs/monitoring.md) | Collecting metrics, the metrics the provider adds, example alerts |
 | [Compatibility](docs/compatibility.md) | Kubernetes and Karpenter versions |
 | [Comparison](docs/comparison.md) | The VKE cluster autoscaler and other Karpenter providers |
 | [Development](docs/development.md) | Building, how the project is tested, running against a real cluster |
