@@ -65,7 +65,15 @@ Keep the report with the run's results. With `--strict` it exits with an error i
 
 `up.sh` keeps Terraform state and the kubeconfig in `~/.local/state/karpenter-e2e`, outside the repository.
 
-**Always run `down.sh`**, even after a failure. It deletes Karpenter's NodePools, waits for their nodes, destroys the cluster, and then deletes anything in the account whose name starts with the test cluster's label. If it reports that something is left, that thing is still billing.
+`up.sh` creates the cluster on the newest patch of VKE v1.36, the minor last tested live, as Vultr lists it at that moment. Set `E2E_KUBERNETES` to another minor (`v1.37`) or to a full version to change that. `make e2e` writes its JUnit report to `reports/`, which git ignores.
+
+**Always run `down.sh`**, even after a failure. It deletes Karpenter's NodePools, waits up to fifteen minutes for their nodes, destroys the cluster, and then deletes anything in the account whose name starts with the test cluster's label. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
+
+When teardown cannot finish (changed after the run of 2026-12-22, and since tried only against a fake API):
+
+- NodeClaims that have not gone after the wait are listed, with Karpenter's node pools on VKE and their status. A pool that is not `active` is the one in the way.
+- If `terraform destroy` fails, the kubeconfig is put back, so the cluster can still be reached.
+- A cluster that VKE refuses to delete has its active node pools deleted, so that their nodes stop billing. What remains is an empty cluster and the pool that never became active, which only Vultr support can remove.
 
 In GitHub Actions the `e2e` workflow does the same. It starts only by hand, and needs the `VULTR_API_KEY` repository secret.
 

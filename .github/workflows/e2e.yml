@@ -13,7 +13,7 @@ on:
         default: smoke=true
         options: ["smoke=true", "all=true", "category=baseline", "category=scheduling", "category=storage", "category=consolidation", "category=drift"]
       kubernetes:
-        description: VKE version, for example v1.37.2+1 (empty for the default)
+        description: VKE version, a minor such as v1.37 or a full version (empty for the newest v1.36)
         required: false
       image_tag:
         description: Controller image tag
@@ -68,5 +68,5 @@ jobs:
         if: always()
         with:
           name: e2e-report
-          path: e2e-report.xml
+          path: reports/
           if-no-files-found: ignore

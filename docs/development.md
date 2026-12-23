@@ -12,6 +12,7 @@ Requires Go 1.26.12 or later. Go downloads the right toolchain on first build. T
 | `make build` | Builds the controller into `bin/` |
 | `make generate` | Regenerates the CRD and deepcopy code |
 | `make test` | Unit, property and integration tests. Downloads a local test API server on first use. |
+| `make test-scripts` | Tests of the scripts in `hack/` against a fake Vultr API. Part of `make test`. Needs Python 3. |
 | `make test-unit` | Only the tests that need no API server |
 | `make fuzz` | Fuzzes all input parsers (`FUZZTIME ?= 10s` per target) |
 | `make chart-lint` | Lints and renders the Helm chart |

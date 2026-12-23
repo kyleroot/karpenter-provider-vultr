@@ -8,7 +8,7 @@ GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # Which live tests to run: all=true, smoke=true, or category=<name>.
 E2E_SELECTOR := all=true
 
-.PHONY: all generate build test test-unit fuzz vet vuln verify chart-crds chart-lint docs docs-serve docs-check docs-check-links e2e e2e-lint
+.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-lint docs docs-serve docs-check docs-check-links e2e e2e-lint
 
 all: generate build test
 
@@ -25,11 +25,14 @@ vet:
 vuln: ## Report known vulnerabilities in the code this project calls
 	$(GOVULNCHECK) ./...
 
-test: ## Run unit, property and integration tests (downloads a test API server on first use)
+test: test-scripts ## Run unit, property and integration tests (downloads a test API server on first use)
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test ./...
 
-test-unit: ## Run the tests that need no API server
+test-unit: test-scripts ## Run the tests that need no API server
 	go test ./pkg/...
+
+test-scripts: ## Test the scripts in hack/ against a fake Vultr API
+	python3 -m unittest discover -s hack/tests -p 'test_*.py'
 
 FUZZTIME ?= 10s
 fuzz: ## Fuzz all input parsers
@@ -68,6 +71,7 @@ docs-serve: ## Preview the documentation site at http://localhost:1313
 
 e2e: ## Run the live end-to-end suite against the cluster in KUBECONFIG (costs money; see test/e2e/README.md)
 	@test -n "$$VULTR_API_KEY" -a -n "$$VKE_CLUSTER_ID" || { echo "VULTR_API_KEY and VKE_CLUSTER_ID must be set; see test/e2e/README.md"; exit 2; }
+	@mkdir -p reports
 	$(CHAINSAW) test test/e2e --config .chainsaw.yaml --selector $(E2E_SELECTOR)
 
 e2e-lint: ## Check the end-to-end scenario files, without a cluster

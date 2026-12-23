@@ -7,7 +7,10 @@
 #                               (default ~/.local/state/karpenter-e2e)
 #           E2E_LABEL           cluster name (default karpenter-test-e2e)
 #           E2E_IMAGE_TAG       controller image tag (default dev)
-#           E2E_KUBERNETES      VKE version, e.g. v1.37.2+1 (default: Terraform's)
+#           E2E_KUBERNETES      VKE version: a minor such as v1.36, for its
+#                               newest patch, or a full version such as
+#                               v1.37.4+1 (default v1.36, the minor last
+#                               tested live)
 #           GHCR_USERNAME, GHCR_TOKEN   to pull the image while it is private
 set -euo pipefail
 : "${VULTR_API_KEY:?must be set}"
@@ -20,7 +23,10 @@ mkdir -p "$state" && chmod 700 "$state"
 
 tf=(terraform -chdir="$root/hack/test-cluster")
 vars=(-state="$state/terraform.tfstate" -var "label=$label" -var "kubeconfig_path=$state/kubeconfig")
-[ -n "${E2E_KUBERNETES:-}" ] && vars+=(-var "kubernetes_version=$E2E_KUBERNETES")
+# Vultr retires VKE versions every few weeks; ask what is offered now.
+version=$("$root/hack/vke-version.py" "${E2E_KUBERNETES:-v1.36}")
+echo "creating cluster $label on VKE $version"
+vars+=(-var "kubernetes_version=$version")
 "${tf[@]}" init -input=false >/dev/null
 "${tf[@]}" apply -input=false -auto-approve "${vars[@]}"
 cluster_id=$("${tf[@]}" output -state="$state/terraform.tfstate" -raw cluster_id)

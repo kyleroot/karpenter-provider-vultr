@@ -17,6 +17,12 @@ Two scopes:
 
 The API key is read from the VULTR_API_KEY environment variable.
 
+A cluster that holds a node pool which is not yet active cannot be deleted
+(VKE answers 409). With --delete, the node pools of such a cluster that are
+active are deleted one by one, so that their nodes stop billing, and the
+pools in the way are named. One that never becomes active is for Vultr
+support to remove.
+
 Exit status: 0 if nothing is left in scope, 1 if something is (which is
 always the case for a listing that finds something), 2 on a usage error.
 """
@@ -88,6 +94,55 @@ def find(vultr, prefix, everything):
     return found
 
 
+def cluster_pools(vultr, cluster_id):
+    """The cluster's node pools, or None if they cannot be listed."""
+    status, body = vultr.call("GET", f"/kubernetes/clusters/{cluster_id}/node-pools?per_page=500")
+    return body.get("node_pools", []) if status == 200 else None
+
+
+def pool_line(pool):
+    return (f"node pool {pool.get('id')} ({pool.get('label')}, {pool.get('plan')}): {pool.get('status')},"
+            f" {len(pool.get('nodes') or [])} node(s)")
+
+
+def unblock(vultr, cluster_id, out=print):
+    """Called when VKE refuses to delete a cluster because a node pool is not
+    active. Delete the pools that are active, so that their nodes stop
+    billing, and name the ones in the way."""
+    pools = cluster_pools(vultr, cluster_id)
+    if pools is None:
+        out(f"  cluster {cluster_id}: could not list its node pools")
+        return
+    for pool in pools:
+        if pool.get("status") != "active":
+            out(f"  cluster {cluster_id}: IN THE WAY: {pool_line(pool)}. VKE deletes neither it nor the cluster until it is active.")
+            continue
+        status, body = vultr.call("DELETE", f"/kubernetes/clusters/{cluster_id}/node-pools/{pool['id']}")
+        if status in (200, 204, 404):
+            out(f"  cluster {cluster_id}: deleted active {pool_line(pool)}, so that it stops billing")
+        else:
+            out(f"  cluster {cluster_id}: deleting {pool_line(pool)}: HTTP {status}: {body.get('error')}")
+
+
+def report_left(vultr, found, out):
+    """Say plainly what could not be removed."""
+    out(f"\nGAVE UP with {len(found)} item(s) left:")
+    for what, rid, name, _ in found:
+        out(f"  {what:<14} {rid}  {name}")
+        if what != "cluster":
+            continue
+        pools = cluster_pools(vultr, rid) or []
+        for pool in pools:
+            out(f"      {pool_line(pool)}")
+        if any(pool.get("status") != "active" for pool in pools):
+            out("      A node pool that is not active blocks the cluster's deletion. If it stays that way, only Vultr\n"
+                "      support can remove it: open a ticket naming the cluster and the node pool.")
+        if any(pool.get("nodes") for pool in pools):
+            out("      Node pools that list nodes may still be billing.")
+        else:
+            out("      No node pool lists a node. The control plane is free, so this cluster should cost nothing while it waits.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--prefix", default="karpenter-test", help="cluster label prefix in scope (default: karpenter-test)")
@@ -131,6 +186,8 @@ def main():
             status, body = vultr.call("DELETE", path)
             if status not in (200, 204, 404):
                 print(f"  {what} {rid}: HTTP {status}: {body.get('error')}; will retry")
+            if what == "cluster" and status == 409:
+                unblock(vultr, rid)
         time.sleep(15)
         found = find(vultr, args.prefix, args.everything)
         if not found:
@@ -139,9 +196,7 @@ def main():
         if time.time() > deadline:
             break
         print(f"  {len(found)} item(s) still there; trying again")
-    print(f"\nGAVE UP with {len(found)} item(s) left. They are still billing:", file=sys.stderr)
-    for what, rid, name, _ in found:
-        print(f"  {what:<14} {rid}  {name}", file=sys.stderr)
+    report_left(vultr, found, lambda line: print(line, file=sys.stderr))
     return 1
 
 

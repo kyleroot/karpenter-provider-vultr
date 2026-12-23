@@ -20,6 +20,8 @@ Development and every test below the live suite run against `pkg/fake`, so they 
 
 When the real API turns out to behave differently from the fake, the fake is corrected and the difference becomes a test, in the same change that handles it in the provider.
 
+Scripts in `hack/` that act on a real account or cluster cannot be tried without spending money, so their logic has tests in `hack/tests`, against a fake of the API they call.
+
 ## A fault found live
 
 A fault found on a real cluster is not fixed only where it was found. It gets a test in the lowest layer that can show it (a unit or property test, or an integration spec) so that it cannot return unnoticed between live runs.
