@@ -37,6 +37,8 @@ params:
           url: https://github.com/kyleroot/karpenter-provider-vultr
         - name: Issue tracker
           url: https://github.com/kyleroot/karpenter-provider-vultr/issues
+        - name: Policies
+          url: https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/README.md
         - name: Licence (Apache 2.0)
           url: https://github.com/kyleroot/karpenter-provider-vultr/blob/main/LICENSE
     - name: Related

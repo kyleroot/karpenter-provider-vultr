@@ -5,7 +5,7 @@ weight: 10
 
 # Upstream watch
 
-Changes in Karpenter core ([`kubernetes-sigs/karpenter`](https://github.com/kubernetes-sigs/karpenter)) that affect this provider: merged work waiting for the next release, and open pull requests to prepare for. Last reviewed **2026-12-04**, against core **v1.15.2** (released 2026-12-04) and the 203 pull requests open that day.
+Changes in Karpenter core ([`kubernetes-sigs/karpenter`](https://github.com/kubernetes-sigs/karpenter)) that affect this provider: merged work waiting for the next release, and open pull requests to prepare for. Last reviewed **2026-12-04**, against core **v1.15.2** (released 2026-12-04) and the 203 pull requests open that day. The build against `main` was repeated on **2026-12-23**, after the move to v1.15.3 (released 2026-12-15); the open pull requests were not gone through again that day, only the ones named on this page.
 
 Re-check before each core upgrade, and when one of the pull requests below merges. A quick way to see what the next release will break is to build a scratch copy against core's `main`:
 
@@ -14,6 +14,14 @@ go get sigs.k8s.io/karpenter@main && go mod tidy && go build ./... && go vet ./.
 ```
 
 ## Already merged on `main` (expected in v1.16)
+
+**On 2026-12-23 the controller no longer builds against `main`** (115 commits past v1.15.3). The cloud-provider interface there has `GetDriftStatus` in place of `IsDrifted`:
+
+| Change | Effect here | Action |
+|---|---|---|
+| `IsDrifted` becomes `GetDriftStatus(ctx, nodeClaim) (DriftStatus{Action, Reason}, error)`, with `DisruptionAction` values `NoOp`, `RebootNode` and `ReplaceNode`. This is the change described under [#3688](https://github.com/kubernetes-sigs/karpenter/pull/3688) below, which GitHub still showed as open that day | `pkg/cloudprovider` does not compile: `CloudProvider` lacks `GetDriftStatus`. The build stops there, so later packages and the tests were not reached | Mechanical: return `{Action: ReplaceNode, Reason: ...}` when drifted and `{Action: NoOp}` otherwise. Never `RebootNode`: VKE's recycle rebuilds the node. Then build again to see what lies behind it |
+
+The earlier findings, from 2026-12-04, still stand:
 
 Building against `main` on 2026-12-04 (91 commits past v1.15.2): **the controller builds unchanged**. One test breaks:
 
