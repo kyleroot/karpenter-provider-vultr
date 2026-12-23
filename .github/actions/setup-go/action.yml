@@ -1,0 +1,26 @@
+name: Set up Go with a cache for this job
+description: >
+  Installs the Go release named in go.mod and restores a build and module
+  cache that belongs to one kind of job. A single cache shared by every job
+  is saved by whichever job finishes first, and so misses what the others
+  compile (the tools run with "go run", the fuzzing builds).
+inputs:
+  cache-name:
+    description: Names the cache; jobs that compile the same things share one.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+          ~/.local/share/kubebuilder-envtest
+        key: go-${{ inputs.cache-name }}-${{ hashFiles('go.sum', 'Makefile') }}
+        restore-keys: |
+          go-${{ inputs.cache-name }}-
