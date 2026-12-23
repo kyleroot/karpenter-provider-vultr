@@ -1,6 +1,6 @@
 # Builds the controller image. CI builds it on every change; the "image"
 # workflow publishes it for version tags.
-FROM golang:1.26 AS build
+FROM golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
