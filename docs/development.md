@@ -31,7 +31,7 @@ No test below the last row needs a Vultr account or costs anything.
 | Property tests | Beside each package, using [rapid](https://pgregory.net/rapid) | Rules that must hold for any input: allocatable never exceeds capacity; the cheapest plan that fits is the one launched; taints reach the pool exactly once |
 | State-machine properties | `pkg/providers/instance/vke`, `pkg/controllers/garbagecollection` | Random sequences of create, delete, crash, lost response and API failure against the fake Vultr API. They check that a NodeClaim never has two nodes, that no pool outlives its NodeClaim, and that pools Karpenter does not own are never touched. |
 | Fuzzing | `pkg/vultr`, `pkg/providers/instance`, `pkg/providers/instancetype`, `pkg/controllers/nodeclass`, `pkg/operator/options` | External and user-supplied inputs: Vultr JSON decoders, `Retry-After` headers, API error matching, provider IDs, kubelet eviction strings, `userData` validation, and environment variables |
-| Integration | `test/integration` | Karpenter's real scheduler, consolidation, drift, expiry and garbage collection, with this provider, against a local Kubernetes API server and the fake Vultr API. CI runs it on every Kubernetes minor VKE offers. |
+| Integration | `test/integration` | Karpenter's real scheduler, registration, consolidation, drift, expiry and garbage collection, with this provider, against a local Kubernetes API server and the fake Vultr API. CI runs it on every Kubernetes minor VKE offers. |
 | Live | `test/e2e`, `hack/test-cluster` | Fourteen scenarios run with [Chainsaw](https://kyverno.github.io/chainsaw/) against a real VKE cluster: scale up and down, scheduling, storage, consolidation, drift, and lifecycle. First run on 2026-12-22 with the controller on a workstation, not yet with the chart installed; nine of thirteen scenarios passed and the rest were corrected afterwards; see [the suite's README](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/README.md). |
 
 **Every new feature lands with property tests**, not only examples. When a property fails, rapid prints the smallest sequence that breaks it.
@@ -47,6 +47,8 @@ Which of these layers a change needs, and the rules for runs against a real clus
 ### The fake Vultr API
 
 `pkg/fake` is an in-memory Vultr API. It can delay a node's appearance, keep a pool pending, refuse to delete a pending pool as the real API does, run out of stock, enforce a pool cap, and fail any call either before or after it takes effect. The last is what lets tests cover "the pool was created but the response was lost".
+
+The fake API is the Vultr side only. For the Kubernetes side of what VKE does, `fake.NodeFor` builds the Node that VKE registers for a pool, with the pool's labels and taints, and `fake.ReapplyPoolTaints` puts a pool's taints back on a node as VKE does shortly after it joins. The registration specs in `test/integration` use both.
 
 When the real API turns out to behave differently from the fake, the fake is corrected and the difference becomes a test.
 
