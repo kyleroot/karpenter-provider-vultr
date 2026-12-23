@@ -156,6 +156,7 @@ Each NodeClaim has one VKE node pool, named after the NodeClaim, holding one nod
 | `karpenter.ksroot.com/nodeclaim-uid` | The NodeClaim's UID |
 | `karpenter.ksroot.com/nodepool` | The NodePool's name |
 | `karpenter.ksroot.com/pool-strategy` | `per-claim` |
+| `karpenter.ksroot.com/vultrnodeclass-hash` | A hash of the VultrNodeClass settings the node was launched with, used to detect drift |
 
 Karpenter only ever changes or deletes pools with the `managed` label. Pools you create yourself are left alone.
 

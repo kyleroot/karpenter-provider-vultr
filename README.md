@@ -11,6 +11,7 @@ This is a community project. It is not affiliated with or endorsed by Vultr.
 **Early development, not ready for production.**
 
 - On 2026-11-30 it launched, consolidated and removed nodes on a real VKE cluster (Kubernetes v1.36), with the controller run from a workstation.
+- On 2026-12-22 the live test suite had its first run, on VKE v1.36.8: nine of thirteen scenarios passed. The run found two faults in the provider, both fixed, and four in the scenarios; the suite has [not yet been run to the end](https://github.com/kyleroot/karpenter-provider-vultr/issues/20) since.
 - No container image or release is published yet, and the Helm chart has not been installed on a real cluster.
 - The `VultrNodeClass` API is `v1alpha1` and may change.
 
@@ -96,6 +97,8 @@ Requires Go 1.26.12 or later.
 ```sh
 make build   # controller binary in bin/
 make test    # unit, property and integration tests
+make fuzz    # fuzz the input parsers
+make vuln    # known vulnerabilities, with govulncheck
 ```
 
 Tests run against an in-memory fake of the Vultr API, so no Vultr account is needed. Property-based tests are part of the project's standard: see [Development](docs/development.md).

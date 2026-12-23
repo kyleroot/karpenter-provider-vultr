@@ -13,15 +13,15 @@ The provider is built on Karpenter core [`sigs.k8s.io/karpenter`](https://github
 
 Karpenter publishes which Kubernetes versions each of its releases supports in its [compatibility matrix](https://karpenter.sh/docs/upgrading/compatibility/). As of 2026-11-30 it lists Karpenter 1.15.x for Kubernetes 1.31 to 1.37.
 
-VKE offers three Kubernetes minor versions at a time. On 2026-11-30 those were v1.35, v1.36 and v1.37.
+VKE offers three Kubernetes minor versions at a time. On 2026-11-30 those were v1.35, v1.36 and v1.37. The integration suite runs against a local API server of each of the three on every change; "tested live" means on a real VKE cluster.
 
 | Kubernetes on VKE | Karpenter core says | This provider |
 |---|---|---|
-| v1.37 | Supported by 1.15.x | Not yet tested |
+| v1.37 | Supported by 1.15.x | Integration suite only; not yet tested live |
 | v1.36 | Supported (1.13 and later) | Tested live (v1.36.6, v1.36.8), and in the integration suite |
-| v1.35 | Supported (1.9 and later) | Not yet tested |
+| v1.35 | Supported (1.9 and later) | Integration suite only; not yet tested live |
 
-"Not yet tested" means exactly that: nothing is known to be wrong. Testing every version VKE offers, on every release, is [planned](https://github.com/kyleroot/karpenter-provider-vultr/issues/9).
+"Not yet tested live" means exactly that: nothing is known to be wrong. Testing every version VKE offers, on every release, is [planned](https://github.com/kyleroot/karpenter-provider-vultr/issues/9).
 
 ## Vultr
 

@@ -4,7 +4,7 @@ Terraform for a small VKE cluster to test the provider on, and to tear it down a
 
 **This spends money.** The control plane is free, but the system node and every node Karpenter launches bill by the hour until they are destroyed. With the defaults that is one `vc2-2c-4gb` node, a few cents an hour, plus whatever the test launches.
 
-This configuration was last applied and destroyed on 2026-11-30. Destroying the cluster also removed its instances and its VPC.
+This configuration was applied and destroyed on 2026-11-30; destroying the cluster also removed its instances and its VPC. It was applied again on 2026-12-22 for the live suite. That time one Karpenter pool was stuck `pending`, and the API refuses to delete a cluster in that state, so `terraform destroy` could not finish (see [Operations](../../docs/operations.md#cleaning-up-by-hand)).
 
 ## What it creates
 
@@ -36,7 +36,7 @@ kubectl get nodeclaims.karpenter.sh     # wait until none are left
 terraform destroy
 ```
 
-Then check the Vultr console for anything left behind. Terraform only knows about what it created. Load balancers and block storage volumes that workloads asked for are separate Vultr resources and keep billing until deleted. Deleting a cluster while Karpenter-created pools still exist has not been tried: look for stray instances if you skip the first step.
+Then check the Vultr console for anything left behind. Terraform only knows about what it created. Load balancers and block storage volumes that workloads asked for are separate Vultr resources and keep billing until deleted. Deleting a cluster while Karpenter-created pools still exist has only been tried with a pool that was `pending`, which the API refuses: look for stray instances if you skip the first step.
 
 ## If something is left behind
 

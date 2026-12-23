@@ -5,7 +5,7 @@ weight: 8
 
 # Development
 
-Requires Go 1.26.12 or later. Go downloads the right toolchain on first build.
+Requires Go 1.26.12 or later. Go downloads the right toolchain on first build. The `Dockerfile` builds the image with Go 1.27.
 
 | Command | What it does |
 |---|---|
@@ -31,9 +31,13 @@ No test below the last row needs a Vultr account or costs anything.
 | State-machine properties | `pkg/providers/instance/vke`, `pkg/controllers/garbagecollection` | Random sequences of create, delete, crash, lost response and API failure against the fake Vultr API. They check that a NodeClaim never has two nodes, that no pool outlives its NodeClaim, and that pools Karpenter does not own are never touched. |
 | Fuzzing | `pkg/vultr`, `pkg/providers/instance`, `pkg/providers/instancetype`, `pkg/controllers/nodeclass`, `pkg/operator/options` | External and user-supplied inputs: Vultr JSON decoders, `Retry-After` headers, API error matching, provider IDs, kubelet eviction strings, `userData` validation, and environment variables |
 | Integration | `test/integration` | Karpenter's real scheduler, consolidation, drift, expiry and garbage collection, with this provider, against a local Kubernetes API server and the fake Vultr API. CI runs it on every Kubernetes minor VKE offers. |
-| Live | `test/e2e`, `hack/test-cluster` | Fourteen scenarios run with [Chainsaw](https://kyverno.github.io/chainsaw/) against a real VKE cluster with the chart installed: scale up and down, scheduling, storage, consolidation, drift, and lifecycle. First run on 2026-12-22, with nine of thirteen scenarios passing and the rest corrected since; see [the suite's README](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/README.md). |
+| Live | `test/e2e`, `hack/test-cluster` | Fourteen scenarios run with [Chainsaw](https://kyverno.github.io/chainsaw/) against a real VKE cluster: scale up and down, scheduling, storage, consolidation, drift, and lifecycle. First run on 2026-12-22 with the controller on a workstation, not yet with the chart installed; nine of thirteen scenarios passed and the rest were corrected afterwards; see [the suite's README](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/README.md). |
 
 **Every new feature lands with property tests**, not only examples. When a property fails, rapid prints the smallest sequence that breaks it.
+
+### Continuous integration
+
+Every push and pull request runs, side by side: formatting and the build; `make verify`; `make e2e-lint`; `make test` against each Kubernetes minor version VKE offers; `make fuzz`; and an image build. A separate workflow runs `make vuln` on every change and once a day. [Dependabot](https://docs.github.com/en/code-security/dependabot) proposes updates to Go modules, GitHub Actions and the image base each week; it leaves the Kubernetes libraries on the minor version Karpenter core builds against. The live suite runs only when started by hand, since it spends money.
 
 ### Testing requirements
 
