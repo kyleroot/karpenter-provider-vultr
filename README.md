@@ -62,6 +62,8 @@ spec:
 
 ## Documentation
 
+The documentation site is at **<https://kyleroot.github.io/karpenter-provider-vultr/>**. The same pages are in [`docs/`](docs/):
+
 | | |
 |---|---|
 | [Installation](docs/installation.md) | Prerequisites, the chart, a first NodePool, scaling up and down, removing everything |
