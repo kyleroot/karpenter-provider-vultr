@@ -610,3 +610,52 @@ func TestCreateChoosesACheapestFittingPlan(t *testing.T) {
 		}
 	})
 }
+
+// Property: a VPC-only NodeClass offers the same instance types as any
+// other, differing in one thing only: the private-only label, which VKE was
+// seen to set to "false" on nodes that are not VPC-only, is declared absent,
+// since its value on a VPC-only node has not been observed. The shared
+// catalogue is not changed by it.
+func TestVPCOnlyChangesOnlyThePrivateOnlyLabel(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		plans := rapid.SliceOfN(fake.GenPlan(), 1, 10).Draw(t, "plans")
+		e := newEnv(t.Fatalf, plans)
+		public, err := e.cp.GetInstanceTypes(e.ctx, e.nodePool())
+		if err != nil {
+			t.Fatal(err)
+		}
+		vpcOnly := true
+		e.nodeClass.Spec.VPCOnly = &vpcOnly
+		if err := e.kube.Update(e.ctx, e.nodeClass); err != nil {
+			t.Fatal(err)
+		}
+		private, err := e.cp.GetInstanceTypes(e.ctx, e.nodePool())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(private) != len(public) {
+			t.Fatalf("%d instance types when VPC-only, %d otherwise", len(private), len(public))
+		}
+		for i := range public {
+			a, b := public[i], private[i]
+			if a.Name != b.Name || len(a.Requirements) != len(b.Requirements) {
+				t.Fatalf("instance type %d differs: %s with %d requirements, %s with %d", i, a.Name, len(a.Requirements), b.Name, len(b.Requirements))
+			}
+			for key, req := range a.Requirements {
+				other := b.Requirements.Get(key)
+				if key == v1alpha1.VKEPrivateOnlyLabelKey {
+					if req.Len() != 1 || !req.Has("false") {
+						t.Fatalf("%s: private-only = %s when not VPC-only, want exactly \"false\"", a.Name, req)
+					}
+					if other.Operator() != corev1.NodeSelectorOpDoesNotExist {
+						t.Fatalf("%s: private-only = %s when VPC-only, want it declared absent", a.Name, other)
+					}
+					continue
+				}
+				if req.String() != other.String() {
+					t.Fatalf("%s: requirement %s differs: %s and %s", a.Name, key, req, other)
+				}
+			}
+		}
+	})
+}

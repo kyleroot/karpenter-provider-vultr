@@ -188,11 +188,23 @@ func TestOfferingShape(t *testing.T) {
 			v1alpha1.InstanceCPULabelKey:    fmt.Sprint(p.VCPUCount),
 			v1alpha1.InstanceMemoryLabelKey: fmt.Sprint(p.RAM),
 			v1alpha1.KubeProxyReadyLabelKey: "true",
+			v1alpha1.VultrBareMetalLabelKey: "false",
+			v1alpha1.VKEPrivateOnlyLabelKey: "false",
 		} {
 			req := it.Requirements.Get(key)
 			if req.Len() != 1 || !req.Has(want) {
 				t.Fatalf("requirement %s = %s, want exactly %q", key, req, want)
 			}
+		}
+		// The GPU label is "false" exactly on the plans without a GPU, and
+		// declared absent on the others, whose value was never observed.
+		gpu := it.Requirements.Get(v1alpha1.VKEGPULabelKey)
+		if instancetype.HasGPU(p) {
+			if gpu.Operator() != corev1.NodeSelectorOpDoesNotExist {
+				t.Fatalf("gpu requirement on a GPU plan = %s, want it declared absent", gpu)
+			}
+		} else if gpu.Len() != 1 || !gpu.Has("false") {
+			t.Fatalf("gpu requirement on a plan without a GPU = %s, want exactly \"false\"", gpu)
 		}
 		if !it.Requirements.Has(v1alpha1.InstanceCPUVendorLabelKey) {
 			t.Fatal("cpu vendor requirement must always be defined")

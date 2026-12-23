@@ -265,14 +265,40 @@ func (c *CloudProvider) typesFor(nodeClass *v1alpha1.VultrNodeClass) ([]*cloudpr
 	if err != nil {
 		return nil, err
 	}
+	vpcOnly := deref(nodeClass.Spec.VPCOnly)
 	out := make([]*cloudprovider.InstanceType, len(base))
 	for i, it := range base {
 		if c.unavailable.IsUnavailable(it.Name) && len(it.Offerings.Available()) > 0 {
 			it = withoutAvailability(it)
 		}
+		if vpcOnly {
+			it = withoutPrivateOnlyLabel(it)
+		}
 		out[i] = it
 	}
 	return out, nil
+}
+
+// withoutPrivateOnlyLabel returns the instance type as a VPC-only NodeClass
+// offers it. The catalogue says VKE labels the node as not private-only,
+// which was seen on nodes of pools that are not VPC-only. What VKE puts on a
+// VPC-only node has not been observed, so the label is declared absent
+// there, not guessed.
+func withoutPrivateOnlyLabel(it *cloudprovider.InstanceType) *cloudprovider.InstanceType {
+	reqs := scheduling.NewRequirements()
+	for key, req := range it.Requirements {
+		if key != v1alpha1.VKEPrivateOnlyLabelKey {
+			reqs.Add(req)
+		}
+	}
+	reqs.Add(scheduling.NewRequirement(v1alpha1.VKEPrivateOnlyLabelKey, corev1.NodeSelectorOpDoesNotExist))
+	return &cloudprovider.InstanceType{
+		Name:         it.Name,
+		Requirements: reqs,
+		Offerings:    it.Offerings,
+		Capacity:     it.Capacity,
+		Overhead:     it.Overhead,
+	}
 }
 
 func withoutAvailability(it *cloudprovider.InstanceType) *cloudprovider.InstanceType {

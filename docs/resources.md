@@ -139,6 +139,17 @@ Use these in NodePool requirements and in pod node selectors and affinities.
 | `topology.kubernetes.io/zone` | `ewr` | The region again: Vultr regions have no zones |
 | `karpenter.sh/nodepool` | `default` | Set by Karpenter |
 
+VKE sets labels of its own on every node. Karpenter has to know of them in advance: it sets aside room on a new node only for the DaemonSets whose node selector it can tell the node will match. The provider declares these, with the values seen on VKE v1.36.8 on 2026-12-22 (on `vc2` plans, in pools that were not VPC-only):
+
+| Label | Declared as | Notes |
+|---|---|---|
+| `node.kubernetes.io/kube-proxy-ds-ready` | `true` | VKE's kube-proxy DaemonSet selects on it |
+| `vultr.com/baremetal` | `false` | The provider offers no bare metal plans |
+| `vke.vultr.com/gpu` | `false` on plans without a GPU | Not declared on GPU plans: what VKE sets there has not yet been observed |
+| `vke.vultr.com/private-only-node` | `false` | Not declared for a NodeClass with `vpcOnly: true`: what VKE sets there has not yet been observed |
+
+Where a label is not declared, a DaemonSet that selects on it is left out of Karpenter's sizing of the node, and a pod that selects on it gets no node from that NodeClass or plan. VKE also labels each node with its pool and version (`vke.vultr.com/node-pool`, `vke.vultr.com/node-pool-id`, `vke.vultr.com/node-id`, `vke.vultr.com/version`); those differ per node and are not declared.
+
 ### Which plans are offered
 
 A plan is offered when it has at least 1 vCPU and 2 GB of memory, has local disk, can be deployed on demand, has a price, and its family is in `allowedPlanTypes` (default `vc2`, `vhf`, `vhp`, `voc`). GPU plans (`vcg`) are opt-in. A plan that is out of stock in the region is offered as unavailable, and one that Vultr refuses at launch is avoided for about three minutes.

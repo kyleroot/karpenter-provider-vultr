@@ -41,6 +41,22 @@ const (
 	// without kube-proxy's share it picks plans too small for their pods.
 	KubeProxyReadyLabelKey = "node.kubernetes.io/kube-proxy-ds-ready"
 
+	// Labels VKE itself sets on every node, seen on 2026-12-22 on VKE
+	// v1.36.8 with value "false" on vc2 plans in pools that were not
+	// VPC-only. They are advertised for the same reason as the kube-proxy
+	// label, and only with the values that were seen: what a GPU plan or a
+	// VPC-only pool gets has not been observed, so there the label is
+	// declared absent rather than guessed.
+
+	// VKEGPULabelKey says whether the node has a GPU.
+	VKEGPULabelKey = "vke.vultr.com/gpu"
+	// VKEPrivateOnlyLabelKey says whether the node has only a private
+	// address.
+	VKEPrivateOnlyLabelKey = "vke.vultr.com/private-only-node"
+	// VultrBareMetalLabelKey says whether the node is a bare metal server.
+	// The provider offers no bare metal plans.
+	VultrBareMetalLabelKey = "vultr.com/baremetal"
+
 	// AnnotationNodeClassHash records the hash of the VultrNodeClass spec a
 	// NodeClaim was launched with, for drift detection.
 	AnnotationNodeClassHash = apis.Group + "/vultrnodeclass-hash"
@@ -54,5 +70,8 @@ func init() {
 		InstanceMemoryLabelKey,
 		InstanceCPUVendorLabelKey,
 		KubeProxyReadyLabelKey,
+		VKEGPULabelKey,
+		VKEPrivateOnlyLabelKey,
+		VultrBareMetalLabelKey,
 	)
 }

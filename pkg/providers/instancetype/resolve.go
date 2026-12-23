@@ -62,6 +62,7 @@ const (
 	storageRatio = 0.97
 
 	localStorage = "local_storage"
+	gpuPlanType  = "vcg"
 
 	// ResourceNvidiaGPU is the extended resource name for NVIDIA GPUs.
 	ResourceNvidiaGPU corev1.ResourceName = "nvidia.com/gpu"
@@ -146,13 +147,27 @@ func requirements(p vultr.Plan, region string) scheduling.Requirements {
 		scheduling.NewRequirement(v1alpha1.InstanceCPULabelKey, corev1.NodeSelectorOpIn, strconv.Itoa(p.VCPUCount)),
 		scheduling.NewRequirement(v1alpha1.InstanceMemoryLabelKey, corev1.NodeSelectorOpIn, strconv.Itoa(p.RAM)),
 		scheduling.NewRequirement(v1alpha1.KubeProxyReadyLabelKey, corev1.NodeSelectorOpIn, "true"),
+		scheduling.NewRequirement(v1alpha1.VultrBareMetalLabelKey, corev1.NodeSelectorOpIn, "false"),
+		// True of a pool that is not VPC-only; the cloud provider
+		// changes it for a NodeClass that asks for VPC-only nodes.
+		scheduling.NewRequirement(v1alpha1.VKEPrivateOnlyLabelKey, corev1.NodeSelectorOpIn, "false"),
 	)
+	if HasGPU(p) {
+		reqs.Add(scheduling.NewRequirement(v1alpha1.VKEGPULabelKey, corev1.NodeSelectorOpDoesNotExist))
+	} else {
+		reqs.Add(scheduling.NewRequirement(v1alpha1.VKEGPULabelKey, corev1.NodeSelectorOpIn, "false"))
+	}
 	if vendor := strings.ToLower(strings.TrimSpace(p.CPUVendor)); vendor != "" {
 		reqs.Add(scheduling.NewRequirement(v1alpha1.InstanceCPUVendorLabelKey, corev1.NodeSelectorOpIn, vendor))
 	} else {
 		reqs.Add(scheduling.NewRequirement(v1alpha1.InstanceCPUVendorLabelKey, corev1.NodeSelectorOpDoesNotExist))
 	}
 	return reqs
+}
+
+// HasGPU reports whether a plan comes with a GPU.
+func HasGPU(p vultr.Plan) bool {
+	return p.GPUCount > 0 || p.GPUType != "" || p.Type == gpuPlanType
 }
 
 // Capacity estimates the resources a node of this plan reports.

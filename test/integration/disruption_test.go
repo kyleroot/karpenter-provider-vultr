@@ -353,6 +353,26 @@ var _ = Describe("Limits, daemons and storage", func() {
 		Expect(node.Labels).To(HaveKeyWithValue(v1alpha1.KubeProxyReadyLabelKey, "true"))
 	})
 
+	// VKE sets three more labels on every node (seen on 2026-12-22). A
+	// DaemonSet that selects on them has to be counted too, and a pod that
+	// selects on them has to find an instance type.
+	It("sizes a node for a DaemonSet that selects the other labels VKE sets", func() {
+		selector := map[string]string{
+			v1alpha1.VKEGPULabelKey:         "false",
+			v1alpha1.VKEPrivateOnlyLabelKey: "false",
+			v1alpha1.VultrBareMetalLabelKey: "false",
+		}
+		ExpectApplied(ctx, env.Client, coretest.DaemonSet(coretest.DaemonSetOptions{PodOptions: coretest.PodOptions{
+			NodeSelector:         selector,
+			ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")}},
+		}}))
+		_, node := launch(pod("1500m", "1Gi", selector))
+		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+		for key := range selector {
+			Expect(node.Labels).To(HaveKeyWithValue(key, "false"))
+		}
+	})
+
 	storagePod := func(size string) *corev1.Pod {
 		return coretest.UnschedulablePod(coretest.PodOptions{ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceEphemeralStorage: resource.MustParse(size),
