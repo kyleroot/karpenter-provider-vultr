@@ -187,6 +187,7 @@ func TestOfferingShape(t *testing.T) {
 			v1alpha1.InstanceFamilyLabelKey: p.Type,
 			v1alpha1.InstanceCPULabelKey:    fmt.Sprint(p.VCPUCount),
 			v1alpha1.InstanceMemoryLabelKey: fmt.Sprint(p.RAM),
+			v1alpha1.KubeProxyReadyLabelKey: "true",
 		} {
 			req := it.Requirements.Get(key)
 			if req.Len() != 1 || !req.Has(want) {

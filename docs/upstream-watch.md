@@ -58,7 +58,7 @@ Building against `main` on 2026-12-04 (91 commits past v1.15.2): **the controlle
 | `GetInstanceTypes` includes types with no available offerings | Matches (unavailable offerings are marked, not dropped) |
 | Offerings carry capacity-type and zone requirements | Matches |
 | Every instance type defines each well-known label | Defines all but `kubernetes.io/windows-build` and `karpenter.sh/nodepool`, the same as kwok; scheduling allows undefined well-known labels |
-| Nodes join with the `karpenter.sh/unregistered` taint | Matches: the pool is created with the NodeClaim's taints, its startup taints and the unregistered taint |
+| Nodes join with the `karpenter.sh/unregistered` taint | Matches: the pool is created with the NodeClaim's taints and the unregistered taint. VKE puts pool taints back on the node after it joins, so the provider's node controller lifts the unregistered taint again from a registered node |
 | Something on the node removes startup taints | Left to the user's DaemonSets, as in core |
 | NodeClass reports `Ready`; `GetSupportedNodeClasses` lists it | Matches |
 | `RepairPolicies` has a default policy when node repair is on | Returns none, so the `NodeRepair` feature gate must stay off (documented) |

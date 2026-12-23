@@ -8,3 +8,4 @@ testdata/rapid/
 website/public/
 website/resources/
 website/.hugo_build.lock
+e2e-report.xml

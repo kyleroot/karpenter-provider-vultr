@@ -193,7 +193,6 @@ func TestCreatePassesNodeClassSettingsAndTaints(t *testing.T) {
 	}
 	want := []vultr.Taint{
 		{Key: "dedicated", Value: "db", Effect: "NoSchedule"},
-		{Key: "starting", Effect: "NoSchedule"},
 		{Key: karpv1.UnregisteredTaintKey, Effect: "NoExecute"},
 	}
 	if !slices.Equal(pool.Taints, want) {
@@ -201,8 +200,10 @@ func TestCreatePassesNodeClassSettingsAndTaints(t *testing.T) {
 	}
 }
 
-// Property: the pool carries every taint and startup taint of the NodeClaim
-// and the unregistered taint, each key and effect once, and nothing else.
+// Property: the pool carries every taint of the NodeClaim and the
+// unregistered taint, each key and effect once, and nothing else. Startup
+// taints are not among them: VKE would put them back after their owner had
+// removed them.
 func TestPoolCarriesRegistrationTaints(t *testing.T) {
 	genTaint := rapid.Custom(func(t *rapid.T) corev1.Taint {
 		return corev1.Taint{
@@ -225,7 +226,7 @@ func TestPoolCarriesRegistrationTaints(t *testing.T) {
 			got[keyEffect{taint.Key, taint.Effect}]++
 		}
 		want := map[keyEffect]bool{{karpv1.UnregisteredTaintKey, "NoExecute"}: true}
-		for _, taint := range slices.Concat(claim.Spec.Taints, claim.Spec.StartupTaints) {
+		for _, taint := range claim.Spec.Taints {
 			want[keyEffect{taint.Key, string(taint.Effect)}] = true
 		}
 		for ke, n := range got {

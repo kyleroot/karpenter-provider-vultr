@@ -145,6 +145,7 @@ func requirements(p vultr.Plan, region string) scheduling.Requirements {
 		scheduling.NewRequirement(v1alpha1.InstanceFamilyLabelKey, corev1.NodeSelectorOpIn, p.Type),
 		scheduling.NewRequirement(v1alpha1.InstanceCPULabelKey, corev1.NodeSelectorOpIn, strconv.Itoa(p.VCPUCount)),
 		scheduling.NewRequirement(v1alpha1.InstanceMemoryLabelKey, corev1.NodeSelectorOpIn, strconv.Itoa(p.RAM)),
+		scheduling.NewRequirement(v1alpha1.KubeProxyReadyLabelKey, corev1.NodeSelectorOpIn, "true"),
 	)
 	if vendor := strings.ToLower(strings.TrimSpace(p.CPUVendor)); vendor != "" {
 		reqs.Add(scheduling.NewRequirement(v1alpha1.InstanceCPUVendorLabelKey, corev1.NodeSelectorOpIn, vendor))

@@ -26,6 +26,7 @@ import (
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/catalogue"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/garbagecollection"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/node"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/nodeclass"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/nodepool"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
@@ -42,5 +43,6 @@ func NewControllers(kubeClient client.Client, clk clock.Clock, recorder events.R
 		garbagecollection.NewController(kubeClient, pools, clk),
 		catalogue.NewController(instanceTypes, clk),
 		nodepool.NewController(recorder),
+		node.NewController(kubeClient),
 	}
 }

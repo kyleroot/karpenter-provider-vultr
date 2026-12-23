@@ -46,7 +46,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - `pkg/providers/instancetype/`: catalogue, filtering, capacity and overhead, pricing.
 - `pkg/cache/`: unavailable-offerings cache.
 - `pkg/cloudprovider/`: the ten interface methods and drift.
-- `pkg/controllers/`: NodeClass status, orphan-pool garbage collection, catalogue refresh.
+- `pkg/controllers/`: NodeClass status, orphan-pool garbage collection, catalogue refresh, and lifting the unregistered taint when VKE puts it back.
 - `pkg/fake/`: stateful fake Vultr API.
 - `charts/`, `examples/`, `docs/`, `test/e2e/`.
 
@@ -67,7 +67,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - **Reboot:** not implemented (VKE "recycle" destroys and redeploys).
 - **Errors:** plan-unavailable maps to an insufficient-capacity error and a roughly 3-minute unavailable-offerings entry; unrecognised 400s are logged, not guessed at.
 - **Zone:** the region id is used as the zone value, as the Linode provider does. The Vultr CSI driver uses its own bare `region` key, so there is no collision.
-- **Taints:** the pool carries the NodeClaim's taints, its startup taints and `karpenter.sh/unregistered`. VKE passes them to the kubelet to register with and does not restore them once removed (checked live), so Karpenter lifts them as on other providers. Still to check: that a node reboot does not bring them back.
+- **Taints:** the pool carries the NodeClaim's taints and `karpenter.sh/unregistered`. VKE passes them to the kubelet to register with, and applies them to the node once more some time after it has joined (about 40 seconds, seen live on 2026-12-22; the 2026-11-30 run did not show it). That can be after Karpenter has lifted the unregistered taint, and core does not look again once a node is registered, so the provider's node controller (`pkg/controllers/node`) removes the taint from any registered node of a managed pool. Startup taints are not put on the pool, since VKE would restore them after their owner had removed them: core adds them to the node when it registers it, while the unregistered taint still keeps pods away. Still to check: that a node reboot does not bring pool taints back.
 
 ### Instance catalogue
 
@@ -76,6 +76,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - Price: the region's `location_cost` hourly rate if present, else `hourly_cost`.
 - Capacity: plan vCPU, RAM less 5% VM overhead, 97% of the plan's disk, 110 pods. Reserved: 200m CPU and 200Mi memory on every plan, as VKE's kubelet is configured (measured on v1.36; plans above 4 GB not yet measured).
 - Every offering is `on-demand`.
+- Every instance type also carries `node.kubernetes.io/kube-proxy-ds-ready=true`, a label VKE sets on all its nodes and its kube-proxy DaemonSet selects on. Core sets aside room on a new node only for DaemonSets whose node selector it knows the node will match. Without this, kube-proxy's 100m CPU was left out, and a pod that only just fitted the chosen plan never ran while Karpenter launched one node after another for it (seen live on 2026-12-22). Other labels VKE sets (`vke.vultr.com/gpu`, `vke.vultr.com/private-only-node`, `vultr.com/baremetal`) are not advertised yet; a DaemonSet or pod that selects on them is not accounted for.
 
 ### Deployment
 
@@ -111,7 +112,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
    - **Read after write:** a new pool is in the list immediately.
    - **Time to Ready:** 2m37s (`vhf-1c-2gb`), 3m53s (`vc2-1c-2gb`), 7m16s (`vhp-2c-4gb-amd`); Karpenter-launched nodes registered in about 3 to 4 minutes.
    - **Delete:** synchronous, 4 to 17 seconds, then the pool and instance are gone. No `deleting` status exists; a pool is `pending` or `active`. A `pending` pool cannot be deleted (403).
-   - **Labels and taints:** `karpenter.sh/*` keys are accepted, reach the Node (taints through the kubelet's register-with-taints), and are not restored after removal.
+   - **Labels and taints:** `karpenter.sh/*` keys are accepted, reach the Node (taints through the kubelet's register-with-taints). The 2026-11-30 run saw no taint restored after removal; the 2026-12-22 run did (see Taints above).
    - **Kubelet:** 110 pods; kube-reserved and system-reserved are each 100m CPU and 100Mi memory on every plan size; no memory eviction threshold. Memory capacity is about 4.5% below the plan's nominal figure. The provider's estimates were too generous on CPU.
    - **Errors:** too-small, unknown, out-of-region and out-of-stock plans all return 422 `Invalid NodePool plan`.
    - **Nodes carry no zone label** from VKE, only region; Karpenter adds the zone from the NodeClaim.

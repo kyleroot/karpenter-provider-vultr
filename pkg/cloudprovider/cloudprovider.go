@@ -293,15 +293,20 @@ func withoutAvailability(it *cloudprovider.InstanceType) *cloudprovider.Instance
 // NodeClaim's requirements, has an available offering and fits its resource
 // requests. Ties go to the name that sorts first, so the choice is stable.
 // registrationTaints are the taints a node must carry when it first joins:
-// the NodeClaim's own, its startup taints, and Karpenter's unregistered
-// taint, which keeps pods off until Karpenter has taken the node on.
+// the NodeClaim's own, and Karpenter's unregistered taint, which keeps pods
+// off until Karpenter has taken the node on.
 //
 // They go on the node pool, and VKE hands them to the kubelet to register
-// with. VKE does not put them back once removed (checked live, 2026-11-30),
-// so Karpenter and whoever owns a startup taint can lift them as usual.
+// with. VKE also applies the pool's taints to the node once more, some time
+// after it has joined (seen live, 2026-12-22). So only taints meant to last
+// belong on the pool, plus the unregistered taint, which the node controller
+// lifts again if it comes back. Startup taints stay off the pool: Karpenter
+// adds them to the node itself when it registers it, while the unregistered
+// taint still keeps pods away, and a copy on the pool would return after its
+// owner had removed it.
 func registrationTaints(nodeClaim *karpv1.NodeClaim) []corev1.Taint {
 	var out []corev1.Taint
-	for _, group := range [][]corev1.Taint{nodeClaim.Spec.Taints, nodeClaim.Spec.StartupTaints, {karpv1.UnregisteredNoExecuteTaint}} {
+	for _, group := range [][]corev1.Taint{nodeClaim.Spec.Taints, {karpv1.UnregisteredNoExecuteTaint}} {
 		for _, taint := range group {
 			if !slices.ContainsFunc(out, func(have corev1.Taint) bool { return have.MatchTaint(&taint) }) {
 				out = append(out, taint)

@@ -34,6 +34,13 @@ const (
 	// InstanceCPUVendorLabelKey is the plan's CPU vendor, "amd" or "intel".
 	InstanceCPUVendorLabelKey = apis.Group + "/instance-cpu-vendor"
 
+	// KubeProxyReadyLabelKey is a label VKE sets to "true" on every node, and
+	// that VKE's kube-proxy DaemonSet selects on. Karpenter has to know that
+	// its nodes will carry it: it sets aside room on a new node only for the
+	// DaemonSets whose node selector it can tell the node will match, and
+	// without kube-proxy's share it picks plans too small for their pods.
+	KubeProxyReadyLabelKey = "node.kubernetes.io/kube-proxy-ds-ready"
+
 	// AnnotationNodeClassHash records the hash of the VultrNodeClass spec a
 	// NodeClaim was launched with, for drift detection.
 	AnnotationNodeClassHash = apis.Group + "/vultrnodeclass-hash"
@@ -46,5 +53,6 @@ func init() {
 		InstanceCPULabelKey,
 		InstanceMemoryLabelKey,
 		InstanceCPUVendorLabelKey,
+		KubeProxyReadyLabelKey,
 	)
 }

@@ -45,6 +45,7 @@ import (
 	. "sigs.k8s.io/karpenter/pkg/test/expectations"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
@@ -337,6 +338,19 @@ var _ = Describe("Limits, daemons and storage", func() {
 		// daemon's 1000m it does not.
 		launch(pod("1500m", "1Gi", nil))
 		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+	})
+
+	// VKE's kube-proxy DaemonSet selects nodes by a label VKE sets on every
+	// node. Seen live on 2026-12-22: left out of the sizing, it made Karpenter
+	// launch node after node too small for the pod.
+	It("sizes a node for a DaemonSet that selects VKE's kube-proxy label", func() {
+		ExpectApplied(ctx, env.Client, coretest.DaemonSet(coretest.DaemonSetOptions{PodOptions: coretest.PodOptions{
+			NodeSelector:         map[string]string{corev1.LabelOSStable: "linux", v1alpha1.KubeProxyReadyLabelKey: "true"},
+			ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")}},
+		}}))
+		_, node := launch(pod("1500m", "1Gi", nil))
+		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+		Expect(node.Labels).To(HaveKeyWithValue(v1alpha1.KubeProxyReadyLabelKey, "true"))
 	})
 
 	storagePod := func(size string) *corev1.Pod {
