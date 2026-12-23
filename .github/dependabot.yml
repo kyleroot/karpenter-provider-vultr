@@ -9,6 +9,13 @@ updates:
         patterns:
           - "k8s.io/*"
           - "sigs.k8s.io/*"
+    # The Kubernetes libraries must stay on the minor version that the pinned
+    # Karpenter core builds against; they move when core does, by hand.
+    ignore:
+      - dependency-name: "k8s.io/*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "sigs.k8s.io/controller-runtime"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
