@@ -123,7 +123,7 @@ groups:
           summary: The plan catalogue has not been refreshed for three hours; prices and plans may be out of date.
 ```
 
-The half hour in `VultrNodePoolStuckPending` is a guess from one case: on 2026-12-22 a pool of plan `vc2-2c-2gb` was active within a minute of being created, and another of the same plan stayed pending for 25 minutes and never became active. A pool in that state cannot be removed by Karpenter: see [Operations](operations.md#cleaning-up-by-hand).
+The half hour in `VultrNodePoolStuckPending` is a guess from one case: on 2026-12-22 a pool of plan `vc2-2c-2gb` was active within a minute of being created, and another of the same plan stayed pending for 25 minutes and never became active. The provider's own warning event uses the same half hour. A pool in that state cannot be removed by Karpenter: see [Operations](operations.md#cleaning-up-by-hand).
 
 ## Events
 
@@ -132,6 +132,7 @@ The provider also reports through Kubernetes events and conditions:
 | Where | Reason | Meaning |
 |---|---|---|
 | Event on a NodePool | `CapacityTypeNotRestricted` | The NodePool allows spot capacity, which Vultr does not have. See [Resources](resources.md#nodepool). |
+| Event on a NodeClaim | `NodePoolStuckPending` | The NodeClaim's VKE node pool has been pending for half an hour and cannot be deleted while it is. See [Operations](operations.md#cleaning-up-by-hand). |
 | Event on a VultrNodeClass | `WaitingOnNodeClaimTermination` | The NodeClass is being deleted and waits for the NodeClaims that use it. |
 | `Ready` condition on a VultrNodeClass | `InvalidSpec`, `ClusterUnreachable` | See [Troubleshooting](operations.md#troubleshooting). |
 

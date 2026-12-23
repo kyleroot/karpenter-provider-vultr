@@ -40,7 +40,7 @@ func NewControllers(kubeClient client.Client, clk clock.Clock, recorder events.R
 	return []controller.Controller{
 		nodeclass.NewController(kubeClient, api, clusterID, clk),
 		nodeclass.NewTermination(kubeClient, recorder),
-		garbagecollection.NewController(kubeClient, pools, clk),
+		garbagecollection.NewController(kubeClient, pools, clk, recorder),
 		catalogue.NewController(instanceTypes, clk),
 		nodepool.NewController(recorder),
 		node.NewController(kubeClient),

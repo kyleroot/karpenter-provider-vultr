@@ -528,3 +528,25 @@ func TestNodeWaitIsObservedWhenTheNodeIsListed(t *testing.T) {
 		t.Errorf("observed %v waits, want 1", got)
 	}
 }
+
+// A pool that never becomes active (seen live on 2026-12-22) can never be
+// deleted. Delete keeps reporting that removal is under way, however often
+// it is called, and the pool stays.
+func TestDeleteOfAPoolThatNeverBecomesActive(t *testing.T) {
+	api := fake.NewAPI()
+	api.NeverActive = true
+	p := newProvider(api, 0)
+	inst, err := p.Create(context.Background(), request("uid-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		api.Tick()
+		if err := p.Delete(context.Background(), "uid-1", inst.ID); err != nil {
+			t.Fatalf("Delete = %v, want nil while the pool cannot be deleted", err)
+		}
+	}
+	if pools := api.Pools(); len(pools) != 1 || pools[0].Status != fake.StatusPending {
+		t.Errorf("pools = %+v, want the one pending pool", pools)
+	}
+}

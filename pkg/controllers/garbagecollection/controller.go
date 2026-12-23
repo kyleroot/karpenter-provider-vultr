@@ -25,10 +25,12 @@ package garbagecollection
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/awslabs/operatorpkg/reconciler"
 	"github.com/awslabs/operatorpkg/singleton"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/clock"
 	controllerruntime "sigs.k8s.io/controller-runtime"
@@ -36,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
+	"sigs.k8s.io/karpenter/pkg/events"
 	"sigs.k8s.io/karpenter/pkg/operator/injection"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
@@ -49,6 +52,15 @@ const (
 	// before it is deleted. It covers the moment when a NodeClaim exists
 	// but has not reached this controller's cache yet.
 	GracePeriod = 2 * time.Minute
+	// StuckAfter is how long a pool may stay pending before it is reported
+	// as stuck. A pool was seen active within a minute of its creation,
+	// and one that never became active was still pending after 25 minutes
+	// (both on 2026-12-22); half an hour is a guess from those two.
+	StuckAfter = 30 * time.Minute
+
+	// ReasonNodePoolStuckPending is the reason of the warning event on a
+	// NodeClaim whose pool has been pending for StuckAfter or longer.
+	ReasonNodePoolStuckPending = "NodePoolStuckPending"
 )
 
 // Pools is the part of the VKE provider garbage collection needs.
@@ -64,12 +76,18 @@ type Controller struct {
 	kubeClient client.Client
 	pools      Pools
 	clock      clock.Clock
+	recorder   events.Recorder
 	// orphanSince is when each pool was first seen without a NodeClaim.
 	orphanSince map[string]time.Time
+	// stuckLogged holds the stuck pools already written to the log.
+	stuckLogged sets.Set[string]
 }
 
-func NewController(kubeClient client.Client, pools Pools, clk clock.Clock) *Controller {
-	return &Controller{kubeClient: kubeClient, pools: pools, clock: clk, orphanSince: map[string]time.Time{}}
+func NewController(kubeClient client.Client, pools Pools, clk clock.Clock, recorder events.Recorder) *Controller {
+	return &Controller{
+		kubeClient: kubeClient, pools: pools, clock: clk, recorder: recorder,
+		orphanSince: map[string]time.Time{}, stuckLogged: sets.New[string](),
+	}
 }
 
 func (c *Controller) Name() string {
@@ -93,6 +111,7 @@ func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
 	}
 
 	now := c.clock.Now()
+	c.reportStuck(ctx, pools, nodeClaims.Items, now)
 	ages := make([]metrics.PoolAge, 0, len(pools))
 	for _, pool := range pools {
 		age := metrics.PoolAge{Status: pool.Status}
@@ -137,6 +156,46 @@ func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
 		return reconciler.Result{}, err
 	}
 	return reconciler.Result{RequeueAfter: Interval}, nil
+}
+
+// Stuck reports whether a pool has been pending for so long that it will
+// probably never become active.
+func Stuck(pool vke.OrphanCandidate, now time.Time) bool {
+	return pool.Status == vke.StatusPending && !pool.CreatedAt.IsZero() && now.Sub(pool.CreatedAt) >= StuckAfter
+}
+
+// reportStuck makes pools that never became active visible. VKE refuses to
+// delete a pending pool, so neither Karpenter nor this controller can remove
+// one: its NodeClaim, if it still exists, waits in deletion for ever. All
+// that can be done here is to say so, on the NodeClaim and in the log.
+func (c *Controller) reportStuck(ctx context.Context, pools []vke.OrphanCandidate, nodeClaims []karpv1.NodeClaim, now time.Time) {
+	stuck := sets.New[string]()
+	for _, pool := range pools {
+		if !Stuck(pool, now) {
+			continue
+		}
+		stuck.Insert(pool.PoolID)
+		age := now.Sub(pool.CreatedAt).Round(time.Minute)
+		if !c.stuckLogged.Has(pool.PoolID) {
+			log.FromContext(ctx).Error(nil, "node pool has stayed pending and cannot be deleted while it is; it may need Vultr support to remove it",
+				"node-pool-id", pool.PoolID, "nodeclaim-uid", pool.NodeClaimUID, "pending-for", age.String())
+		}
+		for i := range nodeClaims {
+			if string(nodeClaims[i].UID) != pool.NodeClaimUID || pool.NodeClaimUID == "" {
+				continue
+			}
+			c.recorder.Publish(events.Event{
+				InvolvedObject: &nodeClaims[i],
+				Type:           corev1.EventTypeWarning,
+				Reason:         ReasonNodePoolStuckPending,
+				Message: fmt.Sprintf("VKE node pool %s has been pending for %s. VKE does not let a pending node pool be deleted, so Karpenter "+
+					"cannot remove it and keeps trying. If it stays pending, ask Vultr support to remove the node pool.", pool.PoolID, age),
+				DedupeValues:  []string{pool.PoolID},
+				DedupeTimeout: StuckAfter / 2,
+			})
+		}
+	}
+	c.stuckLogged = stuck
 }
 
 func (c *Controller) Register(_ context.Context, m manager.Manager) error {

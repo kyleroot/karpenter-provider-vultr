@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
+	"sigs.k8s.io/karpenter/pkg/test"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/garbagecollection"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
@@ -42,12 +44,13 @@ import (
 )
 
 type fixture struct {
-	ctx   context.Context
-	api   *fake.API
-	kube  client.Client
-	clock *clocktesting.FakeClock
-	pools *vke.Provider
-	gc    *garbagecollection.Controller
+	events *test.EventRecorder
+	ctx    context.Context
+	api    *fake.API
+	kube   client.Client
+	clock  *clocktesting.FakeClock
+	pools  *vke.Provider
+	gc     *garbagecollection.Controller
 }
 
 func newFixture() *fixture {
@@ -55,9 +58,10 @@ func newFixture() *fixture {
 	kube := clientfake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 	fakeClock := clocktesting.NewFakeClock(time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC))
 	pools := vke.NewProvider(api, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond})
+	recorder := test.NewEventRecorder()
 	return &fixture{
-		ctx: context.Background(), api: api, kube: kube, clock: fakeClock, pools: pools,
-		gc: garbagecollection.NewController(kube, pools, fakeClock),
+		ctx: context.Background(), api: api, kube: kube, clock: fakeClock, pools: pools, events: recorder,
+		gc: garbagecollection.NewController(kube, pools, fakeClock, recorder),
 	}
 }
 
@@ -400,4 +404,154 @@ func TestPassPublishesThePools(t *testing.T) {
 	if pools("active") != 0 || pools("pending") != 1 {
 		t.Errorf("after collection: active %v, pending %v; want 0, 1", pools("active"), pools("pending"))
 	}
+}
+
+// What happened live on 2026-12-22: a pool's instance never started, the
+// pool stayed pending, and VKE refused to delete it. The NodeClaim gets a
+// warning once the pool has been pending for StuckAfter, and not before.
+func TestStuckPoolIsReportedOnItsNodeClaim(t *testing.T) {
+	f := newFixture()
+	f.api.NeverActive = true
+	if err := f.kube.Create(f.ctx, nodeClaim("stuck")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.launch("stuck"); err != nil {
+		t.Fatal(err)
+	}
+	// A stuck pool with no NodeClaim has nothing to carry the event.
+	if err := f.launch("orphan"); err != nil {
+		t.Fatal(err)
+	}
+	f.api.NeverActive = false
+	if err := f.kube.Create(f.ctx, nodeClaim("fine")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.launch("fine"); err != nil {
+		t.Fatal(err)
+	}
+
+	reconcile := func() {
+		t.Helper()
+		if _, err := f.gc.Reconcile(f.ctx); err != nil {
+			t.Fatalf("a stuck pool must not fail the pass: %v", err)
+		}
+	}
+	f.clock.Step(garbagecollection.StuckAfter - time.Second)
+	reconcile()
+	if got := f.events.Calls(garbagecollection.ReasonNodePoolStuckPending); got != 0 {
+		t.Fatalf("%d warnings before the pool had been pending long enough", got)
+	}
+	f.clock.Step(time.Second)
+	reconcile()
+	if got := f.events.Calls(garbagecollection.ReasonNodePoolStuckPending); got != 1 {
+		t.Fatalf("%d warnings, want 1", got)
+	}
+	evt := f.events.Events()[0]
+	if claim, ok := evt.InvolvedObject.(*karpv1.NodeClaim); !ok || claim.UID != "stuck" {
+		t.Errorf("the warning is on %+v, want the NodeClaim of the stuck pool", evt.InvolvedObject)
+	}
+	if evt.Type != "Warning" || !strings.Contains(evt.Message, "pending for 30m") {
+		t.Errorf("event = %s %q", evt.Type, evt.Message)
+	}
+	// Nothing was deleted that should not have been, and the stuck pools
+	// are still there.
+	if got := len(f.livePools()); got != 3 {
+		t.Errorf("%d pools left, want 3", got)
+	}
+}
+
+// State machine: pools that become active and pools that never do are
+// launched, NodeClaims vanish, time passes and collection runs.
+//
+// Always: a pass never fails because of a stuck pool; on each pass exactly
+// the NodeClaims that exist and whose pool has been pending for StuckAfter
+// get a warning; a stuck pool is never deleted; and once collection has run
+// across a grace period, every pool without a NodeClaim that could be
+// deleted is gone.
+func TestStuckPoolsAreReportedAndDoNotBlockCollection(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		f := newFixture()
+		claims := map[string]bool{}
+		stuck := map[string]bool{}
+		next := 0
+
+		wantWarnings := func() int {
+			n := 0
+			for _, p := range f.api.Pools() {
+				uid := p.Labels[vke.LabelNodeClaimUID]
+				if p.Status == fake.StatusPending && claims[uid] && f.clock.Since(p.CreatedAt()) >= garbagecollection.StuckAfter {
+					n++
+				}
+			}
+			return n
+		}
+		collect := func(t *rapid.T) {
+			before, want := f.events.Calls(garbagecollection.ReasonNodePoolStuckPending), wantWarnings()
+			if _, err := f.gc.Reconcile(f.ctx); err != nil {
+				t.Fatalf("garbage collection: %v", err)
+			}
+			if got := f.events.Calls(garbagecollection.ReasonNodePoolStuckPending) - before; got != want {
+				t.Fatalf("%d warnings in a pass, want %d", got, want)
+			}
+		}
+
+		t.Repeat(map[string]func(*rapid.T){
+			"launch": func(t *rapid.T) {
+				uid := fmt.Sprint("u", next)
+				next++
+				f.api.NeverActive = rapid.Bool().Draw(t, "never active")
+				stuck[uid] = f.api.NeverActive
+				if err := f.kube.Create(f.ctx, nodeClaim(uid)); err != nil {
+					t.Fatalf("creating nodeclaim: %v", err)
+				}
+				if err := f.launch(uid); err != nil {
+					t.Fatalf("launching: %v", err)
+				}
+				claims[uid] = true
+			},
+			"nodeclaim vanishes, pool stays": func(t *rapid.T) {
+				var uids []string
+				for i := range next {
+					if uid := fmt.Sprint("u", i); claims[uid] {
+						uids = append(uids, uid)
+					}
+				}
+				if len(uids) == 0 {
+					t.Skip("no nodeclaims")
+				}
+				uid := rapid.SampledFrom(uids).Draw(t, "uid")
+				if err := f.kube.Delete(f.ctx, nodeClaim(uid)); err != nil {
+					t.Fatalf("deleting nodeclaim: %v", err)
+				}
+				claims[uid] = false
+			},
+			"time passes": func(t *rapid.T) {
+				f.clock.Step(time.Duration(rapid.IntRange(1, 20).Draw(t, "minutes")) * time.Minute)
+				f.api.Tick()
+			},
+			"collect": collect,
+			"collect across a grace period": func(t *rapid.T) {
+				collect(t)
+				f.clock.Step(garbagecollection.GracePeriod)
+				collect(t)
+				for _, p := range f.api.Pools() {
+					uid := p.Labels[vke.LabelNodeClaimUID]
+					if !claims[uid] && !stuck[uid] {
+						t.Fatalf("pool %s, which has no NodeClaim and is not stuck, survived collection", p.ID)
+					}
+				}
+			},
+			"": func(t *rapid.T) {
+				left := map[string]bool{}
+				for _, p := range f.api.Pools() {
+					left[p.Labels[vke.LabelNodeClaimUID]] = true
+				}
+				for uid := range claims {
+					if (claims[uid] || stuck[uid]) && !left[uid] {
+						t.Fatalf("the pool of NodeClaim %s is gone: exists = %v, stuck = %v", uid, claims[uid], stuck[uid])
+					}
+				}
+			},
+		})
+	})
 }

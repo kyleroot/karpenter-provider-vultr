@@ -52,7 +52,10 @@ const (
 	// synchronous and the pool is gone when the call returns. The handling
 	// stays as a guard in case a slow delete ever shows the pool again.
 	statusDeleting = "deleting"
-	maxPoolLabel   = 40
+	// StatusPending is the status of a pool VKE is still setting up. VKE
+	// refuses to delete a pool in this status.
+	StatusPending = "pending"
+	maxPoolLabel  = 40
 )
 
 // Options configures the VKE provider.

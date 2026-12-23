@@ -73,7 +73,7 @@ type pool struct {
 	// -1 while the pool is not being deleted.
 	goneIn int
 	// activeIn is how many ticks remain, once the node is listed, until
-	// the pool turns active.
+	// the pool turns active; -1 for a pool that never does.
 	activeIn int
 }
 
@@ -100,6 +100,10 @@ type API struct {
 	// ActiveDelay is how many ticks a new pool stays pending after its
 	// node is listed. A pending pool cannot be deleted, as on the real API.
 	ActiveDelay int
+	// NeverActive makes pools created while it is set list their node as
+	// usual but stay pending for ever, as one pool did on VKE on
+	// 2026-12-22. Such a pool can never be deleted.
+	NeverActive bool
 	// DeleteDelay is how many ticks a deleted pool stays listed. The real
 	// API deletes at once; this models a slow or eventually consistent one.
 	DeleteDelay int
@@ -403,6 +407,9 @@ func (a *API) CreateNodePool(_ context.Context, clusterID string, req vultr.Node
 		nodeIn:   a.NodeDelay,
 		activeIn: a.ActiveDelay,
 		goneIn:   -1,
+	}
+	if a.NeverActive {
+		p.activeIn = -1
 	}
 	if p.nodeIn == 0 {
 		a.addNode(p)
