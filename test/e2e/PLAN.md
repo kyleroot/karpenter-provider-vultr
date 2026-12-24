@@ -34,7 +34,7 @@ The chart comes first, because it has never been installed on a cluster and ever
 | 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03 | Always, and also after a failure |
 | 9 | Write the results into this file, the README's status line and the design notes | | |
 
-If time or money runs short, leave out step 7 first, then step 6. O12 to O16 are not part of this run.
+If time or money runs short, leave out step 7 first, then step 6. O12 to O16 and O27 are not part of this run.
 
 **How long:** about an hour to an hour and a half for step 4, half an hour for step 6, an hour for step 7, and half an hour for steps 1, 3 and 8 together. These are estimates from the three and a half to four minutes a node took to register on 2026-12-22; no full run has been timed.
 
@@ -129,6 +129,7 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 | O14 | The account's instance limit and its error body. | Would have to exhaust the account's limit ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
 | O15 | What VKE sets for `vke.vultr.com/gpu` on a GPU plan, and whether GPU plans work as VKE workers at all. | GPU plans are far dearer by the hour, and are off by default ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19), [#16](https://github.com/kyleroot/karpenter-provider-vultr/issues/16)) |
 | O16 | A VKE cluster upgrade with Karpenter's nodes in place. | Its own run, with its own plan ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
+| O27 | Do the [guides](../../docs/guides/_index.md) work as written? Apply each one's manifests in turn and do what the page says; take the "not yet tested live" line off a guide that held. | A few nodes for an hour or so, on top of the suite ([#36](https://github.com/kyleroot/karpenter-provider-vultr/issues/36)) |
 
 ### What a run cannot produce at will
 
@@ -187,7 +188,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | The node pool quota setting | Unit | O13 |
 | Metrics | Unit and properties in `pkg/metrics` and where they are recorded | O04, O06 |
 | The chart: RBAC, two replicas, leader election, ServiceMonitor | `make chart-lint` renders it; **gap:** nothing runs it | O05, O06, O26 |
-| The published examples and instructions | Integration "Published manifests" | O26 |
+| The published examples, instructions and guides | Integration "Published manifests" and "Guides" | O26, O27 |
 | Each Kubernetes minor | CI runs the integration suite on each | O12 |
 | A cluster upgrade | None | O16 |
 | Bring-up and teardown scripts, and a node pool that never becomes active or refuses deletion | `hack/tests`, against a fake API and stand-ins for Terraform and `kubectl` | T01 to T04 |
