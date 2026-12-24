@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -41,7 +42,20 @@ import (
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
-const guidesDir = "../../docs/guides"
+const (
+	guidesDir   = "../../docs/guides"
+	chartValues = "../../charts/karpenter-provider-vultr/values.yaml"
+)
+
+// thirdPartyGroups are the API groups of other projects whose manifests the
+// guides show. This suite's API server does not have their kinds.
+var thirdPartyGroups = map[string]bool{
+	"argoproj.io":              true,
+	"external-secrets.io":      true,
+	"helm.toolkit.fluxcd.io":   true,
+	"keda.sh":                  true,
+	"source.toolkit.fluxcd.io": true,
+}
 
 var yamlBlock = regexp.MustCompile("(?ms)^```yaml\n(.*?)^```$")
 
@@ -161,6 +175,29 @@ func poolTaintKeys(p vultr.NodePool) []string {
 	return keys
 }
 
+// missingValues lists the paths set in a Helm values tree that the chart's
+// own values do not have. An empty map in the chart takes any key.
+func missingValues(set, chart map[string]any, prefix string) []string {
+	var out []string
+	for key, value := range set {
+		path := prefix + key
+		have, ok := chart[key]
+		if !ok {
+			out = append(out, path)
+			continue
+		}
+		if inner, isMap := value.(map[string]any); isMap {
+			haveMap, isMap := have.(map[string]any)
+			if !isMap {
+				out = append(out, path)
+			} else if len(haveMap) > 0 {
+				out = append(out, missingValues(inner, haveMap, path+".")...)
+			}
+		}
+	}
+	return out
+}
+
 // The guides promise manifests that can be applied as written.
 var _ = Describe("Guides", func() {
 	guides := func() []string {
@@ -183,6 +220,9 @@ var _ = Describe("Guides", func() {
 			objects := guideObjects(guide)
 			Expect(objects).ToNot(BeEmpty(), "%s shows no manifest", guide)
 			for _, obj := range objects {
+				if thirdPartyGroups[obj.GroupVersionKind().Group] {
+					continue
+				}
 				Expect(env.Client.Create(ctx, obj, client.DryRunAll, client.FieldValidation(metav1.FieldValidationStrict))).
 					To(Succeed(), "%s: %s %s", guide, obj.GetKind(), obj.GetName())
 			}
@@ -207,6 +247,25 @@ var _ = Describe("Guides", func() {
 			}
 		}
 		guideObject("first-nodepool.md", "VultrNodeClass", "default", &v1alpha1.VultrNodeClass{})
+	})
+
+	It("sets only values the chart has", func() {
+		data, err := os.ReadFile(chartValues)
+		Expect(err).ToNot(HaveOccurred())
+		chart := map[string]any{}
+		Expect(utilyaml.Unmarshal(data, &chart)).To(Succeed())
+		// The check itself notices a misspelt value.
+		Expect(missingValues(map[string]any{"vultr": map[string]any{"clusterId": "x"}}, chart, "")).To(Equal([]string{"vultr.clusterId"}))
+		for kind, path := range map[string][]string{
+			"Application": {"spec", "source", "helm", "valuesObject"},
+			"HelmRelease": {"spec", "values"},
+		} {
+			obj := guideObject("gitops.md", kind, "karpenter", &unstructured.Unstructured{})
+			values, ok, err := unstructured.NestedMap(obj.Object, path...)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ok).To(BeTrue(), "%s has no %s", kind, strings.Join(path, "."))
+			Expect(missingValues(values, chart, "")).To(BeEmpty(), kind)
+		}
 	})
 
 	It("first NodePool: puts the three pods on one node of that NodePool", func() {
@@ -260,5 +319,28 @@ var _ = Describe("Guides", func() {
 		nodeClaims := ExpectNodeClaims(ctx, env.Client)
 		Expect(nodeClaims).To(HaveLen(1))
 		Expect(nodeClaims[0].Spec.StartupTaints).To(ContainElement(HaveField("Key", "example.com/agent-not-ready")))
+	})
+
+	It("workload scaling: launches nodes for the pods the autoscalers add", func() {
+		applyGuideNodePool("first-nodepool.md", "default")
+		pods := append(guidePods("workload-scaling.md", "Deployment", "web", 4), guidePods("workload-scaling.md", "Deployment", "worker", 2)...)
+		provision(pods...)
+		Expect(scheduled(pods)).To(Equal(len(pods)))
+	})
+
+	It("safe disruption: spreads the service over three nodes", func() {
+		np := applyGuideNodePool("safe-disruption.md", "steady")
+		pods := guidePods("safe-disruption.md", "Deployment", "shop", 3)
+		provision(pods...)
+		Expect(scheduled(pods)).To(Equal(3))
+		Expect(ExpectNodeClaims(ctx, env.Client)).To(HaveLen(3))
+		Expect(np.Spec.Template.Spec.TerminationGracePeriod).ToNot(BeNil())
+	})
+
+	It("beside VKE's own pools: launches nothing for a workload kept on ordinary nodes", func() {
+		pods := guidePods("beside-vke-node-pools.md", "Deployment", "cluster-service", 2)
+		provision(pods...)
+		Expect(scheduled(pods)).To(BeZero())
+		Expect(api.Pools()).To(BeEmpty())
 	})
 })

@@ -29,7 +29,7 @@ Open work is tracked in the [GitHub issues](https://github.com/kyleroot/karpente
 | [Installation](installation.md) | Prerequisites, installing the chart, a first NodePool, scaling up and down, removing everything |
 | [Architecture](architecture.md) | How a pending pod becomes a VKE node, and what each part of the controller does |
 | [Resources](resources.md) | `VultrNodeClass`, what a NodePool needs on Vultr, labels, and the node pools Karpenter creates |
-| [Guides](guides/_index.md) | Common setups: a first NodePool, cost bounds, dedicated and tainted nodes |
+| [Guides](guides/_index.md) | Common setups, one page each: cost bounds, tainted nodes, autoscaling, safe disruption, storage, GitOps |
 | [Operations](operations.md) | Upgrades, finding and cleaning up what Karpenter made, troubleshooting, limits |
 | [Monitoring](monitoring.md) | Collecting the controller's metrics, the metrics this provider adds, example alerts |
 | [Compatibility](compatibility.md) | Supported Kubernetes and Karpenter versions |
