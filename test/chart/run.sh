@@ -195,8 +195,14 @@ for name in "${names[@]}"; do k -n karpenter logs "$name"; done >"$work/controll
 grep -q "discovered VKE cluster" "$work/controller.log" || fail "the line docs/installation.md looks for is not in the log"
 ! grep -i forbidden "$work/controller.log" || fail "the chart's RBAC rules lack something"
 ! grep -F "$key" "$work/controller.log" || fail "the API key is in the log"
-! grep '"level":"ERROR"' "$work/controller.log" || fail "the controller logged an error"
-ok "$(wc -l <"$work/controller.log") lines, without \"forbidden\", an error or the API key"
+# When both replicas start at the same moment, both try to create the lease.
+# One is refused, logs that as an error, and waits as the standby. That line,
+# once, is an ordinary first election; any other error is a failure.
+race='"message":"Error initially creating lease lock","lock":"karpenter/karpenter-leader-election","error":"leases.coordination.k8s.io \"karpenter-leader-election\" already exists"}'
+raced=$(grep -cF "$race" "$work/controller.log" || true)
+[ "$raced" -le 1 ] || fail "the lease was found to exist already $raced times, with two replicas"
+! grep '"level":"ERROR"' "$work/controller.log" | grep -vF "$race" || fail "the controller logged an error"
+ok "$(wc -l <"$work/controller.log") lines, without \"forbidden\", the API key or an error (replicas that met while creating the lease: $raced)"
 
 step "removing everything, as docs/installation.md says"
 kubectl delete nodepools.karpenter.sh --all --timeout=1m

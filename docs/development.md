@@ -65,7 +65,7 @@ When the real API turns out to behave differently from the fake, the fake is cor
 - both replicas become ready on different nodes, one holds the leader lease, and neither restarts while it is watched (100 seconds);
 - probes and metrics answer;
 - the key in the Secret is the one the controller sends;
-- the chart's permissions cover start-up, the regular work, events, and lifting finalizers: nothing is logged as forbidden, and no error is logged;
+- the chart's permissions cover start-up, the regular work, events, and lifting finalizers: nothing is logged as forbidden, and no error is logged, except the one line of a replica that finds the leader lease just created by the other;
 - `examples/default.yaml` is accepted and becomes Ready;
 - everything can be removed again.
 
