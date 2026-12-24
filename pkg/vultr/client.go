@@ -85,7 +85,8 @@ var _ API = (*Client)(nil)
 // ClientOption customises a Client.
 type ClientOption func(*Client)
 
-// WithBaseURL points the client at a different API root, for tests.
+// WithBaseURL points the client at a different API root, for tests. The API
+// key is sent there; options.FromEnv accepts only https addresses.
 func WithBaseURL(u string) ClientOption { return func(c *Client) { c.baseURL = u } }
 
 // WithHTTPClient sets the underlying HTTP client.

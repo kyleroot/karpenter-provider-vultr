@@ -41,7 +41,13 @@ func main() {
 	logger := log.FromContext(ctx)
 
 	opts := lo.Must(options.FromEnv(os.Getenv))
-	api := vultr.NewClient(opts.APIKey)
+	var clientOptions []vultr.ClientOption
+	if opts.APIURL != "" {
+		// Never expected in production, so it is said where it will be seen.
+		logger.Info("not using Vultr's own API: the API key is sent to the address in "+options.EnvAPIURL, "url", opts.APIURL)
+		clientOptions = append(clientOptions, vultr.WithBaseURL(opts.APIURL))
+	}
+	api := vultr.NewClient(opts.APIKey, clientOptions...)
 	// The cluster's region is where every node goes, so there is no
 	// starting without it.
 	cluster := lo.Must(api.GetCluster(ctx, opts.ClusterID))

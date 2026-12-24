@@ -1,0 +1,20 @@
+# What the chart needs beyond docs/installation.md to run against the fake
+# Vultr API: where it is, and the certificate to trust. Go reads the latter
+# from SSL_CERT_FILE, so the controller needs no setting that weakens TLS.
+controller:
+  image:
+    repository: karpenter-provider-vultr
+    tag: ci
+  env:
+    - name: VULTR_API_URL
+      value: https://fake-vultr.fake-vultr.svc:8443/v2
+    - name: SSL_CERT_FILE
+      value: /etc/fake-vultr/ca.crt
+  extraVolumeMounts:
+    - name: fake-vultr-ca
+      mountPath: /etc/fake-vultr
+      readOnly: true
+extraVolumes:
+  - name: fake-vultr-ca
+    configMap:
+      name: fake-vultr-ca

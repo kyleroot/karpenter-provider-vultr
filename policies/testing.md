@@ -10,9 +10,10 @@ Use each layer for what it is best at.
 - **Property tests with [rapid](https://pgregory.net/rapid), for every new feature.** Not only examples: state the rule that must hold for any input (ordering, monotonicity, clamping, round trips, equivalence of sets or maps, idempotency). Use a state-machine property whenever code coordinates retries, crashes, delays or partial failures against the fake Vultr API.
 - **Fuzz tests with Go's native fuzzing, for every parser or boundary.** Add a `Fuzz*` target whenever new code parses or validates data from outside: HTTP responses and headers, JSON, string fields of a CRD, environment variables, id and quantity formats. Add it to `make fuzz`, and fuzz the real function, not a copy of it. Keep minimised crashing inputs under `testdata/fuzz/`.
 - **Integration specs, for anything that touches Karpenter core.** Add a spec under `test/integration/` when changing how the provider meets core's scheduler, consolidation, drift, expiry, limits or garbage collection.
+- **The chart on a local cluster, for a change to the chart, the image or start-up.** `make chart-test` installs the chart beside a fake Vultr API and checks that the controller runs with the permissions the chart gives it. CI runs it on every change. When the controller starts to use another Vultr endpoint, `test/chart/fakevultr` learns it in the same change; until then the fake refuses it. It launches no node and proves nothing about VKE.
 - **Live scenarios, for what only VKE can show.** Add a [Chainsaw](https://kyverno.github.io/chainsaw/) scenario under `test/e2e/` for anything the fake API cannot prove: a real node joining, taints and labels on VKE nodes, CSI volumes, `userData`, a pool changed behind Karpenter's back, the timing of deletion. Every scenario passes `make e2e-lint` before it is merged, and follows the rules in [the suite's README](../test/e2e/README.md).
 
-Before sending a change: `make verify` and `make test` pass. CI also runs `make fuzz`, `make e2e-lint` and `make vuln`.
+Before sending a change: `make verify` and `make test` pass. CI also runs `make fuzz`, `make chart-test`, `make e2e-lint` and `make vuln`.
 
 ## The fake Vultr API
 

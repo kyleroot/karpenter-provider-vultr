@@ -1,0 +1,57 @@
+# The fake Vultr API, as a Service in the cluster. run.sh makes the two
+# Secrets: the certificate, and the one key it accepts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fake-vultr
+  namespace: fake-vultr
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fake-vultr
+  template:
+    metadata:
+      labels:
+        app: fake-vultr
+    spec:
+      containers:
+        - name: fake-vultr
+          image: fake-vultr:ci
+          imagePullPolicy: Never
+          args: ["-plans=/plans.json", "-tls-cert=/tls/tls.crt", "-tls-key=/tls/tls.key"]
+          env:
+            - name: VULTR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: accepted-key
+                  key: api-key
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-vultr
+  namespace: fake-vultr
+spec:
+  selector:
+    app: fake-vultr
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https

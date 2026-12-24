@@ -187,7 +187,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | The plan catalogue: eligibility, prices, refresh | Properties in `pkg/providers/instancetype` and `pkg/controllers/catalogue` | O04 (plans offered and available) |
 | The node pool quota setting | Unit | O13 |
 | Metrics | Unit and properties in `pkg/metrics` and where they are recorded | O04, O06 |
-| The chart: RBAC, two replicas, leader election, ServiceMonitor | `make chart-lint` renders it; **gap:** nothing runs it | O05, O06, O26 |
+| The chart: RBAC, two replicas, leader election, ServiceMonitor | `make chart-test` runs it on a local cluster against a fake Vultr API, without launching a node; the ServiceMonitor is only rendered | O05, O06, O26 |
 | The published examples, instructions and guides | Integration "Published manifests" and "Guides" | O26, O27 |
 | Each Kubernetes minor | CI runs the integration suite on each | O12 |
 | A cluster upgrade | None | O16 |
