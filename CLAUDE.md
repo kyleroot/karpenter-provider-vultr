@@ -52,4 +52,5 @@ The documentation site (read all four before changing anything in `website/`, an
 ## Rules
 - Umbrella rules apply (`../CLAUDE.md`). The GitHub repo is private for now. Standing OK (Kyle, 2026-11-29) to commit and push to it without asking. Ask before changing its visibility, or opening issues or pull requests anywhere.
 - Anything that spends money on Vultr (clusters, pools, instances) needs Kyle's OK each time.
+- Development happens on more than one machine: `git pull --ff-only` before starting, push before switching.
 - Never commit an API key. Reference material goes in the gitignored `library/`; scratch work in the session scratchpad.
