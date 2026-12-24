@@ -92,6 +92,8 @@ jobs:
     # runner, against a fake Vultr API with a made-up key. It launches no node.
     name: chart installs and runs (kind, fake Vultr API)
     runs-on: ubuntu-latest
+    # The image job has just built the same image: this takes it from the cache.
+    needs: image
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

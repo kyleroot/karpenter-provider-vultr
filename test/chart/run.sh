@@ -152,6 +152,10 @@ spec:
         group: karpenter.ksroot.com
         kind: VultrNodeClass
         name: default
+      requirements:
+        - key: karpenter.ksroot.com/instance-family
+          operator: In
+          values: ["vc2"]
 YAML
 warned() { k get events -A --field-selector reason=CapacityTypeNotRestricted,involvedObject.name=warned -o name | grep -q .; }
 eventually 60 "the controller can record an event" warned
