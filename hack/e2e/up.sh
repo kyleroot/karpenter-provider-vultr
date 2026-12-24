@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Creates a VKE cluster for the end-to-end suite and installs the chart on
 # it. THIS SPENDS MONEY until hack/e2e/down.sh has run. See test/e2e/README.md.
+# If a step fails or takes too long, it stops, lists what is on the account
+# under the cluster's name, and exits with an error. It deletes nothing.
 #
-# Needs:    VULTR_API_KEY
+# Needs:    VULTR_API_KEY; GNU timeout (coreutils)
 # Optional: E2E_STATE_DIR       where Terraform state and the kubeconfig go
 #                               (default ~/.local/state/karpenter-e2e)
 #           E2E_LABEL           cluster name (default karpenter-test-e2e)
@@ -11,6 +13,11 @@
 #                               newest patch, or a full version such as
 #                               v1.37.4+1 (default v1.36, the minor last
 #                               tested live)
+#           E2E_APPLY_LIMIT     seconds for terraform apply (default 1800)
+#           E2E_POOL_LIMIT      seconds for the system node pool to become
+#                               active after that (default 900)
+#           E2E_NODE_LIMIT      seconds for its node to register, and again
+#                               for it to be Ready (default 900)
 #           GHCR_USERNAME, GHCR_TOKEN   to pull the image while it is private
 set -euo pipefail
 : "${VULTR_API_KEY:?must be set}"
@@ -18,6 +25,10 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 state=${E2E_STATE_DIR:-$HOME/.local/state/karpenter-e2e}
 label=${E2E_LABEL:-karpenter-test-e2e}
 tag=${E2E_IMAGE_TAG:-dev}
+apply_limit=${E2E_APPLY_LIMIT:-1800}
+pool_limit=${E2E_POOL_LIMIT:-900}
+node_limit=${E2E_NODE_LIMIT:-900}
+command -v timeout >/dev/null || { echo "timeout (GNU coreutils) is needed; nothing was created" >&2; exit 2; }
 helm=${HELM:-$(command -v helm || echo "go run helm.sh/helm/v3/cmd/helm@v3.19.0")}
 mkdir -p "$state" && chmod 700 "$state"
 
@@ -28,17 +39,58 @@ version=$("$root/hack/vke-version.py" "${E2E_KUBERNETES:-v1.36}")
 echo "creating cluster $label on VKE $version"
 vars+=(-var "kubernetes_version=$version")
 "${tf[@]}" init -input=false >/dev/null
-"${tf[@]}" apply -input=false -auto-approve "${vars[@]}"
+
+# From here on something may exist and bill, so a failure says what does.
+step="creating the cluster"
+failed() {
+  status=$?
+  trap - EXIT INT TERM
+  [ "$status" -eq 0 ] && exit 0
+  {
+    echo
+    echo "BRING-UP FAILED while $step (exit status $status). On the account under the name $label:"
+    "$root/hack/cleanup-account.py" --prefix "$label" 2>&1 || true
+    echo
+    echo "Anything listed above may be billing. Remove it with hack/e2e/down.sh."
+    echo "A node pool that is not active cannot be deleted, nor can its cluster; down.sh says so if it stays that way."
+  } >&2
+  exit "$status"
+}
+trap failed EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The Vultr provider waits up to an hour for the cluster. An interrupt lets
+# Terraform write its state before it stops; the kill is for when it does not.
+applied=0
+timeout --foreground --signal=INT --kill-after=120 "$apply_limit" \
+  "${tf[@]}" apply -input=false -auto-approve "${vars[@]}" || applied=$?
+if [ "$applied" -ne 0 ]; then
+  case "$applied" in 124|137) echo "terraform apply was stopped after $apply_limit seconds" >&2 ;; esac
+  exit "$applied"
+fi
 cluster_id=$("${tf[@]}" output -state="$state/terraform.tfstate" -raw cluster_id)
 export KUBECONFIG="$state/kubeconfig"
 
-echo "waiting for the system node"
-for _ in $(seq 1 90); do
-  kubectl get nodes --no-headers 2>/dev/null | grep -q . && break
+# A pool that never becomes active blocks the teardown, so VKE's own view of
+# it is checked, before the cluster's.
+step="waiting for the cluster's node pools to become active"
+echo "$step"
+VKE_CLUSTER_ID="$cluster_id" "$root/hack/e2e/pools.py" --wait-active --wait "$pool_limit"
+
+step="waiting for the system node"
+echo "$step"
+deadline=$((SECONDS + node_limit))
+until kubectl --request-timeout=30s get nodes --no-headers 2>/dev/null | grep -q .; do
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    echo "no node registered in $node_limit seconds, though its node pool is active" >&2
+    exit 1
+  fi
   sleep 10
 done
-kubectl wait --for=condition=Ready nodes --all --timeout=15m
+kubectl wait --for=condition=Ready nodes --all --timeout="${node_limit}s"
 
+step="installing the chart"
 kubectl create namespace karpenter --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n karpenter create secret generic vultr-api-key --from-literal=api-key="$VULTR_API_KEY" --dry-run=client -o yaml | kubectl apply -f -
 pull=()

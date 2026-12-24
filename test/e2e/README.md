@@ -49,7 +49,7 @@ Selectors, for `make e2e E2E_SELECTOR=...`:
 
 ## Running
 
-You need `terraform`, `kubectl`, Go, and a Vultr API key. The key's access control list must allow the addresses the calls come from: your machine's, and the cluster's nodes, since the controller runs there. In practice that means allowing any address, so use a key for an account kept for testing.
+You need `terraform`, `kubectl`, Go, GNU `timeout` (coreutils), and a Vultr API key. The key's access control list must allow the addresses the calls come from: your machine's, and the cluster's nodes, since the controller runs there. In practice that means allowing any address, so use a key for an account kept for testing.
 
 ```sh
 export VULTR_API_KEY=...
@@ -79,13 +79,27 @@ Keep the report with the run's results. With `--strict` it exits with an error i
 
 `up.sh` creates the cluster on the newest patch of VKE v1.36, the minor last tested live, as Vultr lists it at that moment. Set `E2E_KUBERNETES` to another minor (`v1.37`) or to a full version to change that. `make e2e` writes its JUnit report to `reports/`, which git ignores.
 
-**Always run `down.sh`**, even after a failure. It deletes Karpenter's NodePools, waits up to fifteen minutes for their nodes, destroys the cluster, and then deletes anything in the account whose name starts with the test cluster's label. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
+**Always run `down.sh`**, even after a failure. It deletes Karpenter's NodePools, waits up to fifteen minutes for their nodes, destroys the cluster, and then deletes any cluster in the account whose name starts with the test cluster's label. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
+
+Every wait in both scripts has a limit, in seconds, that an environment variable changes. The Vultr API calls and `kubectl` requests in between have timeouts of their own.
+
+| Script | Waits for | Variable | Default | Why |
+|---|---|---|---|---|
+| `up.sh` | `terraform apply` | `E2E_APPLY_LIMIT` | 1800 | The Vultr provider alone would wait an hour. How long a cluster takes has not been recorded, so this is a guess on the generous side. |
+| `up.sh` | the system node pool to be `active` and list its node | `E2E_POOL_LIMIT` | 900 | Twice the slowest node seen (7m16s on 2026-11-30) |
+| `up.sh` | a node to register, and then to be Ready | `E2E_NODE_LIMIT` (for each) | 900 | The same |
+| `down.sh` | Karpenter's nodes to go | `E2E_DRAIN_LIMIT` | 900 | A pool cannot be deleted before it is active, so the same again |
+| `down.sh` | `terraform destroy` | `E2E_DESTROY_LIMIT` | 600 | It makes one delete call and does not wait for the cluster to go |
+| `down.sh` | the last clean-up of the account | `E2E_CLEANUP_LIMIT` | 600 | A last chance for a pending pool to become active |
+
+When bring-up fails, or a node pool does not become active in time, `up.sh` stops, lists the cluster and its node pools as Vultr reports them, and exits with an error. It deletes nothing: run `down.sh` next. (Written 2026-12-24, and tried only against stand-ins for Terraform, `kubectl` and the API.)
 
 When teardown cannot finish (changed after the run of 2026-12-22, and since tried only against a fake API):
 
 - NodeClaims that have not gone after the wait are listed, with Karpenter's node pools on VKE and their status. A pool that is not `active` is the one in the way.
 - If `terraform destroy` fails, the kubeconfig is put back, so the cluster can still be reached.
 - A cluster that VKE refuses to delete has its active node pools deleted, so that their nodes stop billing. What remains is an empty cluster and the pool that never became active, which only Vultr support can remove.
+- The script exits with an error and says what is left: each cluster, its node pools with their status and nodes, and Vultr's last answer to deleting them. It then lists the account's other instances, load balancers, volumes and VPCs, which it does not touch.
 
 In GitHub Actions the `e2e` workflow does the same. It starts only by hand, and needs the `VULTR_API_KEY` repository secret.
 

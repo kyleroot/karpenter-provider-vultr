@@ -48,7 +48,7 @@ hack/cleanup-account.py            # list test clusters (label starting "karpent
 hack/cleanup-account.py --delete   # delete them, with their node pools, load balancers and volumes
 ```
 
-A cluster that holds a node pool which is not yet `active` cannot be deleted: VKE answers 409. `--delete` then deletes that cluster's active node pools one at a time, the system pool included, so that their nodes stop billing, names the pool in the way, and keeps trying for ten minutes. If the pool never becomes active, the cluster stays, empty, until Vultr support removes it. After the run of 2026-12-22 this was done by hand, and the stuck pool's instance was deleted as well; the account then listed no instances, and the control plane itself is free.
+A cluster that holds a node pool which is not yet `active` cannot be deleted: VKE answers 409. `--delete` then deletes that cluster's active node pools one at a time, the system pool included, so that their nodes stop billing, names the pool in the way, and keeps trying for ten minutes (`--wait`). Then it says what is left, with Vultr's last answer about it, and lists what else the account holds. If the pool never becomes active, the cluster stays, empty, until Vultr support removes it. After the run of 2026-12-22 this was done by hand, and the stuck pool's instance was deleted as well; the account then listed no instances, and the control plane itself is free.
 
 For an account used only for testing, `--everything` also covers every instance, load balancer, volume and VPC. It refuses to run unless `VULTR_TEST_ACCOUNT_EMAIL` matches the account the key belongs to, so that it cannot empty the wrong account.
 

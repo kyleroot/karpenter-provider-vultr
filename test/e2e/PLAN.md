@@ -24,7 +24,7 @@ Result words used here: **passed** (Chainsaw reported it passed), **ran through*
 | 2 | `make e2e` (S01 to S22) | The whole suite, three scenarios at a time |
 | 3 | The observations marked "during the suite" (O01 to O04, O17 to O19) | They read what the suite left behind, and cost nothing more |
 | 4 | The observations that need their own setup (O05 to O12, O20 to O26), as far as agreed for this run | Each says what it costs |
-| 5 | `hack/e2e/metrics.py save` and `report`; then `hack/e2e/down.sh`; then `hack/cleanup-account.py` lists nothing | Teardown is part of the test (T01 to T03) |
+| 5 | `hack/e2e/metrics.py save` and `report`; then `hack/e2e/down.sh`; then `hack/cleanup-account.py` lists nothing | Teardown is part of the test (T01 to T03; T04 is noted at bring-up) |
 | 6 | Write the results into this file, the README's status line and the design notes | |
 
 ## Scenarios
@@ -113,15 +113,16 @@ These depend on Vultr's state and cannot be brought about by a test. A run notes
 - A pool that never becomes active, and its `NodePoolStuckPending` event ([#18](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)). Covered by a state-machine property.
 - Rate limiting (429) and server errors from the Vultr API. Covered by unit tests; O04 shows whether any occurred.
 
-## Teardown
+## Bring-up and teardown
 
-Teardown was changed after the run of 2026-12-22 and has since been tried only against a fake API, so the first real use is itself a test.
+Both were changed after the run of 2026-12-22 and have since been tried only against fakes, so the first real use is itself a test.
 
 | Id | Check | Last result |
 |---|---|---|
 | T01 | `hack/e2e/down.sh` removes Karpenter's nodes, destroys the cluster and leaves the account empty. | Not passed (2026-12-22): a pool that never became active blocked the cluster's deletion |
 | T02 | If a NodeClaim does not go, `down.sh` names it and the node pools in the way; if the destroy fails, the kubeconfig is still there. | Not yet run |
-| T03 | `hack/cleanup-account.py` lists nothing afterwards. If a cluster cannot be deleted, its active pools are gone and the output names what is left. | Not yet run |
+| T03 | `hack/cleanup-account.py` lists nothing afterwards. If a cluster cannot be deleted, its active pools are gone, the output names what is left, and `down.sh` exits with an error. | Not yet run |
+| T04 | `hack/e2e/up.sh` waits for the system node pool to be `active` before it uses the cluster. Note how long `terraform apply` took, and how long the pool took after it: the limits (30 and 15 minutes) are not based on a measured bring-up. | Not yet run |
 
 A pool that stays pending is reported after half an hour by a `NodePoolStuckPending` event on its NodeClaim ([#18](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)). If that happens during a run, note the pool, its plan and the times: the half hour is a guess from two pools.
 
@@ -164,7 +165,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | The published examples and instructions | Integration "Published manifests" | O26 |
 | Each Kubernetes minor | CI runs the integration suite on each | O12 |
 | A cluster upgrade | None | O16 |
-| Bring-up and teardown scripts | `hack/tests`, against a fake API | T01 to T03 |
+| Bring-up and teardown scripts, and a node pool that never becomes active or refuses deletion | `hack/tests`, against a fake API and stand-ins for Terraform and `kubectl` | T01 to T04 |
 
 ## Without a cluster
 
