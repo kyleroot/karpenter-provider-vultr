@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import contextlib
 import io
+import json
 import os
 import pathlib
 import random
@@ -13,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+import urllib.error
 
 HACK = pathlib.Path(__file__).resolve().parent.parent
 
@@ -31,6 +33,8 @@ pools = load("pools", "e2e/pools.py")
 metrics = load("metrics", "e2e/metrics.py")
 reboot = load("reboot_node", "e2e/reboot-node.py")
 orphan = load("orphan_pool", "e2e/orphan-pool.py")
+record = load("record", "e2e/record.py")
+image = load("image_exists", "e2e/image-exists.py")
 
 
 class FakeVultr:
@@ -374,6 +378,8 @@ case " $* " in
   *" get nodes "*) [ -z "${NO_NODES:-}" ] && echo node-1 ;;
   *" get crd "*) [ -z "${NO_CRD:-}" ] && echo crd ;;
   *" get nodeclaims.karpenter.sh "*) [ -n "${CLAIMS_FAIL:-}" ] && exit 1; [ -z "${CLAIM:-}" ] || echo "$CLAIM" ;;
+  *" get pv "*) [ -n "${VOLUMES_FAIL:-}" ] && exit 1; [ -z "${VOLUME:-}" ] || echo "$VOLUME" ;;
+  *" get services -n default "*) [ -z "${BALANCER:-}" ] || echo "$BALANCER" ;;
   *" apply -f - "*) cat >/dev/null ;;
 esac
 exit 0
@@ -389,6 +395,8 @@ exit 0
         self.write("bin/terraform", "#!/usr/bin/env bash\n" + self.TERRAFORM)
         self.write("bin/kubectl", "#!/usr/bin/env bash\n" + self.KUBECTL)
         self.write("bin/helm", '#!/usr/bin/env bash\necho "helm $*" >>"$CALLS"\n')
+        self.write("bin/git", "#!/usr/bin/env bash\necho 0123456789abcdef0123456789abcdef01234567\n")
+        self.write("hack/e2e/image-exists.py", '#!/usr/bin/env bash\necho "image $*" >>"$CALLS"\nexit "${IMAGE_STATUS:-0}"\n')
         self.write("hack/vke-version.py", "#!/usr/bin/env bash\necho v1.36.8+1\n")
         self.write("hack/e2e/pools.py", '#!/usr/bin/env bash\necho "pools $*" >>"$CALLS"\necho "POOLS $VKE_CLUSTER_ID"\nexit "${POOLS_STATUS:-0}"\n')
         self.write("hack/cleanup-account.py", '#!/usr/bin/env bash\necho "cleanup $*" >>"$CALLS"\necho "WHAT IS LEFT"\nexit "${CLEANUP_STATUS:-1}"\n')
@@ -412,6 +420,28 @@ exit 0
     def cluster_exists(self):
         (self.state / "terraform.tfstate").write_text("{}")
         (self.state / "kubeconfig").write_text("config")
+
+    def test_up_creates_nothing_without_the_image_of_the_commit(self):
+        status, _, calls = self.run_script("up.sh", IMAGE_STATUS="1")
+        self.assertEqual(status, 1)
+        self.assertEqual(calls, "image ghcr.io/kyleroot/karpenter-provider-vultr:sha-0123456\n")
+        _, _, calls = self.run_script("up.sh", IMAGE_STATUS="1", E2E_IMAGE_TAG="v1")
+        self.assertIn("karpenter-provider-vultr:v1\n", calls)
+
+    def test_down_removes_volumes_and_load_balancers_before_the_cluster(self):
+        self.cluster_exists()
+        _, text, calls = self.run_script("down.sh", BALANCER="web")
+        for deleted in ("delete deployments.apps --all", "delete service web", "delete pvc --all", "delete nodepools.karpenter.sh --all"):
+            self.assertLess(calls.index(deleted), calls.index(" destroy "), deleted)
+        self.assertNotIn("STILL THERE", text)
+
+    def test_down_names_volumes_that_stay_or_cannot_be_asked_about(self):
+        for env, said in (({"VOLUME": "PersistentVolume vol-1"}, "vol-1"), ({"VOLUMES_FAIL": "1"}, "did not answer about volumes")):
+            self.cluster_exists()
+            _, text, calls = self.run_script("down.sh", E2E_VOLUME_LIMIT="0", **env)
+            self.assertIn("STILL THERE after 0 seconds", text)
+            self.assertIn(said, text)
+            self.assertIn(" destroy ", calls)
 
     def test_up_succeeds(self):
         status, text, calls = self.run_script("up.sh")
@@ -552,6 +582,96 @@ class Metrics(unittest.TestCase):
         before = metrics.parse(PAGE % (100, 0, 0, 100, 100))
         after = metrics.parse(PAGE % (3, 0, 0, 3, 3))
         self.assertEqual(metrics.total(metrics.delta(after, before), "karpenter_vultr_api_requests_total"), 3)
+
+
+def claim(name, nodepool, created, registered=None, ready=None, node="", cpu="1700m"):
+    conditions = [{"type": t, "status": "True" if at else "Unknown", "lastTransitionTime": at or created}
+                  for t, at in (("Registered", registered), ("Ready", ready))]
+    return {"metadata": {"name": name, "creationTimestamp": created,
+                         "labels": {record.NODEPOOL: nodepool, record.TYPE: "vc2-2c-4gb"}},
+            "status": {"nodeName": node, "conditions": conditions, "allocatable": {"cpu": cpu, "memory": "3Gi"}}}
+
+
+def node(name, cpu="1800m", labels=None):
+    return {"metadata": {"name": name, "labels": {record.NODEPOOL: "e2e-a"} if labels is None else labels},
+            "status": {"allocatable": {"cpu": cpu, "memory": "3500Mi"}}}
+
+
+def pod(name, on, owner="ReplicaSet", namespace="kube-system"):
+    return {"metadata": {"name": name, "namespace": namespace, "ownerReferences": [{"kind": owner}]}, "spec": {"nodeName": on}}
+
+
+class Record(unittest.TestCase):
+    T0, T1, T2 = "2026-12-22T10:00:00Z", "2026-12-22T10:03:30Z", "2026-12-22T10:04:00Z"
+
+    def report(self, *looks):
+        out = io.StringIO()
+        record.report(record.merge(json.loads(json.dumps(look)) for look in looks), out)
+        return out.getvalue()
+
+    def test_what_is_seen_outlives_the_node(self):
+        up = record.reduce([claim("a-1", "e2e-a", self.T0, self.T1, self.T2, "n1")], [node("n1"), node("system", labels={})],
+                           [pod("calico-typha-x", "n1"), pod("calico-node-x", "n1", "DaemonSet"),
+                            pod("coredns-x", "system"), pod("workload", "n1", namespace="default")])
+        text = self.report(up, record.reduce([], [], []))
+        self.assertIn("registered 210 s", text)
+        self.assertIn("ready 240 s", text)
+        self.assertIn("cpu 1700m / 1800m", text)
+        self.assertNotIn("TOO HIGH", text)
+        self.assertIn("calico-typha-x", text)
+        for other in ("calico-node-x", "coredns-x", "workload"):
+            self.assertNotIn(other, text)
+
+    def test_the_first_ready_time_is_kept_when_a_node_goes_away_and_comes_back(self):
+        looks = [record.reduce([claim("a-1", "e2e-a", self.T0, self.T1, ready, "n1")], [], [])
+                 for ready in (self.T1, None, self.T2)]
+        self.assertIn("ready 210 s", self.report(*looks))
+
+    def test_an_estimate_above_the_real_figure_is_marked(self):
+        text = self.report(record.reduce([claim("a-1", "e2e-a", self.T0, node="n1", cpu="2")], [node("n1")], []))
+        self.assertIn("ESTIMATE TOO HIGH: cpu", text)
+
+    def test_nothing_seen(self):
+        self.assertIn("none seen", self.report())
+
+    def test_property_quantities(self):
+        rng = random.Random(20)
+        for _ in range(500):
+            n = rng.randint(0, 10**6)
+            self.assertEqual(record.quantity(str(n)), n)
+            self.assertAlmostEqual(record.quantity(f"{n}m"), n / 1000)
+            self.assertEqual(record.quantity(f"{n}Mi"), record.quantity(f"{n * 1024}Ki"))
+            self.assertAlmostEqual(record.quantity(f"{n}e3"), record.quantity(f"{n}k"))
+            junk = "".join(rng.choice("0123456789.mkMGiKe+- x") for _ in range(rng.randint(0, 8)))
+            self.assertIsInstance(record.quantity(junk), (float, type(None)))
+        for bad in ("", None, "1.2.3", "Mi", "-1", "12 Mi"):
+            self.assertIsNone(record.quantity(bad))
+
+
+class ImageExists(unittest.TestCase):
+    NAME = "ghcr.io/owner/name:sha-1234567"
+
+    def test_the_token_goes_only_to_the_token_request(self):
+        asked = []
+
+        def urlopen(request, timeout):
+            asked.append(request)
+            return io.BytesIO(b'{"token": "bearer"}')
+        self.assertIsNone(image.problem(self.NAME, "me", "secret", urlopen))
+        self.assertIn("scope=repository%3Aowner%2Fname%3Apull", asked[0].full_url)
+        self.assertTrue(asked[0].get_header("Authorization").startswith("Basic "))
+        self.assertEqual(asked[1].full_url, "https://ghcr.io/v2/owner/name/manifests/sha-1234567")
+        self.assertEqual(asked[1].get_header("Authorization"), "Bearer bearer")
+
+    def test_a_missing_or_private_image_is_a_problem(self):
+        def urlopen(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 403, "denied", {}, io.BytesIO())
+        self.assertIn("HTTP 403; a private image needs GHCR_USERNAME", image.problem(self.NAME, urlopen=urlopen))
+        self.assertNotIn("needs GHCR", image.problem(self.NAME, "me", "secret", urlopen))
+
+    def test_only_a_full_ghcr_name_is_accepted(self):
+        for bad in ("ghcr.io/owner/name", "docker.io/owner/name:tag", "ghcr.io/name", "", "ghcr.io/:tag"):
+            self.assertIsNone(image.split(bad), bad)
 
 
 if __name__ == "__main__":

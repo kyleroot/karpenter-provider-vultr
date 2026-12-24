@@ -37,7 +37,7 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `scheduling-tight-fit` | scheduling | | A pod that leaves little room on its plan runs on the first node launched for it |
 | `lifecycle-expiry` | lifecycle | | A node older than `expireAfter` is replaced, and its node pool goes with it |
 
-The last eight to be added (2026-12-23: the two above the reboot scenario, and everything from it down) pass the linter and have not yet been run.
+Eight were added on 2026-12-23, pass the linter and have not yet been run: `scheduling-vke-labels`, `scheduling-vpc-only`, `lifecycle-node-reboot`, `nodeclass-user-data`, `lifecycle-orphan-pool`, `storage-volume-survives-replacement`, `scheduling-tight-fit` and `lifecycle-expiry`.
 
 Selectors, for `make e2e E2E_SELECTOR=...`:
 
@@ -59,6 +59,8 @@ make e2e                       # or: make e2e E2E_SELECTOR=smoke=true
 hack/e2e/down.sh               # destroys everything, then checks the account
 ```
 
+`up.sh` runs the image of the checked-out commit, tagged `sha-` and its first seven characters, or the tag in `E2E_IMAGE_TAG`. The `image` workflow builds it, when started by hand. If the image cannot be pulled, `up.sh` stops before it creates anything (`hack/e2e/image-exists.py`).
+
 While the controller image is private, `up.sh` also needs `GHCR_USERNAME` and `GHCR_TOKEN` (a GitHub token that can read packages) to create a pull secret.
 
 ### What the run did on Vultr's side
@@ -75,11 +77,26 @@ hack/e2e/metrics.py report ~/.local/state/karpenter-e2e/after.prom --since ~/.lo
 
 Keep the report with the run's results. With `--strict` it exits with an error if any request to the Vultr API ended in a server error or without a response. This has not yet been used on a real run (written 2026-12-23).
 
+### What the nodes were like
+
+Each scenario deletes its nodes when it ends. `hack/e2e/record.py` looks at the cluster every 15 seconds while the suite runs, and afterwards reports every NodeClaim with its plan and times, how Karpenter's estimate of allocatable resources compares with the node's own figure, and which of VKE's pods landed on Karpenter's nodes:
+
+```sh
+hack/e2e/record.py watch ~/.local/state/karpenter-e2e/run.jsonl &
+make e2e
+kill %1
+hack/e2e/record.py report ~/.local/state/karpenter-e2e/run.jsonl
+```
+
+This has not yet been used on a real run (written 2026-12-24).
+
+### Bringing up and tearing down
+
 `up.sh` keeps Terraform state and the kubeconfig in `~/.local/state/karpenter-e2e`, outside the repository.
 
 `up.sh` creates the cluster on the newest patch of VKE v1.36, the minor last tested live, as Vultr lists it at that moment. Set `E2E_KUBERNETES` to another minor (`v1.37`) or to a full version to change that. `make e2e` writes its JUnit report to `reports/`, which git ignores.
 
-**Always run `down.sh`**, even after a failure. It deletes Karpenter's NodePools, waits up to fifteen minutes for their nodes, destroys the cluster, and then deletes any cluster in the account whose name starts with the test cluster's label. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
+**Always run `down.sh`**, even after a failure. It deletes the Deployments, volume claims and load balancers in the `default` namespace and Karpenter's NodePools, waits up to fifteen minutes for the nodes and five more for the volumes and load balancers, destroys the cluster, and then deletes any cluster in the account whose name starts with the test cluster's label. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
 
 Every wait in both scripts has a limit, in seconds, that an environment variable changes. The Vultr API calls and `kubectl` requests in between have timeouts of their own.
 
@@ -89,14 +106,16 @@ Every wait in both scripts has a limit, in seconds, that an environment variable
 | `up.sh` | the system node pool to be `active` and list its node | `E2E_POOL_LIMIT` | 900 | Twice the slowest node seen (7m16s on 2026-11-30) |
 | `up.sh` | a node to register, and then to be Ready | `E2E_NODE_LIMIT` (for each) | 900 | The same |
 | `down.sh` | Karpenter's nodes to go | `E2E_DRAIN_LIMIT` | 900 | A pool cannot be deleted before it is active, so the same again |
+| `down.sh` | volumes and load balancers to go | `E2E_VOLUME_LIMIT` | 300 | A guess: how long they take has not been recorded |
 | `down.sh` | `terraform destroy` | `E2E_DESTROY_LIMIT` | 600 | It makes one delete call and does not wait for the cluster to go |
 | `down.sh` | the last clean-up of the account | `E2E_CLEANUP_LIMIT` | 600 | A last chance for a pending pool to become active |
 
 When bring-up fails, or a node pool does not become active in time, `up.sh` stops, lists the cluster and its node pools as Vultr reports them, and exits with an error. It deletes nothing: run `down.sh` next. (Written 2026-12-24, and tried only against stand-ins for Terraform, `kubectl` and the API.)
 
-When teardown cannot finish (changed after the run of 2026-12-22, and since tried only against a fake API):
+When teardown cannot finish (changed after the run of 2026-12-22, and since tried only against stand-ins for the Vultr API and `kubectl`):
 
 - NodeClaims that have not gone after the wait are listed, with Karpenter's node pools on VKE and their status. A pool that is not `active` is the one in the way.
+- Volumes and load balancers that have not gone are listed. They are Vultr resources of their own; `hack/cleanup-account.py --everything` shows whether they are still in the account.
 - If `terraform destroy` fails, the kubeconfig is put back, so the cluster can still be reached.
 - A cluster that VKE refuses to delete has its active node pools deleted, so that their nodes stop billing. What remains is an empty cluster and the pool that never became active, which only Vultr support can remove.
 - The script exits with an error and says what is left: each cluster, its node pools with their status and nodes, and Vultr's last answer to deleting them. It then lists the account's other instances, load balancers, volumes and VPCs, which it does not touch.
