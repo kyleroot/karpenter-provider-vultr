@@ -157,7 +157,7 @@ spec:
           operator: In
           values: ["vc2"]
 YAML
-warned() { k get events -A --field-selector reason=CapacityTypeNotRestricted,involvedObject.name=warned -o name | grep -q .; }
+warned() { [ -n "$(k get events -A --field-selector reason=CapacityTypeNotRestricted,involvedObject.name=warned -o name)" ]; }
 eventually 60 "the controller can record an event" warned
 
 step "it stays up for $stay_up seconds"
@@ -172,7 +172,10 @@ ok "$leader holds the leader lease"
 
 step "its metrics"
 k get --raw "/api/v1/namespaces/karpenter/pods/$leader:8080/proxy/metrics" >"$work/metrics"
-k get --raw "/api/v1/namespaces/karpenter/services/karpenter:http-metrics/proxy/metrics" | grep -q '^karpenter_' || fail "no metrics through the Service"
+# To a file, not into `grep -q`: that closes the pipe at the first match, and
+# with pipefail a kubectl that is still writing then counts as a failure.
+k get --raw "/api/v1/namespaces/karpenter/services/karpenter:http-metrics/proxy/metrics" >"$work/service-metrics"
+grep -q '^karpenter_' "$work/service-metrics" || fail "no metrics through the Service"
 grep '^karpenter_vultr_api_requests_total' "$work/metrics" || fail "no request to the API was counted"
 grep -Eq '^karpenter_vultr_catalogue_plans [1-9]' "$work/metrics" || fail "no plan is offered"
 ok "metrics answer on the leader and through the Service, and plans are offered"
