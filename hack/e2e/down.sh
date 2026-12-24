@@ -10,6 +10,8 @@
 # Optional: E2E_STATE_DIR, E2E_LABEL   as for up.sh
 #           E2E_DRAIN_LIMIT     seconds for Karpenter's nodes to go
 #                               (default 900)
+#           E2E_VOLUME_LIMIT    seconds after that for volumes and load
+#                               balancers to go (default 300)
 #           E2E_DESTROY_LIMIT   seconds for terraform destroy (default 600)
 #           E2E_CLEANUP_LIMIT   seconds to keep trying to delete what is
 #                               left after that (default 600)
@@ -19,6 +21,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 state=${E2E_STATE_DIR:-$HOME/.local/state/karpenter-e2e}
 label=${E2E_LABEL:-karpenter-test-e2e}
 drain_limit=${E2E_DRAIN_LIMIT:-900}
+volume_limit=${E2E_VOLUME_LIMIT:-300}
 destroy_limit=${E2E_DESTROY_LIMIT:-600}
 cleanup_limit=${E2E_CLEANUP_LIMIT:-600}
 export KUBECONFIG="$state/kubeconfig"
@@ -47,6 +50,15 @@ if [ -f "$state/terraform.tfstate" ]; then
 fi
 
 if [ -s "$KUBECONFIG" ] && k get nodes >/dev/null 2>&1; then
+  # What a test that was cut short left in the default namespace. A volume or
+  # a load balancer is a Vultr resource of its own that outlives the cluster
+  # and goes on billing, and only the cluster's own controllers delete it: so
+  # it has to go while the cluster is still there.
+  k delete deployments.apps --all -n default --wait=false
+  k get services -n default -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.name}{"\n"}{end}' |
+    while read -r service; do k delete service "$service" -n default --wait=false </dev/null; done
+  k delete pvc --all -n default --wait=false
+
   echo "deleting Karpenter's NodePools and waiting for their nodes to go"
   k delete nodepools.karpenter.sh --all --wait=false
   deadline=$((SECONDS + drain_limit)) gone=yes
@@ -68,7 +80,25 @@ if [ -s "$KUBECONFIG" ] && k get nodes >/dev/null 2>&1; then
     echo "Going on to destroy the cluster. That fails while a node pool is not active."
     echo
   fi
-  k delete pvc --all -n default --wait=false >/dev/null 2>&1
+
+  # What is still there, or that the cluster did not say.
+  billing() {
+    k get pv --no-headers -o custom-columns='KIND:.kind,VOLUME:.spec.csi.volumeHandle,CLAIM:.spec.claimRef.name' 2>/dev/null ||
+      echo "(the cluster did not answer about volumes)"
+    k get services -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.kind}{" "}{.metadata.name}{"\n"}{end}' 2>/dev/null ||
+      echo "(the cluster did not answer about load balancers)"
+  }
+  deadline=$((SECONDS + volume_limit))
+  while left=$(billing) && [ -n "$left" ] && [ "$SECONDS" -lt "$deadline" ]; do
+    sleep 10
+  done
+  if [ -n "$left" ]; then
+    echo
+    echo "STILL THERE after $volume_limit seconds. These volumes and load balancers may outlive the cluster and keep billing:"
+    echo "$left"
+    echo "Look for them in the account once the cluster is gone: hack/cleanup-account.py --everything lists them."
+    echo
+  fi
 fi
 
 if [ -f "$state/terraform.tfstate" ]; then

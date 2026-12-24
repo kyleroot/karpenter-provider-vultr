@@ -8,7 +8,9 @@
 # Optional: E2E_STATE_DIR       where Terraform state and the kubeconfig go
 #                               (default ~/.local/state/karpenter-e2e)
 #           E2E_LABEL           cluster name (default karpenter-test-e2e)
-#           E2E_IMAGE_TAG       controller image tag (default dev)
+#           E2E_IMAGE_TAG       controller image tag (default sha-<commit>, the
+#                               tag the image workflow gives the checked-out
+#                               commit)
 #           E2E_KUBERNETES      VKE version: a minor such as v1.36, for its
 #                               newest patch, or a full version such as
 #                               v1.37.4+1 (default v1.36, the minor last
@@ -24,13 +26,16 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 state=${E2E_STATE_DIR:-$HOME/.local/state/karpenter-e2e}
 label=${E2E_LABEL:-karpenter-test-e2e}
-tag=${E2E_IMAGE_TAG:-dev}
+tag=${E2E_IMAGE_TAG:-sha-$(git -C "$root" rev-parse HEAD | cut -c1-7)}
 apply_limit=${E2E_APPLY_LIMIT:-1800}
 pool_limit=${E2E_POOL_LIMIT:-900}
 node_limit=${E2E_NODE_LIMIT:-900}
 command -v timeout >/dev/null || { echo "timeout (GNU coreutils) is needed; nothing was created" >&2; exit 2; }
 helm=${HELM:-$(command -v helm || echo "go run helm.sh/helm/v3/cmd/helm@v3.19.0")}
 mkdir -p "$state" && chmod 700 "$state"
+
+# Before anything is created: is there an image to run?
+"$root/hack/e2e/image-exists.py" "ghcr.io/kyleroot/karpenter-provider-vultr:$tag"
 
 tf=(terraform -chdir="$root/hack/test-cluster")
 vars=(-state="$state/terraform.tfstate" -var "label=$label" -var "kubeconfig_path=$state/kubeconfig")

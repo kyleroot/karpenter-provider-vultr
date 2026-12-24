@@ -16,8 +16,8 @@ on:
         description: VKE version, a minor such as v1.37 or a full version (empty for the newest v1.36)
         required: false
       image_tag:
-        description: Controller image tag
-        default: dev
+        description: Controller image tag (empty for the image of the commit this runs on)
+        required: false
 
 permissions:
   contents: read
@@ -31,7 +31,9 @@ concurrency:
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # Longer than its steps can take together, so that the job is never cut
+    # off before the cluster is destroyed.
+    timeout-minutes: 330
     env:
       VULTR_API_KEY: ${{ secrets.VULTR_API_KEY }}
       E2E_STATE_DIR: ${{ github.workspace }}/.e2e-state
@@ -52,11 +54,14 @@ jobs:
           terraform_wrapper: false
       - uses: azure/setup-helm@v5
       - name: Create the cluster and install the chart
+        timeout-minutes: 100
         run: hack/e2e/up.sh
       - name: Run the tests
+        timeout-minutes: 150
         run: make e2e E2E_SELECTOR='${{ inputs.selector }}'
       - name: Controller log
         if: always()
+        timeout-minutes: 5
         run: kubectl -n karpenter logs deploy/karpenter --tail=2000 || true
       - name: Destroy the cluster
         if: always()
