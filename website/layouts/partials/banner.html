@@ -6,7 +6,7 @@
   <nav aria-label="Breadcrumb">
     <ol>
       {{ if .IsHome }}<li aria-current="page">Home</li>
-      {{ else }}<li><a href="{{ site.Home.RelPermalink }}">Home</a></li><li aria-current="page">{{ .Title }}</li>{{ end }}
+      {{ else }}{{ range .Ancestors.Reverse }}<li><a href="{{ .RelPermalink }}">{{ if .IsHome }}Home{{ else }}{{ .Title }}{{ end }}</a></li>{{ end }}<li aria-current="page">{{ .Title }}</li>{{ end }}
     </ol>
   </nav>
   <p class="built">Last published: <time datetime="{{ now.Format "2006-01-02" }}">{{ now.Format "2 January 2006" }}</time></p>

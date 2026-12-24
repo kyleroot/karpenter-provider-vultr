@@ -72,7 +72,7 @@ kubectl apply -f examples/default.yaml
 kubectl get vultrnodeclass,nodepool
 ```
 
-The VultrNodeClass should show `READY True` within a few seconds. [Resources](resources.md) describes both objects.
+The VultrNodeClass should show `READY True` within a few seconds. [Resources](resources.md) describes both objects, and the [guides](guides/_index.md) show NodePools for common setups.
 
 Every NodePool on Vultr needs this requirement, which the example includes:
 

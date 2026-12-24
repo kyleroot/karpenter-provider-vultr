@@ -6,6 +6,8 @@ The site is at <https://kyleroot.github.io/karpenter-provider-vultr/>. It is bui
 
 Every page in `docs/` is read in two places: on the site, and as Markdown on GitHub. Both must work. Write plain Markdown; do not use raw HTML or Hugo shortcodes in a page.
 
+A manifest in a guide (`docs/guides/`) can be applied as written, and `test/integration/guides_test.go` applies it to a local API server. A guide that has not been followed on a real cluster says "not yet tested live" at its top.
+
 ## 2. Content first
 
 A reader comes to install the provider, to understand it or to fix something. Layout, colour and type serve that. No decoration that competes with the text, no banners or popups.
