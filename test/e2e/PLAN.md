@@ -71,7 +71,7 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S12 | `drift-pool-altered` | ran through (2026-12-22) | Corrected: the pool update call is `PATCH`. Its node was seen replaced. |
 | S13 | `lifecycle-rapid-delete-pending` | passed (2026-12-22) | |
 | S14 | `lifecycle-nodeclass-finalizer` | ran through (2026-12-22) | |
-| S15 | `scheduling-vke-labels` | not yet run | New 2026-12-23. Checks the declared values of VKE's own labels on a `vhf` node ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)). |
+| S15 | `scheduling-vke-labels` | not yet run | New 2026-12-23. Checks the declared values of VKE's own labels on a `vhf` node, and since 2026-12-25 that VKE and not Karpenter set them ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)). |
 | S16 | `scheduling-vpc-only` | not yet run | New 2026-12-23. Whether a `vpcOnly` node joins at all has not been tried, nor whether it can pull an image. The labels are recorded as soon as the node is Ready, before a pod has to run: see O02. |
 | S17 | `lifecycle-node-reboot` | not yet run | New 2026-12-23. Its output says whether VKE put the taints back after a reboot: see O03. |
 | S18 | `nodeclass-user-data` | not yet run | New 2026-12-23. A pod mounts a file that the NodeClass's cloud-init writes, and cannot start without it. Answers O20. |
@@ -133,7 +133,7 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 | O16 | A VKE cluster upgrade with Karpenter's nodes in place. | Needs a plan of its own; could follow the v1.35 cluster of [run C](#c-the-other-kubernetes-versions) ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
 | O27 | Do the [guides](../../docs/guides/_index.md) work as written? Apply each one's manifests in turn and do what the page says; take the "not yet tested live" line off a guide that held. | A few nodes for an hour or so, on top of the suite ([#36](https://github.com/kyleroot/karpenter-provider-vultr/issues/36)) |
 
-| O28 | Does a node of every plan match what the provider predicts for it? | [Run B](#b-every-plan) ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15), [#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)) |
+| O28 | Does a node of each family and size match what the provider predicts for it? | [Run B](#b-one-plan-of-each-family-and-size) ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15), [#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)) |
 
 ### What a run cannot produce at will
 
@@ -146,7 +146,7 @@ These depend on Vultr's state and cannot be brought about by a test. A run notes
 
 ## Further runs
 
-Proposed on 2026-12-25, none agreed to and none yet run. Each needs the owner's agreement of its own, and [Before the run](#before-the-run) holds for each. One cluster at a time, torn down before the next.
+Proposed on 2026-12-25; none yet run. The owner chose the scope of B that day, which is not an agreement to run it. Each needs the owner's agreement of its own, and [Before the run](#before-the-run) holds for each. One cluster at a time, torn down before the next.
 
 **Order:** the run above on v1.36, with A at its end; then C, B and D. Each is worth less if the one before it failed, and D comes last because it fills the account.
 
@@ -168,9 +168,14 @@ The arithmetic is in each section. Prices are those of `GET /v2/plans` on 2026-1
 - **Not known:** whether VKE accepts the plan for a node pool; whether the account may use it (nothing in the API says; the Console's node pool form shows what it offers); and whether `nvidia.com/gpu` appears by itself. VKE's changelog says of v1.28.9 (2024-05-14) that it uses the "GPU Operator for Nvidia package management", but not whether the user installs it. S23 waits ten minutes and prints what it finds. If the resource does not appear, S23 fails there, removes the node, and the answer is recorded; trying again with NVIDIA's operator installed is a second launch.
 - **Not covered:** more than one GPU, other models, AMD, sharing a GPU, and a cluster upgrade with GPU nodes. Selecting a node by plan or family is covered offline.
 
-### B: every plan
+### B: one plan of each family and size
 
-Launch each plan once and compare the node with the provider's prediction: labels, CPU, memory, disk, GPUs, allocatable, time to Ready. `hack/e2e/survey.py` lists the plans and the cost of any choice, and creates nothing. **The part that launches is not written**: what it has to do depends on the choice below.
+Launch each of 27 plans once and compare the node with the provider's prediction: labels, CPU, memory, disk, allocatable, time to Ready. The owner chose this scope on 2026-12-25 from the table below.
+
+```sh
+E2E_SURVEY_MAX_COST=10 E2E_SURVEY_DRY_RUN=1 hack/e2e/survey.sh   # the plans and the cost; creates nothing
+E2E_SURVEY_MAX_COST=10 hack/e2e/survey.sh                        # spends money
+```
 
 On 2026-12-25 Vultr lists 158 plans, of which:
 
@@ -188,14 +193,24 @@ Vultr's API does not say which plans VKE takes. Its documentation names regular,
 
 | Scope | Plans | Nodes' cost | Time, three at a time | Would miss |
 |---|---|---|---|---|
-| **One of each family and vCPU count, up to $1 an hour (recommended)** | 27 | $6.38 | 1 h 50 | Plans that differ only in memory or disk, and `voc` above $1 an hour. The predictions are formulas in vCPU, memory and disk, so a wrong one shows on any size step |
+| **One of each family and vCPU count, up to $1 an hour (chosen)** | 27 | $6.38 | 1 h 50 | Plans that differ only in memory or disk, and `voc` above $1 an hour. The predictions are formulas in vCPU, memory and disk, so a wrong one shows on any size step |
 | Every plan up to $1 an hour | 66 | $16.95 | 4 h 25 | The 16 largest `voc` plans |
 | Every ordinary plan | 82 | $49.52 | 5 h 30 | GPU plans |
 | The three GPU plans in stock, in `lhr` | 3 | $3.12 | 15 minutes | The 11 out of stock; needs A to have passed |
 
 Time is 12 minutes a plan, divided by three. Expected cost is the nodes plus three hours of the system node: $6.38 + $0.08. Worst: every node in its second hour, 2 × $6.38 = $12.76; the dearest of the 27 for a day, 24 × $0.986 = $24. For every ordinary plan that is $99, and 24 × $5.26 = $126.
 
-What the part that launches has to do: take the plan list or price limit from the operator and launch nothing without one; read prices and stock again before each launch and stop at a total the operator gave; run at most three at a time, in one region; give each node 20 minutes; write one result for each plan to a file as it ends, and skip plans that have one when started again; record a plan out of stock as not tested; and end with `hack/e2e/pools.py --list` showing no managed pool. It is a run of its own, not part of [#20](https://github.com/kyleroot/karpenter-provider-vultr/issues/20): the suite's question is whether the provider works, and this one's is whether a table is right.
+`survey.sh` makes a cluster of its own, with a name and a state directory apart from the suite's, runs `hack/e2e/survey-run.py` on it and destroys it whatever happens. **Both were written on 2026-12-25 and have been tried only against stand-ins** (`make test-scripts`). What they hold to:
+
+- **Money.** Nothing starts without a choice of plans and a ceiling. Before each launch the price and the stock are read again, and the launch is made only if what is spent, the most the running nodes can still cost, and the most the new one can cost stay under the ceiling together. The ceiling covers the surveyed nodes, not the system node ($0.027 an hour), and it cannot hold for a node that Vultr does not delete.
+- **Size.** Three nodes at a time, in one region (`waw` unless `E2E_REGION` says otherwise). GPU plans are never launched.
+- **Time.** Five minutes for the node pool to be made, 20 for the node to be ready, 15 for it to go. Three nodes in a row that are never ready, or one that does not go, end the launching.
+- **Results.** One line for each plan, on disk before the launch and again when the plan has ended. Started again, the survey skips every plan that was launched and paid for, and counts what it cost. A plan out of stock or refused is recorded as not tested, and is tried again. `survey-run.py report` prints the comparison.
+- **The end.** The nodes are removed after an error or an interruption too. Then Vultr and the cluster are both asked whether anything is left; no answer is not taken for a no. Last, `down.sh` runs.
+
+**Whose labels:** when a node registers, Karpenter writes the labels it predicted onto it, so the label alone does not show what VKE did. The survey reads from the node's managed fields who set each one. That Kubernetes records it so is covered by an integration spec; which name VKE writes under has not been seen.
+
+It is a run of its own, not part of [#20](https://github.com/kyleroot/karpenter-provider-vultr/issues/20): the suite's question is whether the provider works, and this one's is whether a table is right.
 
 ### C: the other Kubernetes versions
 

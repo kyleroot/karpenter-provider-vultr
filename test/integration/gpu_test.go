@@ -18,10 +18,12 @@ package integration_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -33,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/tools/record"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	"sigs.k8s.io/karpenter/pkg/controllers/dynamicresources/deviceallocation"
 	"sigs.k8s.io/karpenter/pkg/controllers/provisioning"
@@ -94,6 +97,30 @@ func scenarioPod(file, name string) *corev1.Pod {
 	}
 	return p
 }
+
+// hack/e2e/survey-run.py tells from the managed fields whether VKE or
+// Karpenter gave a node the value of a label.
+var _ = Describe("Who set a node's label", func() {
+	It("is the first writer, unless a later one changed the value", func() {
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "labelled", Labels: map[string]string{"same": "1", "changed": "1"}}}
+		Expect(env.Client.Create(ctx, node, client.FieldOwner("vke"))).To(Succeed())
+		// As Karpenter registers a node: a merge patch of the difference.
+		stored := node.DeepCopy()
+		for _, name := range []string{"same", "changed", "added"} {
+			node.Labels[name] = map[string]string{"same": "1"}[name] + map[string]string{"changed": "2", "added": "2"}[name]
+		}
+		Expect(env.Client.Patch(ctx, node, client.MergeFrom(stored), client.FieldOwner("karpenter"))).To(Succeed())
+		owners := map[string]string{}
+		for _, entry := range node.ManagedFields {
+			fields := map[string]map[string]map[string]any{}
+			Expect(json.Unmarshal(entry.FieldsV1.Raw, &fields)).To(Succeed())
+			for name := range fields["f:metadata"]["f:labels"] {
+				owners[strings.TrimPrefix(name, "f:")] += entry.Manager
+			}
+		}
+		Expect(owners).To(And(HaveKeyWithValue("same", "vke"), HaveKeyWithValue("changed", "karpenter"), HaveKeyWithValue("added", "karpenter")))
+	})
+})
 
 var _ = Describe("GPU plans", func() {
 	// offer puts the provider together again with GPU plans in Vultr's list
