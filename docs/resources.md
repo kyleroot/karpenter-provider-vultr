@@ -152,9 +152,19 @@ Where a label is not declared, a DaemonSet that selects on it is left out of Kar
 
 ### Which plans are offered
 
-A plan is offered when it has at least 1 vCPU and 2 GB of memory, has local disk, can be deployed on demand, has a price, and its family is in `allowedPlanTypes` (default `vc2`, `vhf`, `vhp`, `voc`). GPU plans (`vcg`) are opt-in. A plan that is out of stock in the region is offered as unavailable, and one that Vultr refuses at launch is avoided for about three minutes.
+A plan is offered when it has at least 1 vCPU and 2 GB of memory, has local disk, can be deployed on demand, has a price, and its family is in `allowedPlanTypes` (default `vc2`, `vhf`, `vhp`, `voc`). GPU plans are [opt-in](#gpu-plans). A plan that is out of stock in the region is offered as unavailable, and one that Vultr refuses at launch is avoided for about three minutes.
 
 Prices are Vultr's published hourly prices, including per-region prices where a region has its own.
+
+### GPU plans
+
+**Not yet tested on VKE** (2026-12-25): that VKE accepts these plans, that a node offers `nvidia.com/gpu` without anything being installed, and what VKE's own GPU label says there.
+
+GPU plans are in two families: `vcg` (L40S) and `vdm` (the others, such as A16 and A40). Neither is offered unless you add it to `allowedPlanTypes`, for example `vc2,vhf,vhp,voc,vcg,vdm`.
+
+A plan with NVIDIA GPUs is offered with that many `nvidia.com/gpu`, so a pod that asks for one gets a node with one. For `vdm` plans the Vultr API leaves the number out (seen 2026-12-25), and the provider works it out from the GPU memory in the plan's id: `vcg-a16-12c-120g-32vram` has two A16 GPUs of 16 GB. A plan of a model it does not know, and an AMD plan, is offered without a GPU resource.
+
+Give GPU nodes a NodePool of their own, with the taint `nvidia.com/gpu`, so that ordinary pods stay off them, and a limit. To choose a model, require its plans with `node.kubernetes.io/instance-type`; there is no label for the GPU model.
 
 ## The node pools Karpenter creates
 

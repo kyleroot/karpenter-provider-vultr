@@ -1,0 +1,37 @@
+# Needs a GPU, and is Ready only while it can see one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-gpu
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: e2e-gpu
+  template:
+    metadata:
+      labels:
+        app: e2e-gpu
+    spec:
+      terminationGracePeriodSeconds: 0
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+      containers:
+        - name: gpu
+          # nvidia-smi is not in the image: the NVIDIA container runtime puts
+          # it into a container that has a GPU.
+          image: ubuntu:24.04
+          command: ["sleep", "infinity"]
+          readinessProbe:
+            exec:
+              command: ["nvidia-smi", "-L"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              nvidia.com/gpu: "1"

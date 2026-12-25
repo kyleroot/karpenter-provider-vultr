@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Node
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-gpu
+    karpenter.sh/registered: "true"
+status:
+  (conditions[?type == 'Ready']):
+    - status: "True"

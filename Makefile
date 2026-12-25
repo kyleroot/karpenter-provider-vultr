@@ -43,6 +43,7 @@ fuzz: ## Fuzz all input parsers
 	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzParseRetryAfter -fuzztime $(FUZZTIME)
 	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzAPIErrorIs -fuzztime $(FUZZTIME)
 	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzDecodeNodePools -fuzztime $(FUZZTIME)
+	go test ./pkg/vultr/ -run '^$$' -fuzz FuzzPlanGPUs -fuzztime $(FUZZTIME)
 	go test ./pkg/providers/instance/ -run '^$$' -fuzz FuzzParseProviderID -fuzztime $(FUZZTIME)
 	go test ./pkg/providers/instancetype/ -run '^$$' -fuzz FuzzEvictionQuantity -fuzztime $(FUZZTIME)
 	go test ./pkg/controllers/nodeclass/ -run '^$$' -fuzz FuzzValidateUserData -fuzztime $(FUZZTIME)

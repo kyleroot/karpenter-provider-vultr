@@ -4,6 +4,7 @@ metadata:
   name: lifecycle-node-reboot
   labels:
     all: "true"
+    versions: "true"
     category: lifecycle
 spec:
   description: "Rebooting a node's instance does not leave Karpenter's unregistered taint on it: the node keeps its NodeClaim and its NodePool taint, and its pod runs again."

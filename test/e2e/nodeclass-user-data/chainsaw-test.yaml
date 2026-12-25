@@ -4,6 +4,7 @@ metadata:
   name: nodeclass-user-data
   labels:
     all: "true"
+    versions: "true"
     category: nodeclass
 spec:
   description: "Cloud-init given in a VultrNodeClass's userData has run on the node: a file it writes is there for a pod to read."

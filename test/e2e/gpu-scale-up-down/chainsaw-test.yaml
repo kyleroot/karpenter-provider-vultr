@@ -1,0 +1,82 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: gpu-scale-up-down
+  labels:
+    # Not "all": a GPU node costs far more than the others, so this runs only
+    # when asked for, through hack/e2e/gpu.sh.
+    gpu: "true"
+    category: gpu
+spec:
+  description: "In a cluster without a GPU, a pod that asks for one gets a GPU node and sees the GPU; an ordinary pod neither launches nor uses that node; it goes when the pod goes."
+  steps:
+    - name: an ordinary pod gets an ordinary node, though a GPU NodePool is there
+      try:
+        - apply:
+            file: nodepools.yaml
+        - apply:
+            file: ordinary.yaml
+        - assert:
+            file: assert-ordinary-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-gpu --expect 0 --wait 0
+    - name: a pod that asks for a GPU launches one GPU node
+      try:
+        - apply:
+            file: workload.yaml
+        - assert:
+            file: assert-nodeclaim.yaml
+        - assert:
+            file: assert-node-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-gpu --expect 1 --wait 0
+    - name: record what VKE gives a GPU node, and whether it offers the GPU by itself
+      try:
+        - script:
+            # Judges nothing: none of this has been observed before.
+            content: |
+              node=$(kubectl get nodes -l karpenter.sh/nodepool=e2e-gpu -o name)
+              gpus() { kubectl get "$node" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}'; }
+              start=$(date +%s)
+              until n=$(gpus); [ "${n:-0}" != 0 ] || [ $(($(date +%s) - start)) -ge 600 ]; do sleep 10; done
+              echo "nvidia.com/gpu allocatable: ${n:-absent}, $(($(date +%s) - start)) seconds after the node was Ready"
+              echo "Labels:"
+              kubectl get "$node" -o go-template='{{range $k, $v := .metadata.labels}}  {{$k}}={{$v}}{{"\n"}}{{end}}'
+              echo "Taints: $(kubectl get "$node" -o jsonpath='{.spec.taints}')"
+              echo "Capacity: $(kubectl get "$node" -o jsonpath='{.status.capacity}')"
+              echo "Allocatable: $(kubectl get "$node" -o jsonpath='{.status.allocatable}')"
+              echo "Karpenter expected: $(kubectl get nodeclaims -l karpenter.sh/nodepool=e2e-gpu -o jsonpath='{.items[0].status.allocatable}')"
+              echo "Pods on the node:"
+              kubectl get pods -A --field-selector "spec.nodeName=${node#node/}"
+              echo "Runtime classes:"
+              kubectl get runtimeclasses
+    - name: the pod runs on that node and sees the GPU
+      try:
+        - assert:
+            file: assert-node-gpu.yaml
+        - assert:
+            file: assert-gpu-ready.yaml
+        - script:
+            content: kubectl -n default exec deploy/e2e-gpu -- nvidia-smi
+      catch:
+        - script:
+            content: kubectl -n default describe pods -l app=e2e-gpu; kubectl describe nodes -l karpenter.sh/nodepool=e2e-gpu
+    - name: the ordinary pod is where it was
+      try:
+        - script:
+            content: |
+              set -e
+              node=$(kubectl -n default get pods -l app=e2e-gpu-ordinary -o jsonpath='{.items[0].spec.nodeName}')
+              test "$(kubectl get node "$node" -o jsonpath='{.metadata.labels.karpenter\.sh/nodepool}')" = e2e-gpu-ordinary
+    - name: when the pod goes, the GPU node and its node pool go
+      try:
+        - delete:
+            ref:
+              apiVersion: apps/v1
+              kind: Deployment
+              name: e2e-gpu
+              namespace: default
+        - error:
+            file: assert-node-ready.yaml
+        - script:
+            content: ../../../hack/e2e/pools.py --nodepool e2e-gpu --expect 0 --wait 600

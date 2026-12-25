@@ -13,7 +13,7 @@ The provider is built on Karpenter core [`sigs.k8s.io/karpenter`](https://github
 
 Karpenter publishes which Kubernetes versions each of its releases supports in its [compatibility matrix](https://karpenter.sh/docs/upgrading/compatibility/). As of 2026-11-30 it lists Karpenter 1.15.x for Kubernetes 1.31 to 1.37.
 
-VKE offers three Kubernetes minor versions at a time. On 2026-11-30 those were v1.35, v1.36 and v1.37. The integration suite runs against a local API server of each of the three on every change; "tested live" means on a real VKE cluster.
+VKE offers three Kubernetes minor versions at a time. On 2026-11-30 and again on 2026-12-25 those were v1.35, v1.36 and v1.37. The integration suite runs against a local API server of each of the three on every change; "tested live" means on a real VKE cluster.
 
 | Kubernetes on VKE | Karpenter core says | This provider |
 |---|---|---|

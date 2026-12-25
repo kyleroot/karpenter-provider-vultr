@@ -36,6 +36,7 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `storage-volume-survives-replacement` | storage | | A block storage volume follows its pod to the replacement node, with its data |
 | `scheduling-tight-fit` | scheduling | | A pod that leaves little room on its plan runs on the first node launched for it |
 | `lifecycle-expiry` | lifecycle | | A node older than `expireAfter` is replaced, and its node pool goes with it |
+| `gpu-scale-up-down` | gpu | | Only through `hack/e2e/gpu.sh`: a pod that asks for a GPU gets a GPU node and sees the GPU, an ordinary pod does not, and the node goes with the pod |
 
 Eight were added on 2026-12-23, pass the linter and have not yet been run: `scheduling-vke-labels`, `scheduling-vpc-only`, `lifecycle-node-reboot`, `nodeclass-user-data`, `lifecycle-orphan-pool`, `storage-volume-survives-replacement`, `scheduling-tight-fit` and `lifecycle-expiry`.
 
@@ -45,6 +46,7 @@ Selectors, for `make e2e E2E_SELECTOR=...`:
 |---|---|
 | `all=true` | Everything (the default) |
 | `smoke=true` | The baseline test only: the quickest check that the provider works at all |
+| `versions=true` | The scenarios whose outcome could depend on the Kubernetes version, for a cluster on another minor than the full run's |
 | `category=baseline`, `scheduling`, `storage`, `consolidation`, `drift`, `lifecycle`, `nodeclass` | One category |
 
 ## Running
@@ -62,6 +64,18 @@ hack/e2e/down.sh               # destroys everything, then checks the account
 `up.sh` runs the image of the checked-out commit, tagged `sha-` and its first seven characters, or the tag in `E2E_IMAGE_TAG`. The `image` workflow publishes it for every push to `main`; for a commit that is only on a branch, start the workflow on that branch by hand. If the image cannot be pulled, `up.sh` stops before it creates anything (`hack/e2e/image-exists.py`).
 
 While the controller image is private, `up.sh` also needs `GHCR_USERNAME` and `GHCR_TOKEN` (a GitHub token that can read packages) to create a pull secret.
+
+Set `E2E_REGION` to make the cluster in another region than `ewr`.
+
+### GPU and other plans
+
+`make e2e` never launches a GPU node. On a cluster made by `up.sh`, `hack/e2e/gpu.sh` runs the one scenario that does, up to a cost you give it, and removes the node whatever happens. (Written 2026-12-25, and tried only against stand-ins.)
+
+```sh
+E2E_GPU_MAX_COST=1 hack/e2e/gpu.sh
+```
+
+`hack/e2e/survey.py` lists the plans that could be VKE nodes, whether they are in stock in a region, and what launching each once would cost. It creates nothing and needs no API key.
 
 ### What the run did on Vultr's side
 
@@ -125,9 +139,9 @@ In GitHub Actions the `e2e` workflow does the same. It starts only by hand, and 
 ## Writing a test
 
 1. **One folder per scenario**, named `<category>-<what>`, with its manifests beside its `chainsaw-test.yaml`. `common/` is only for what several scenarios share.
-2. **Labels:** every test has `all: "true"` and exactly one `category`. Add `smoke: "true"` only to a test that belongs in the quick run.
+2. **Labels:** every test has `all: "true"` and exactly one `category`; the GPU test has no `all`, so that it runs only when asked for. Add `versions: "true"` to a test whose outcome could depend on the Kubernetes version. Add `smoke: "true"` only to a test that belongs in the quick run.
 3. **Each test creates its own NodePool**, named `e2e-<something>`, and its workloads select it with `karpenter.sh/nodepool`. That is what lets tests run side by side. The shared VultrNodeClass `e2e` is created by `up.sh`; a test that changes a NodeClass makes its own.
-4. **Every test NodePool carries the taint** `e2e.karpenter.ksroot.com/test=true:NoSchedule` and a CPU limit. The taint keeps stray pods off test nodes; the limit caps what a broken test can spend.
+4. **Every test NodePool carries the taint** `e2e.karpenter.ksroot.com/test=true:NoSchedule` and a CPU limit. The taint keeps stray pods off test nodes; the limit caps what a broken test can spend. (The GPU NodePool has the taint `nvidia.com/gpu` instead, which NVIDIA's DaemonSets tolerate.)
 5. **Check Vultr's side** as well as the cluster's where it matters, with `hack/e2e/pools.py`.
 6. **Leave cleanup to Chainsaw**, which deletes what a test applied; anything a test creates with a script, it deletes itself.
 7. **Update the table above** when adding a test, and give it a row in [the plan](PLAN.md).

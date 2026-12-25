@@ -72,7 +72,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 ### Instance catalogue
 
 - Source: `GET /v2/plans` plus `GET /v2/regions/{id}/availability`, refreshed hourly and every 5 minutes respectively, serving the last good copy on failure.
-- Filter: at least 1 vCPU and 2 GB, on-demand deployable, available in the cluster's region, type in the allowlist (default `vc2`, `vhf`, `vhp`, `voc`; GPU `vcg` opt-in; `vx1` and `vdm` excluded until checked on VKE).
+- Filter: at least 1 vCPU and 2 GB, on-demand deployable, available in the cluster's region, type in the allowlist (default `vc2`, `vhf`, `vhp`, `voc`; GPU `vcg` and `vdm` opt-in and not yet tested on VKE; `vx1` boots from block storage and is not offered).
 - Price: the region's `location_cost` hourly rate if present, else `hourly_cost`.
 - Capacity: plan vCPU, RAM less 5% VM overhead, 97% of the plan's disk, 110 pods. Reserved: 200m CPU and 200Mi memory on every plan, as VKE's kubelet is configured (measured on v1.36; plans above 4 GB not yet measured).
 - Every offering is `on-demand`.

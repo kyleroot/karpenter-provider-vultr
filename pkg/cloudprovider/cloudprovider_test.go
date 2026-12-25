@@ -272,7 +272,7 @@ func TestCreateWhenNothingFits(t *testing.T) {
 	}
 }
 
-func available(t *testing.T, types []*corecloudprovider.InstanceType) map[string]bool {
+func available(t rapid.TB, types []*corecloudprovider.InstanceType) map[string]bool {
 	t.Helper()
 	out := map[string]bool{}
 	for _, it := range types {
@@ -314,6 +314,40 @@ func TestOutOfStockPlanIsAvoidedForAWhile(t *testing.T) {
 	if !available(t, types)["vc2-2c-4gb"] {
 		t.Error("the plan is still marked unavailable after the TTL")
 	}
+}
+
+// What Vultr answers when an account or cluster limit is reached has not been
+// observed. So, for any refusal the provider does not recognise: nothing is
+// left behind, no plan is taken for sold out, one request is made for each
+// attempt, and the same NodeClaim gets its one node once Vultr accepts.
+func TestPropertyAnUnknownRefusalLeavesNothingAndCanBeRetried(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		e := newEnv(t.Fatalf, defaultPlans)
+		claim := e.claim("1", "1Gi")
+		refusal := &vultr.APIError{StatusCode: rapid.IntRange(400, 599).Draw(t, "status"), Body: rapid.String().Draw(t, "body")}
+		attempts := rapid.IntRange(1, 5).Draw(t, "refusals")
+		for i := range attempts {
+			e.api.FailNext(fake.OpCreateNodePool, fake.Before, refusal)
+			_, err := e.cp.Create(e.ctx, claim)
+			var createErr *corecloudprovider.CreateError
+			if !errors.As(err, &createErr) || createErr.ConditionReason != "NodePoolCreationFailed" || corecloudprovider.IsInsufficientCapacityError(err) {
+				t.Fatalf("err = %v, want a CreateError with the reason NodePoolCreationFailed", err)
+			}
+			if !errors.Is(err, refusal) {
+				t.Fatalf("err = %v, which does not hold Vultr's answer", err)
+			}
+			if pools, calls := len(e.api.Pools()), e.api.Calls(fake.OpCreateNodePool); pools != 0 || calls != i+1 {
+				t.Fatalf("after %d refusals: %d pools, %d requests", i+1, pools, calls)
+			}
+		}
+		types, err := e.cp.GetInstanceTypes(e.ctx, e.nodePool())
+		if err != nil || !available(t, types)["vc2-2c-4gb"] {
+			t.Fatalf("the plan is taken for unavailable (%v)", err)
+		}
+		if _, err := e.cp.Create(e.ctx, claim); err != nil || len(e.api.Pools()) != 1 {
+			t.Fatalf("once accepted: %v, %d pools", err, len(e.api.Pools()))
+		}
+	})
 }
 
 func TestCreateIsRetriedUntilTheNodeAppears(t *testing.T) {

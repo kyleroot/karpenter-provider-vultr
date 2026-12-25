@@ -50,7 +50,7 @@ Chart values under `vultr`:
 | `apiKey.existingSecret`, `apiKey.key` | Secret and key holding the Vultr API key. |
 | `apiKey.value` | The key itself; the chart then creates the Secret. Prefer `existingSecret`. |
 | `nodePoolQuota` | The most node pools the cluster may hold, counting your own. Karpenter stops creating pools at this number. Empty means no check. |
-| `allowedPlanTypes` | Plan families to offer, comma-separated. Default: `vc2,vhf,vhp,voc`. |
+| `allowedPlanTypes` | Plan families to offer, comma-separated. Default: `vc2,vhf,vhp,voc`. For GPU plans see [Resources](resources.md#gpu-plans). |
 | `vmMemoryOverheadPercent` | Share of a plan's memory assumed unavailable to the operating system. Default: `0.05`. |
 
 The other values are those of Karpenter's own chart (replicas, resources, log level, feature gates).

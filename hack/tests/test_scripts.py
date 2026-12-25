@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -35,6 +36,7 @@ reboot = load("reboot_node", "e2e/reboot-node.py")
 orphan = load("orphan_pool", "e2e/orphan-pool.py")
 record = load("record", "e2e/record.py")
 image = load("image_exists", "e2e/image-exists.py")
+survey = load("survey", "e2e/survey.py")
 alerts = load("alerts_check", "alerts-check.py")
 
 
@@ -376,6 +378,7 @@ esac
 """
     KUBECTL = """echo "kubectl $*" >>"$CALLS"
 case " $* " in
+  *" get vultrnodeclass e2e "*) echo ord ;;
   *" get nodes "*) [ -z "${NO_NODES:-}" ] && echo node-1 ;;
   *" get crd "*) [ -z "${NO_CRD:-}" ] && echo crd ;;
   *" get nodeclaims.karpenter.sh "*) [ -n "${CLAIMS_FAIL:-}" ] && exit 1; [ -z "${CLAIM:-}" ] || echo "$CLAIM" ;;
@@ -391,7 +394,7 @@ exit 0
         self.addCleanup(shutil.rmtree, self.dir)
         self.state = self.dir / "state"
         self.state.mkdir()
-        for name in ("up.sh", "down.sh"):
+        for name in ("up.sh", "down.sh", "gpu.sh"):
             self.write(f"hack/e2e/{name}", (HACK / "e2e" / name).read_text())
         self.write("bin/terraform", "#!/usr/bin/env bash\n" + self.TERRAFORM)
         self.write("bin/kubectl", "#!/usr/bin/env bash\n" + self.KUBECTL)
@@ -400,6 +403,8 @@ exit 0
         self.write("hack/e2e/image-exists.py", '#!/usr/bin/env bash\necho "image $*" >>"$CALLS"\nexit "${IMAGE_STATUS:-0}"\n')
         self.write("hack/vke-version.py", "#!/usr/bin/env bash\necho v1.36.8+1\n")
         self.write("hack/e2e/pools.py", '#!/usr/bin/env bash\necho "pools $*" >>"$CALLS"\necho "POOLS $VKE_CLUSTER_ID"\nexit "${POOLS_STATUS:-0}"\n')
+        self.write("hack/e2e/survey.py", '#!/usr/bin/env bash\necho "survey $*" >>"$CALLS"\nexit "${SURVEY_STATUS:-0}"\n')
+        self.write("bin/make", '#!/usr/bin/env bash\necho "make $*" >>"$CALLS"\nexit "${MAKE_STATUS:-0}"\n')
         self.write("hack/cleanup-account.py", '#!/usr/bin/env bash\necho "cleanup $*" >>"$CALLS"\necho "WHAT IS LEFT"\nexit "${CLEANUP_STATUS:-1}"\n')
 
     def write(self, path, text):
@@ -428,6 +433,46 @@ exit 0
         self.assertEqual(calls, "image ghcr.io/kyleroot/karpenter-provider-vultr:sha-0123456\n")
         _, _, calls = self.run_script("up.sh", IMAGE_STATUS="1", E2E_IMAGE_TAG="v1")
         self.assertIn("karpenter-provider-vultr:v1\n", calls)
+
+    def test_up_takes_a_region(self):
+        for env, want in (({}, "ewr"), ({"E2E_REGION": "lhr"}, "lhr")):
+            _, _, calls = self.run_script("up.sh", **env)
+            self.assertRegex(calls, rf"terraform .* apply .*-var region={want} ")
+
+    GPU = {"KUBECONFIG": "config", "VKE_CLUSTER_ID": "cluster-1", "E2E_GPU_MAX_COST": "1"}
+
+    def test_gpu_launches_nothing_without_a_limit_or_above_it(self):
+        env = {k: v for k, v in self.GPU.items() if k != "E2E_GPU_MAX_COST"}
+        status, out, calls = self.run_script("gpu.sh", **env)
+        self.assertNotEqual(status, 0)
+        self.assertIn("E2E_GPU_MAX_COST", out)
+        self.assertEqual(calls, "")
+        status, _, calls = self.run_script("gpu.sh", SURVEY_STATUS="1", **self.GPU)
+        self.assertEqual(status, 1)
+        self.assertIn("survey --region ord --plans vcg-a16-6c-60g-16vram --hours 2 --max-total 1\n", calls)
+        self.assertNotIn("helm", calls)
+        self.assertNotIn("make", calls)
+
+    def test_gpu_allows_only_the_plan_in_the_scenario(self):
+        script = (HACK / "e2e/gpu.sh").read_text()
+        nodepools = (HACK.parent / "test/e2e/gpu-scale-up-down/nodepools.yaml").read_text()
+        self.assertEqual(re.search(r"^plan=(\S+)", script, re.M).group(1),
+                         re.search(r"instance-type\n\s+operator: In\n\s+values: \[\"([^\",]+)\"\]", nodepools).group(1))
+
+    def test_gpu_always_removes_the_node_and_turns_gpu_plans_off(self):
+        for made, want in (("0", 0), ("2", 2)):
+            status, _, calls = self.run_script("gpu.sh", MAKE_STATUS=made, **self.GPU)
+            self.assertEqual(status, want)
+            order = [calls.index(x) for x in (
+                r"allowedPlanTypes=vc2\,vhf\,vhp\,voc\,vdm ", "E2E_SELECTOR=gpu=true", "delete nodepools.karpenter.sh e2e-gpu ",
+                "pools --nodepool e2e-gpu --expect 0", "allowedPlanTypes= ")]
+            self.assertEqual(order, sorted(order))
+
+    def test_gpu_fails_loudly_if_a_node_pool_is_left(self):
+        status, out, calls = self.run_script("gpu.sh", POOLS_STATUS="1", **self.GPU)
+        self.assertEqual(status, 1)
+        self.assertIn("A GPU NODE POOL IS LEFT", out)
+        self.assertIn("allowedPlanTypes= ", calls)
 
     def test_down_removes_volumes_and_load_balancers_before_the_cluster(self):
         self.cluster_exists()
@@ -697,6 +742,70 @@ class ImageWorkflow(unittest.TestCase):
     def test_no_other_workflow_may_write_packages(self):
         writers = [p.name for p in self.WORKFLOWS.glob("*.y*ml") if "packages: write" in p.read_text()]
         self.assertEqual(writers, ["image.yml"])
+
+
+class Survey(unittest.TestCase):
+    @staticmethod
+    def plan(id_, family="vc2", cost=0.1, vcpus=1, **more):
+        return {"id": id_, "type": family, "vcpu_count": vcpus, "ram": 4096, "disk": 50, "deploy_ondemand": True,
+                "storage_type": "local_storage", "hourly_cost": cost, "location_cost": {}, **more}
+
+    def run_survey(self, *args, plans, stock):
+        def fetch(path):
+            if path.startswith("/plans"):
+                return {"plans": plans}
+            if path.startswith("/regions?"):
+                return {"regions": [{"id": "ewr", "options": ["kubernetes"]}, {"id": "xxx", "options": []}]}
+            self.assertEqual(path, "/regions/ewr/availability")
+            return {"available_plans": stock}
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = survey.main(list(args), fetch, lambda _: None)
+        return status, out.getvalue(), err.getvalue()
+
+    def test_it_leaves_out_what_the_provider_never_offers(self):
+        plans = [self.plan("ok"), self.plan("small", ram=1024), self.plan("block", storage_type="block_storage"),
+                 self.plan("free", 0), self.plan("later", deploy_ondemand=False), self.plan("gpu", "vdm")]
+        plans[3]["hourly_cost"] = 0
+        self.assertEqual([p["id"] for p in survey.choose(plans, "ewr", ["vc2"])], ["ok"])
+
+    def test_a_regional_price_counts(self):
+        plans = [self.plan("a", location_cost={"sao": {"hourly_cost": 0.3}})]
+        self.assertEqual(survey.choose(plans, "sao", ["vc2"], max_hourly=0.2), [])
+        self.assertEqual(len(survey.choose(plans, "ewr", ["vc2"], max_hourly=0.2)), 1)
+
+    def test_one_plan_for_each_size_is_the_cheapest(self):
+        rng = random.Random(1)
+        for _ in range(200):
+            plans = [self.plan(f"p{i}", rng.choice(["vc2", "voc"]), rng.randint(1, 9) / 10, rng.randint(1, 3)) for i in range(rng.randint(0, 12))]
+            chosen = survey.choose(plans, "ewr", ["vc2", "voc"], per_size=True)
+            size = lambda p: (p["type"], p["vcpu_count"])
+            self.assertEqual({size(p): p["hourly_cost"] for p in chosen},
+                             {s: min(p["hourly_cost"] for p in plans if size(p) == s) for s in {size(p) for p in plans}})
+            self.assertEqual(len(chosen), len({size(p) for p in chosen}))
+
+    def test_the_total_counts_started_hours_of_plans_in_stock(self):
+        status, out, _ = self.run_survey("--hours", "2", plans=[self.plan("a", cost=0.5), self.plan("b", cost=3)], stock=["a"])
+        self.assertEqual(status, 0)
+        self.assertRegex(out, r"total +1 +\$1\.00")
+        self.assertRegex(out, r" b .*OUT OF STOCK")
+
+    def test_a_named_plan_must_be_in_stock_and_within_the_limit(self):
+        plans = [self.plan("a", "vdm", 0.5)]
+        self.assertEqual(self.run_survey("--plans", "a", "--max-total", "0.5", plans=plans, stock=["a"])[0], 0)
+        self.assertEqual(self.run_survey("--plans", "a", "--max-total", "0.4", plans=plans, stock=["a"])[0], 1)
+        self.assertEqual(self.run_survey("--plans", "a", plans=plans, stock=[])[0], 1)
+        self.assertEqual(self.run_survey("--plans", "gone", plans=plans, stock=["a", "gone"])[0], 1)
+
+    def test_regions_lists_those_with_kubernetes(self):
+        _, out, _ = self.run_survey("--regions", plans=[self.plan("a"), self.plan("b")], stock=["b"])
+        self.assertEqual(out, "ewr  1 of 2\n")
+
+    def test_no_answer_is_not_a_price_of_nothing(self):
+        def fetch(path):
+            raise OSError("down")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(survey.main([], fetch), 2)
 
 
 class AlertsCheck(unittest.TestCase):

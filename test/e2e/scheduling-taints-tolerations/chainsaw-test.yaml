@@ -4,6 +4,7 @@ metadata:
   name: scheduling-taints-tolerations
   labels:
     all: "true"
+    versions: "true"
     category: scheduling
 spec:
   description: "The NodePool taint reaches the node: a pod that tolerates it runs, one that does not stays pending and gets no node."
