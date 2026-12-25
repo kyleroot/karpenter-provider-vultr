@@ -118,6 +118,10 @@ groups:
         expr: max(karpenter_vultr_node_pool_oldest_pending_seconds) > 1800
         annotations:
           summary: A node pool has not become active 30 minutes after it was created.
+      - alert: VultrNodePoolDeletionRefused
+        expr: max(karpenter_vultr_node_pool_oldest_refused_deletion_seconds) > 1800
+        annotations:
+          summary: Vultr has been refusing to delete a node pool for more than 30 minutes.
       - alert: VultrCatalogueStale
         expr: time() - max(karpenter_vultr_catalogue_last_refresh_timestamp_seconds{kind="plans"}) > 3 * 3600
         annotations:
@@ -129,6 +133,8 @@ The 20 minutes over which the first three rules look back are deliberate. When c
 None of these alerts fires when the controller is not running or its metrics are not collected. Watch for that separately, for example with the `up` series of the scrape job.
 
 The half hour in `VultrNodePoolStuckPending` is a guess from one case: on 2026-12-22 a pool of plan `vc2-2c-2gb` was active within a minute of being created, and another of the same plan stayed pending for 25 minutes and never became active. The provider's own warning event uses the same half hour. A pool in that state cannot be removed by Karpenter: see [Operations](operations.md#cleaning-up-by-hand).
+
+`VultrNodePoolDeletionRefused` uses that half hour too. VKE refuses to delete a pool while its node is being set up, so a shorter time would fire in normal running. Whether VKE can refuse for longer once a pool is active has not been observed. A pool that is stuck pending and is being deleted sets off both alerts, and a restart of the controller starts the half hour again. [Operations](operations.md#cleaning-up-by-hand) says what to do.
 
 ## Events
 
