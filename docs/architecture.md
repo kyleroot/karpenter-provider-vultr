@@ -52,7 +52,7 @@ Deleting the node is deleting the pool. Nothing is shared between NodeClaims, so
 
 When core deletes a NodeClaim (scale-down, consolidation, drift, expiry) it calls Delete until the provider reports the instance gone. The provider finds the pool by NodeClaim UID and deletes it. Two details come from how VKE behaves:
 
-- A pool that is still `pending` cannot be deleted. The provider reports "not yet" and the next call tries again. A pool whose instance never starts stays `pending`, and so cannot be removed this way. The provider reports it after half an hour, with a warning event on the NodeClaim; removing it is left to Vultr support (see [Operations](operations.md#cleaning-up-by-hand)).
+- A pool that is still `pending` cannot be deleted. The provider reports "not yet" and the next call tries again. A pool whose instance never starts stays `pending`, and so cannot be removed this way. The provider reports it after half an hour, with a warning event on the NodeClaim; removing it is left to Vultr support (see [Operations](operations.md#cleaning-up-by-hand)). VKE also refuses while a node of an `active` pool is not active; a refusal that lasts half an hour is reported in the same way.
 - Delete is synchronous on VKE: when the call returns, pool and instance are gone.
 
 The provider never modifies or deletes a pool that lacks its `managed` label, even one that carries a NodeClaim's UID.
@@ -62,7 +62,7 @@ The provider never modifies or deletes a pool that lacks its `managed` label, ev
 | Controller | What it does |
 |---|---|
 | NodeClass status | Validates each `VultrNodeClass`, checks the cluster is reachable, and sets `Ready`. Records the cluster's version and region in status. |
-| Garbage collection | Every minute, deletes a managed pool that has had no NodeClaim for two minutes. Core does not do this itself. The two minutes are timed from when the pool was first seen orphaned. The same pass reports a managed pool that has been `pending` for half an hour, with a `NodePoolStuckPending` warning on its NodeClaim. |
+| Garbage collection | Every minute, deletes a managed pool that has had no NodeClaim for two minutes. Core does not do this itself. The two minutes are timed from when the pool was first seen orphaned. The same pass reports a managed pool that has been `pending` for half an hour, with a `NodePoolStuckPending` warning on its NodeClaim, and one that VKE has refused to delete for half an hour, with a `NodePoolDeletionRefused` warning. |
 | Catalogue refresh | Keeps plans and stock current. |
 | NodePool check | Warns on a NodePool that would accept spot capacity (see [Resources](resources.md#nodepool)). |
 | Node taints | Lifts `karpenter.sh/unregistered` from a registered node of Karpenter's when VKE has put it back (see Registration above). It touches no other taint and no other node. |

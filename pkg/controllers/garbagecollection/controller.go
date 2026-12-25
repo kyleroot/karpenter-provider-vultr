@@ -61,6 +61,16 @@ const (
 	// ReasonNodePoolStuckPending is the reason of the warning event on a
 	// NodeClaim whose pool has been pending for StuckAfter or longer.
 	ReasonNodePoolStuckPending = "NodePoolStuckPending"
+
+	// RefusedAfter is how long VKE may refuse to delete a pool before that
+	// is reported. A refusal is normal while a node is being set up, so it
+	// is given as long as a pending pool is.
+	RefusedAfter = StuckAfter
+
+	// ReasonNodePoolDeletionRefused is the reason of the warning event on a
+	// NodeClaim whose pool VKE has refused to delete for RefusedAfter or
+	// longer, unless ReasonNodePoolStuckPending already says why.
+	ReasonNodePoolDeletionRefused = "NodePoolDeletionRefused"
 )
 
 // Pools is the part of the VKE provider garbage collection needs.
@@ -81,12 +91,17 @@ type Controller struct {
 	orphanSince map[string]time.Time
 	// stuckLogged holds the stuck pools already written to the log.
 	stuckLogged sets.Set[string]
+	// refusedSince is when each pool that should go was first seen with a
+	// refusal from VKE, and refusedLogged those already written to the log.
+	refusedSince  map[string]time.Time
+	refusedLogged sets.Set[string]
 }
 
 func NewController(kubeClient client.Client, pools Pools, clk clock.Clock, recorder events.Recorder) *Controller {
 	return &Controller{
 		kubeClient: kubeClient, pools: pools, clock: clk, recorder: recorder,
 		orphanSince: map[string]time.Time{}, stuckLogged: sets.New[string](),
+		refusedSince: map[string]time.Time{}, refusedLogged: sets.New[string](),
 	}
 }
 
@@ -112,6 +127,7 @@ func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
 
 	now := c.clock.Now()
 	c.reportStuck(ctx, pools, nodeClaims.Items, now)
+	c.reportRefused(ctx, pools, nodeClaims.Items, now)
 	ages := make([]metrics.PoolAge, 0, len(pools))
 	for _, pool := range pools {
 		age := metrics.PoolAge{Status: pool.Status}
@@ -138,7 +154,8 @@ func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
 		}
 		if err := c.pools.DeletePool(ctx, pool.PoolID); err != nil {
 			// VKE refuses to delete a pool it is still setting up.
-			// That is expected, and the next pass tries again.
+			// That is expected, and the next pass tries again and
+			// reports it if it lasts.
 			if !errors.Is(err, vke.ErrPoolPending) {
 				errs = append(errs, err)
 			}
@@ -196,6 +213,58 @@ func (c *Controller) reportStuck(ctx context.Context, pools []vke.OrphanCandidat
 		}
 	}
 	c.stuckLogged = stuck
+}
+
+// reportRefused makes pools visible that VKE keeps refusing to delete. On
+// 2026-12-22 it refused one whose status was active, because a node of it was
+// not. Deleting is tried again elsewhere: by core for a NodeClaim that is
+// being deleted, and by this controller for a pool that has none.
+func (c *Controller) reportRefused(ctx context.Context, pools []vke.OrphanCandidate, nodeClaims []karpv1.NodeClaim, now time.Time) {
+	owners := make(map[string]*karpv1.NodeClaim, len(nodeClaims))
+	for i := range nodeClaims {
+		owners[string(nodeClaims[i].UID)] = &nodeClaims[i]
+	}
+	since, logged := map[string]time.Time{}, sets.New[string]()
+	var longest time.Duration
+	for _, pool := range pools {
+		owner := owners[pool.NodeClaimUID]
+		// A refusal left over from before the pool was wanted again, or
+		// from a delete VKE has accepted since, is not one.
+		if pool.Refusal == "" || pool.Deleting || (owner != nil && owner.DeletionTimestamp.IsZero()) {
+			continue
+		}
+		first, seen := c.refusedSince[pool.PoolID]
+		if !seen {
+			first = now
+		}
+		since[pool.PoolID] = first
+		refusedFor := now.Sub(first)
+		longest = max(longest, refusedFor)
+		// A pool that is stuck pending has been reported as that.
+		if refusedFor < RefusedAfter || Stuck(pool, now) {
+			continue
+		}
+		logged.Insert(pool.PoolID)
+		if !c.refusedLogged.Has(pool.PoolID) {
+			log.FromContext(ctx).Error(nil, "VKE keeps refusing to delete a node pool; it may need Vultr support to remove it",
+				"node-pool-id", pool.PoolID, "nodeclaim-uid", pool.NodeClaimUID, "status", pool.Status,
+				"refused-for", refusedFor.Round(time.Minute).String(), "answer", pool.Refusal)
+		}
+		if owner == nil {
+			continue
+		}
+		c.recorder.Publish(events.Event{
+			InvolvedObject: owner,
+			Type:           corev1.EventTypeWarning,
+			Reason:         ReasonNodePoolDeletionRefused,
+			Message: fmt.Sprintf("VKE has refused for %s to delete node pool %s, whose status is %q. Karpenter keeps trying. If this lasts, "+
+				"ask Vultr support to remove the node pool. VKE's last answer: %s", refusedFor.Round(time.Minute), pool.PoolID, pool.Status, pool.Refusal),
+			DedupeValues:  []string{pool.PoolID},
+			DedupeTimeout: RefusedAfter / 2,
+		})
+	}
+	c.refusedSince, c.refusedLogged = since, logged
+	metrics.OldestRefusedNodePoolDeletion.Set(longest.Seconds())
 }
 
 func (c *Controller) Register(_ context.Context, m manager.Manager) error {

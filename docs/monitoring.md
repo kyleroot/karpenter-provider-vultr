@@ -60,7 +60,7 @@ All of them begin `karpenter_vultr_`. Their labels take values from small fixed 
 
 `operation` is one of `list_plans`, `list_available_plans`, `get_cluster`, `list_node_pools`, `get_node_pool`, `create_node_pool`, `delete_node_pool`.
 
-Two statuses are part of normal running and are not faults: a 404 on `get_node_pool` or `delete_node_pool` for a pool that is already gone, and a 403 on `delete_node_pool` for a pool that VKE is still setting up (see [Architecture](architecture.md)).
+Two statuses are part of normal running and are not faults: a 404 on `get_node_pool` or `delete_node_pool` for a pool that is already gone, and a 403 on `delete_node_pool` for a pool that VKE is still setting up. A 403 that lasts is reported by the pool metrics and events below (see [Architecture](architecture.md)).
 
 ### Node pools and nodes
 
@@ -69,6 +69,7 @@ Two statuses are part of normal running and are not faults: a 404 on `get_node_p
 | `karpenter_vultr_node_pool_node_wait_duration_seconds` | histogram | | Time from a node pool's creation, as VKE dates it, until the pool listed its node and the instance was handed to Karpenter. The node joining the cluster comes later, and is in core's metrics. |
 | `karpenter_vultr_node_pools` | gauge | `status` | Node pools the provider manages, by status: `active`, `pending` or `other`. Refreshed once a minute by garbage collection. |
 | `karpenter_vultr_node_pool_oldest_pending_seconds` | gauge | | Age of the oldest managed pool that is not yet active; zero when there is none. Refreshed once a minute. |
+| `karpenter_vultr_node_pool_oldest_refused_deletion_seconds` | gauge | | Longest time for which VKE has been refusing to delete a managed pool that Karpenter wants gone; zero when it refuses none. It counts pools of any status, so a pool that is stuck `pending` and being deleted shows here too. Some minutes are normal while a node is being set up. Refreshed once a minute; the time starts again when the controller restarts. |
 | `karpenter_vultr_node_pools_garbage_collected_total` | counter | | Managed pools deleted because their NodeClaim was gone. |
 | `karpenter_vultr_node_unregistered_taints_removed_total` | counter | | Times the provider removed Karpenter's `unregistered` taint from a registered node after VKE put it back (see [Architecture](architecture.md)). |
 
@@ -137,6 +138,7 @@ The provider also reports through Kubernetes events and conditions:
 |---|---|---|
 | Event on a NodePool | `CapacityTypeNotRestricted` | The NodePool allows spot capacity, which Vultr does not have. See [Resources](resources.md#nodepool). |
 | Event on a NodeClaim | `NodePoolStuckPending` | The NodeClaim's VKE node pool has been pending for half an hour and cannot be deleted while it is. See [Operations](operations.md#cleaning-up-by-hand). |
+| Event on a NodeClaim | `NodePoolDeletionRefused` | The NodeClaim is being deleted, and VKE has refused for half an hour to delete its node pool although the pool is not pending. The message has VKE's last answer. Repeated every quarter of an hour while it lasts. See [Operations](operations.md#cleaning-up-by-hand). |
 | Event on a VultrNodeClass | `WaitingOnNodeClaimTermination` | The NodeClass is being deleted and waits for the NodeClaims that use it. |
 | `Ready` condition on a VultrNodeClass | `InvalidSpec`, `ClusterUnreachable` | See [Troubleshooting](operations.md#troubleshooting). |
 

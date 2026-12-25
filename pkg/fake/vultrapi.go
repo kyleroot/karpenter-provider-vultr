@@ -75,6 +75,8 @@ type pool struct {
 	// activeIn is how many ticks remain, once the node is listed, until
 	// the pool turns active; -1 for a pool that never does.
 	activeIn int
+	// refusesDelete is set by SetRefusesDelete.
+	refusesDelete bool
 }
 
 // API is an in-memory vultr.API. It is safe for concurrent use.
@@ -439,6 +441,9 @@ func (a *API) DeleteNodePool(_ context.Context, clusterID, poolID string) error 
 		if p.goneIn < 0 && p.Status == StatusPending {
 			return &vultr.APIError{StatusCode: http.StatusForbidden, Body: `{"error":"VKE request error: Cannot close Node Pool until it is active.","status":403}`}
 		}
+		if p.goneIn < 0 && p.refusesDelete {
+			return &vultr.APIError{StatusCode: http.StatusForbidden, Body: `{"error":"VKE request error: Cannot close Node Pool until all nodes are active.","status":403}`}
+		}
 		if p.goneIn < 0 {
 			if a.DeleteDelay == 0 {
 				a.pools = slices.Delete(a.pools, i, i+1)
@@ -450,6 +455,21 @@ func (a *API) DeleteNodePool(_ context.Context, clusterID, poolID string) error 
 		return late
 	}
 	return notFound("node pool")
+}
+
+// SetRefusesDelete makes the API refuse to delete a pool although its status
+// is active, as VKE did on 2026-12-22, or accept it again. It reports
+// whether the pool exists.
+func (a *API) SetRefusesDelete(poolID string, refuses bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, p := range a.pools {
+		if p.ID == poolID {
+			p.refusesDelete = refuses
+			return true
+		}
+	}
+	return false
 }
 
 // UpdatePool changes a pool in place, as an operator editing it by hand

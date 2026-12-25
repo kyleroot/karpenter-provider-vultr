@@ -70,6 +70,7 @@ var (
 	env           *coretest.Environment
 	api           *fake.API
 	instanceTypes *instancetype.Provider
+	vkePools      *vke.Provider
 	cloudProvider *cloudprovider.CloudProvider
 	cluster       *state.Cluster
 	prov          *provisioning.Provisioner
@@ -119,8 +120,8 @@ var _ = BeforeEach(func() {
 	api.SetPlans(plans)
 	instanceTypes = instancetype.NewProvider(api, instancetype.Options{Region: region})
 	Expect(instanceTypes.RefreshPlans(ctx)).To(Succeed())
-	pools := vke.NewProvider(api, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond})
-	cloudProvider = cloudprovider.New(env.Client, instanceTypes, pools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
+	vkePools = vke.NewProvider(api, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond})
+	cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
 	cluster = state.NewCluster(env.Clock, env.Client, cloudProvider)
 	prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), cloudProvider, cluster, env.Clock,
 		deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))

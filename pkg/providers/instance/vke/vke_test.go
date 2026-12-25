@@ -21,9 +21,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/clock"
@@ -549,4 +552,94 @@ func TestDeleteOfAPoolThatNeverBecomesActive(t *testing.T) {
 	if pools := api.Pools(); len(pools) != 1 || pools[0].Status != fake.StatusPending {
 		t.Errorf("pools = %+v, want the one pending pool", pools)
 	}
+}
+
+// refusals returns what OwnedPools says VKE answered, by pool id.
+func refusals(t interface{ Fatalf(string, ...any) }, p *vke.Provider) map[string]string {
+	owned, err := p.OwnedPools(context.Background())
+	if err != nil {
+		t.Fatalf("OwnedPools: %v", err)
+	}
+	out := map[string]string{}
+	for _, pool := range owned {
+		if pool.Refusal != "" {
+			out[pool.PoolID] = pool.Refusal
+		}
+	}
+	return out
+}
+
+// VKE refused on 2026-12-22 to delete a pool whose status was active. The
+// refusal is kept with VKE's words until the pool goes; other failures, and
+// a pool that is already gone, are not refusals.
+func TestRefusedDeletionIsRemembered(t *testing.T) {
+	ctx := context.Background()
+	api := fake.NewAPI()
+	p := newProvider(api, 0)
+	inst, err := p.Create(ctx, request("uid-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.FailNext(fake.OpDeleteNodePool, fake.Before, errInjected)
+	if err := p.Delete(ctx, "uid-1", inst.ID); !errors.Is(err, errInjected) {
+		t.Fatalf("Delete = %v, want the injected failure", err)
+	}
+	if got := refusals(t, p); len(got) != 0 {
+		t.Errorf("a failed request was taken for a refusal: %v", got)
+	}
+
+	api.SetRefusesDelete(inst.PoolID, true)
+	if err := p.Delete(ctx, "uid-1", inst.ID); err != nil {
+		t.Fatalf("Delete = %v, want nil while VKE refuses", err)
+	}
+	if got := refusals(t, p)[inst.PoolID]; !strings.Contains(got, "HTTP 403") || !strings.Contains(got, "until all nodes are active") {
+		t.Errorf("refusal = %q, want VKE's answer", got)
+	}
+	if err := p.DeletePool(ctx, inst.PoolID); !errors.Is(err, vke.ErrPoolPending) {
+		t.Errorf("DeletePool = %v, want ErrPoolPending", err)
+	}
+
+	// Accepted, but still listed for a while: no longer refused.
+	api.DeleteDelay = 1
+	api.SetRefusesDelete(inst.PoolID, false)
+	if err := p.Delete(ctx, "uid-1", inst.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := refusals(t, p); len(got) != 0 {
+		t.Errorf("the refusal outlived the delete: %v", got)
+	}
+	api.Tick()
+	if err := p.DeletePool(ctx, inst.PoolID); err != nil {
+		t.Errorf("DeletePool of a pool that is gone = %v", err)
+	}
+	if got := refusals(t, p); len(got) != 0 {
+		t.Errorf("a pool that is gone is reported as refused: %v", got)
+	}
+}
+
+// Property: however long and odd VKE's answer is, what is kept of it is one
+// line of valid text, short enough for a Kubernetes event.
+func TestRefusalIsShortValidText(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		api := fake.NewAPI()
+		p := newProvider(api, 0)
+		inst, err := p.Create(context.Background(), request("uid-1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tail := rapid.OneOf(rapid.String(), rapid.Map(rapid.SliceOf(rapid.Byte()), func(b []byte) string { return string(b) }),
+			rapid.Map(rapid.IntRange(0, 5000), func(n int) string { return strings.Repeat("é", n) })).Draw(t, "tail")
+		api.FailNext(fake.OpDeleteNodePool, fake.Before,
+			&vultr.APIError{StatusCode: http.StatusForbidden, Body: "Cannot close Node Pool until " + tail})
+		if err := p.DeletePool(context.Background(), inst.PoolID); !errors.Is(err, vke.ErrPoolPending) {
+			t.Fatalf("DeletePool = %v, want ErrPoolPending", err)
+		}
+		got := refusals(t, p)[inst.PoolID]
+		if !strings.HasPrefix(got, "HTTP 403: Cannot close Node Pool until") {
+			t.Fatalf("refusal = %q", got)
+		}
+		if n := utf8.RuneCountInString(got); n > 256 || !utf8.ValidString(got) || strings.ContainsAny(got, "\r\n") {
+			t.Fatalf("refusal has %d characters, valid = %v: %q", n, utf8.ValidString(got), got)
+		}
+	})
 }

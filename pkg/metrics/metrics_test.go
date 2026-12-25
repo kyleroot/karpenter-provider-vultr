@@ -139,8 +139,8 @@ func TestNamesAndHelp(t *testing.T) {
 		}
 		delete(named, family.GetName())
 	}
-	if found != 11 {
-		t.Errorf("found %d karpenter_vultr_ metrics, want 11: update this test and the Monitoring page together", found)
+	if found != 12 {
+		t.Errorf("found %d karpenter_vultr_ metrics, want 12: update this test and the Monitoring page together", found)
 	}
 	// The page's tables and its example alerts, which promtool cannot check
 	// against the metrics that exist.

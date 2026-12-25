@@ -24,6 +24,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"k8s.io/utils/clock"
@@ -81,19 +83,25 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// Provider implements instance.Provider on VKE node pools. It keeps no
-// state of its own: everything it knows it reads back from the API, so a
-// restarted controller picks up exactly where the last one stopped.
+// Provider implements instance.Provider on VKE node pools. Nothing it does
+// depends on state of its own: everything it acts on it reads back from the
+// API, so a restarted controller picks up exactly where the last one stopped.
 type Provider struct {
 	api   vultr.API
 	opts  Options
 	clock clock.Clock
+
+	// refusals holds VKE's last answer about each pool it refused to
+	// delete because the pool or a node of it is not active, by pool id.
+	// It is only for reporting, and is lost in a restart.
+	mu       sync.Mutex
+	refusals map[string]string
 }
 
 var _ instance.Provider = (*Provider)(nil)
 
 func NewProvider(api vultr.API, clk clock.Clock, opts Options) *Provider {
-	return &Provider{api: api, opts: opts.withDefaults(), clock: clk}
+	return &Provider{api: api, opts: opts.withDefaults(), clock: clk, refusals: map[string]string{}}
 }
 
 // Owned reports whether the provider created the pool.
@@ -213,10 +221,11 @@ func (p *Provider) Delete(ctx context.Context, nodeClaimUID, instanceID string) 
 		if pool.Status == statusDeleting {
 			continue
 		}
-		// A pending pool stays until a later call: the caller keeps
-		// calling until the pool is reported gone.
+		// A pool VKE refuses to delete yet stays until a later call: the
+		// caller keeps calling until the pool is reported gone. Garbage
+		// collection reports a refusal that lasts.
 		if err := p.deletePool(ctx, pool.ID); errors.Is(err, ErrPoolPending) {
-			log.FromContext(ctx).V(1).Info("node pool is still pending; deleting it later", "node-pool", pool.ID)
+			log.FromContext(ctx).V(1).Info("node pool cannot be deleted yet; trying again later", "node-pool", pool.ID, "status", pool.Status)
 		} else if err != nil {
 			return err
 		}
@@ -235,6 +244,9 @@ type OrphanCandidate struct {
 	Deleting     bool
 	// Status is the pool's status as the API reports it.
 	Status string
+	// Refusal is VKE's answer to the last attempt to delete the pool, if it
+	// refused because the pool or a node of it is not active; else empty.
+	Refusal string
 }
 
 // OwnedPools returns every pool the provider created, with or without a
@@ -244,8 +256,14 @@ func (p *Provider) OwnedPools(ctx context.Context) ([]OrphanCandidate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing node pools: %w", err)
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	listed := map[string]string{}
 	var out []OrphanCandidate
 	for _, pool := range pools {
+		if refusal, ok := p.refusals[pool.ID]; ok {
+			listed[pool.ID] = refusal
+		}
 		if Owned(pool) {
 			out = append(out, OrphanCandidate{
 				PoolID:       pool.ID,
@@ -253,14 +271,16 @@ func (p *Provider) OwnedPools(ctx context.Context) ([]OrphanCandidate, error) {
 				CreatedAt:    pool.CreatedAt(),
 				Deleting:     pool.Status == statusDeleting,
 				Status:       pool.Status,
+				Refusal:      p.refusals[pool.ID],
 			})
 		}
 	}
+	p.refusals = listed // forgets the pools that are gone
 	return out, nil
 }
 
 // DeletePool deletes an owned pool by id. It refuses pools the provider did
-// not create, and returns ErrPoolPending for a pool too new to delete.
+// not create, and returns ErrPoolPending for a pool VKE does not let go yet.
 func (p *Provider) DeletePool(ctx context.Context, poolID string) error {
 	pool, err := p.api.GetNodePool(ctx, p.opts.ClusterID, poolID)
 	if vultr.IsNotFound(err) {
@@ -275,8 +295,9 @@ func (p *Provider) DeletePool(ctx context.Context, poolID string) error {
 	return p.deletePool(ctx, poolID)
 }
 
-// ErrPoolPending reports that a pool is too new for VKE to delete it yet.
-var ErrPoolPending = errors.New("node pool is still pending and cannot be deleted yet")
+// ErrPoolPending reports that VKE refuses to delete a pool for now, because
+// the pool or a node of it is not active.
+var ErrPoolPending = errors.New("node pool is not fully active and cannot be deleted yet")
 
 // deletePool asks VKE to delete a pool. A pool that is already gone is not
 // an error. One that VKE is still setting up yields ErrPoolPending: it has
@@ -285,11 +306,42 @@ func (p *Provider) deletePool(ctx context.Context, poolID string) error {
 	err := p.api.DeleteNodePool(ctx, p.opts.ClusterID, poolID)
 	switch {
 	case err == nil, vultr.IsNotFound(err):
+		p.setRefusal(poolID, "")
 		return nil
 	case vultr.IsPoolNotActive(err):
+		p.setRefusal(poolID, answer(err))
 		return fmt.Errorf("node pool %s: %w", poolID, ErrPoolPending)
 	}
 	return fmt.Errorf("deleting node pool %s: %w", poolID, err)
+}
+
+// setRefusal records why VKE refused to delete a pool; "" forgets it.
+func (p *Provider) setRefusal(poolID, refusal string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if refusal == "" {
+		delete(p.refusals, poolID)
+		return
+	}
+	p.refusals[poolID] = refusal
+}
+
+// maxAnswer is how many characters of an API answer are kept: enough for
+// VKE's messages, and well inside what a Kubernetes event may hold.
+const maxAnswer = 256
+
+// answer is what the API said in an error, on one line and cut to maxAnswer.
+func answer(err error) string {
+	said := err.Error()
+	var apiErr *vultr.APIError
+	if errors.As(err, &apiErr) {
+		said = fmt.Sprintf("HTTP %d: %s", apiErr.StatusCode, apiErr.Body)
+	}
+	runes := []rune(strings.Join(strings.Fields(said), " "))
+	if len(runes) > maxAnswer {
+		runes = append(runes[:maxAnswer-1], '…')
+	}
+	return string(runes)
 }
 
 func poolRequest(req instance.CreateRequest) vultr.NodePoolCreate {
