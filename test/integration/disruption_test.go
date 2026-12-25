@@ -47,6 +47,7 @@ import (
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/garbagecollection"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
@@ -472,6 +473,52 @@ var _ = Describe("NodeClaim lifecycle", func() {
 		stored := &karpv1.NodeClaim{}
 		Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
 		Expect(stored.Status.ProviderID).To(Equal("vultr://" + api.Pools()[0].Nodes[0].ID))
+	})
+
+	It("reports a NodeClaim whose active pool VKE refuses to delete, and removes it once VKE agrees", func() {
+		lifecycle := reconcile.AsReconciler(env.Client,
+			nodeclaimlifecycle.NewController(env.Clock, env.Client, cloudProvider, recorder, cluster, nodepoolhealth.NewState(), nil))
+		collection := garbagecollection.NewController(env.Client, vkePools, env.Clock, recorder)
+		nc := coretest.NodeClaim(karpv1.NodeClaim{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{karpv1.NodePoolLabelKey: nodePool.Name}},
+			Spec: karpv1.NodeClaimSpec{
+				NodeClassRef: &karpv1.NodeClassReference{Group: apis.Group, Kind: "VultrNodeClass", Name: nodeClass.Name},
+				Requirements: []karpv1.NodeSelectorRequirementWithMinValues{onDemand()},
+				Resources:    karpv1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")}},
+			},
+		})
+		nc.Status = karpv1.NodeClaimStatus{}
+		ExpectApplied(ctx, env.Client, nc)
+		request := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(nc)}
+		Eventually(func() string {
+			_, _ = lifecycle.Reconcile(ctx, request)
+			stored := &karpv1.NodeClaim{}
+			Expect(env.Client.Get(ctx, request.NamespacedName, stored)).To(Succeed())
+			return stored.Status.ProviderID
+		}).ShouldNot(BeEmpty())
+		Expect(api.SetRefusesDelete(api.Pools()[0].ID, true)).To(BeTrue())
+
+		// Core's own finalizer keeps the NodeClaim while VKE refuses.
+		Expect(env.Client.Delete(ctx, nc)).To(Succeed())
+		pass := func() {
+			GinkgoHelper()
+			_, err := lifecycle.Reconcile(ctx, request)
+			Expect(err).ToNot(HaveOccurred())
+			ExpectSingletonReconciled(ctx, collection)
+		}
+		pass()
+		Expect(recorder.Calls(garbagecollection.ReasonNodePoolDeletionRefused)).To(Equal(0))
+		env.Clock.Step(garbagecollection.RefusedAfter)
+		pass()
+		Expect(recorder.Calls(garbagecollection.ReasonNodePoolDeletionRefused)).To(Equal(1))
+		Expect(env.Client.Get(ctx, request.NamespacedName, &karpv1.NodeClaim{})).To(Succeed())
+
+		Expect(api.SetRefusesDelete(api.Pools()[0].ID, false)).To(BeTrue())
+		Eventually(func() bool {
+			_, _ = lifecycle.Reconcile(ctx, request)
+			return apierrors.IsNotFound(env.Client.Get(ctx, request.NamespacedName, &karpv1.NodeClaim{}))
+		}).Should(BeTrue())
+		Expect(api.Pools()).To(BeEmpty())
 	})
 
 	It("retires a NodeClaim whose instance VKE replaced", func() {

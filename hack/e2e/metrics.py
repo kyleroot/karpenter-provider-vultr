@@ -141,6 +141,7 @@ def report(now, changed, out=sys.stdout):
     pools = ", ".join(f"{labels['status']}: {int(v)}" for labels, v in series(now, PREFIX + "node_pools"))
     p(f"  managed pools now: {pools or 'not yet counted'}")
     p(f"  oldest pool not yet active: {seconds(total(now, PREFIX + 'node_pool_oldest_pending_seconds'))}")
+    p(f"  longest refusal to delete a pool: {seconds(total(now, PREFIX + 'node_pool_oldest_refused_deletion_seconds'))}")
     collected = int(total(changed, PREFIX + "node_pools_garbage_collected_total"))
     p(f"  garbage collected: {collected}")
 

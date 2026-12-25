@@ -51,7 +51,7 @@ Which of these layers a change needs, and the rules for runs against a real clus
 
 `pkg/fake` is an in-memory Vultr API. It can delay a node's appearance, keep a pool pending, refuse to delete a pending pool as the real API does, run out of stock, enforce a pool cap, and fail any call either before or after it takes effect. The last is what lets tests cover "the pool was created but the response was lost".
 
-The fake API is the Vultr side only. For the Kubernetes side of what VKE does, `fake.NodeFor` builds the Node that VKE registers for a pool, with the pool's labels and taints, and `fake.ReapplyPoolTaints` puts a pool's taints back on a node as VKE does shortly after it joins. The registration specs in `test/integration` use both. `NeverActive` on the fake makes new pools stay pending for ever, as one did on VKE on 2026-12-22.
+The fake API is the Vultr side only. For the Kubernetes side of what VKE does, `fake.NodeFor` builds the Node that VKE registers for a pool, with the pool's labels and taints, and `fake.ReapplyPoolTaints` puts a pool's taints back on a node as VKE does shortly after it joins. The registration specs in `test/integration` use both. `NeverActive` on the fake makes new pools stay pending for ever, as one did on VKE on 2026-12-22. `SetRefusesDelete` makes the fake refuse to delete a pool that is `active`, with the answer VKE gave that day.
 
 When the real API turns out to behave differently from the fake, the fake is corrected and the difference becomes a test.
 

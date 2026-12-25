@@ -113,6 +113,11 @@ var (
 		Help: "Age of the oldest managed node pool that is not yet active, as of the last garbage collection pass. Zero when there is none.",
 	})
 
+	OldestRefusedNodePoolDeletion = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: Namespace, Subsystem: Subsystem, Name: "node_pool_oldest_refused_deletion_seconds",
+		Help: "Longest time for which VKE has been refusing to delete a managed node pool, pending or active, as of the last garbage collection pass. Zero when it refuses none.",
+	})
+
 	NodePoolsGarbageCollected = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace: Namespace, Subsystem: Subsystem, Name: "node_pools_garbage_collected_total",
 		Help: "Managed node pools deleted because their NodeClaim was gone.",
@@ -142,7 +147,7 @@ var (
 func init() {
 	crmetrics.Registry.MustRegister(
 		APIRequests, APIRequestDuration, APIRetries,
-		NodePoolNodeWait, NodePools, OldestPendingNodePool, NodePoolsGarbageCollected,
+		NodePoolNodeWait, NodePools, OldestPendingNodePool, OldestRefusedNodePoolDeletion, NodePoolsGarbageCollected,
 		CatalogueRefresh, CataloguePlans, CataloguePlansAvailable,
 		UnregisteredTaintsRemoved,
 	)

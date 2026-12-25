@@ -555,3 +555,255 @@ func TestStuckPoolsAreReportedAndDoNotBlockCollection(t *testing.T) {
 		})
 	})
 }
+
+// oldestRefusal is the gauge of the longest refusal.
+func oldestRefusal(t metricstest.T) float64 {
+	return metricstest.Value(t, "karpenter_vultr_node_pool_oldest_refused_deletion_seconds", nil)
+}
+
+// A pool that VKE calls active but refuses to delete, as on 2026-12-22, is
+// reported on its NodeClaim once that has lasted for RefusedAfter, with
+// VKE's answer, and no more once VKE lets it go.
+func TestRefusedDeletionIsReportedOnItsNodeClaim(t *testing.T) {
+	f := newFixture()
+	claim := nodeClaim("refused")
+	claim.Finalizers = []string{"test/keep"}
+	if err := f.kube.Create(f.ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.launch("refused"); err != nil {
+		t.Fatal(err)
+	}
+	poolID := f.api.Pools()[0].ID
+	f.api.SetRefusesDelete(poolID, true)
+	reconcile := func() {
+		t.Helper()
+		// Core asks again and again while the NodeClaim is being deleted.
+		if err := f.pools.Delete(f.ctx, "refused", ""); err != nil && !errors.Is(err, instance.ErrNotFound) {
+			t.Fatal(err)
+		}
+		if _, err := f.gc.Reconcile(f.ctx); err != nil {
+			t.Fatalf("a refused deletion must not fail the pass: %v", err)
+		}
+	}
+	calls := func() int { return f.events.Calls(garbagecollection.ReasonNodePoolDeletionRefused) }
+
+	// The NodeClaim is not being deleted, so a refusal means nothing.
+	reconcile()
+	f.clock.Step(2 * garbagecollection.RefusedAfter)
+	reconcile()
+	if calls() != 0 || oldestRefusal(t) != 0 {
+		t.Fatalf("a NodeClaim that is not being deleted was reported: %d events, gauge %v", calls(), oldestRefusal(t))
+	}
+
+	if err := f.kube.Delete(f.ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	reconcile()
+	f.clock.Step(garbagecollection.RefusedAfter - time.Second)
+	reconcile()
+	if calls() != 0 {
+		t.Fatalf("%d warnings before the refusal had lasted long enough", calls())
+	}
+	f.clock.Step(time.Second)
+	reconcile()
+	if calls() != 1 {
+		t.Fatalf("%d warnings, want 1", calls())
+	}
+	if got := oldestRefusal(t); got != garbagecollection.RefusedAfter.Seconds() {
+		t.Errorf("gauge = %v s, want %v", got, garbagecollection.RefusedAfter.Seconds())
+	}
+	evt := f.events.Events()[0]
+	if owner, ok := evt.InvolvedObject.(*karpv1.NodeClaim); !ok || owner.UID != "refused" {
+		t.Errorf("the warning is on %+v, want the NodeClaim", evt.InvolvedObject)
+	}
+	for _, want := range []string{"refused for 30m", poolID, `"active"`, "until all nodes are active"} {
+		if !strings.Contains(evt.Message, want) {
+			t.Errorf("message %q lacks %q", evt.Message, want)
+		}
+	}
+	if evt.Type != "Warning" || len(evt.DedupeValues) == 0 || evt.DedupeTimeout < garbagecollection.Interval {
+		t.Errorf("event = %+v, want a warning that is not repeated on every pass", evt)
+	}
+	if f.events.Calls(garbagecollection.ReasonNodePoolStuckPending) != 0 {
+		t.Error("an active pool was reported as pending")
+	}
+
+	f.api.SetRefusesDelete(poolID, false)
+	reconcile()
+	if calls() != 1 || oldestRefusal(t) != 0 || len(f.livePools()) != 0 {
+		t.Errorf("after VKE let go: %d warnings, gauge %v, %d pools; want 1, 0, 0", calls(), oldestRefusal(t), len(f.livePools()))
+	}
+}
+
+// State machine: pools are launched, active or pending for ever; NodeClaims
+// are deleted or vanish; VKE starts and stops refusing to delete a pool; core
+// retries its deletes; collection runs once a minute or so.
+//
+// On each pass, exactly the NodeClaims being deleted whose pool VKE has
+// refused to delete for RefusedAfter get a warning, and none of them also
+// gets the one for a pending pool; the gauge is the longest refusal; a pass
+// never fails; and a pool that VKE lets go is gone after it is tried again.
+func TestRefusedDeletionsAreReportedExactlyWhenDue(t *testing.T) {
+	const alive, deleting, gone = "alive", "deleting", "gone"
+	rapid.Check(t, func(t *rapid.T) {
+		f := newFixture()
+		var uids []string
+		claims := map[string]string{}      // uid -> alive, deleting or gone
+		refused := map[string]bool{}       // uid -> VKE refused the last delete
+		seen := map[string]time.Time{}     // uid -> first pass that saw the refusal
+		orphaned := map[string]time.Time{} // uid -> first pass that saw no NodeClaim
+		refusing := map[string]bool{}      // uid -> VKE refuses to delete the pool
+		poolOf := func(uid string) *vultr.NodePool {
+			for _, p := range f.api.Pools() {
+				if p.Labels[vke.LabelNodeClaimUID] == uid {
+					return &p
+				}
+			}
+			return nil
+		}
+		try := func(uid string) { // what a delete does to the model
+			refused[uid] = refusing[uid]
+		}
+
+		collect := func(t *rapid.T) {
+			now := f.clock.Now()
+			wantRefused, wantStuck, wantGauge := 0, 0, 0.0
+			for _, uid := range uids {
+				pool := poolOf(uid)
+				if pool == nil {
+					continue
+				}
+				stuck := pool.Status == fake.StatusPending && now.Sub(pool.CreatedAt()) >= garbagecollection.StuckAfter
+				if stuck && claims[uid] != gone {
+					wantStuck++
+				}
+				if !refused[uid] || claims[uid] == alive {
+					delete(seen, uid)
+				} else {
+					if _, ok := seen[uid]; !ok {
+						seen[uid] = now
+					}
+					lasted := now.Sub(seen[uid])
+					wantGauge = max(wantGauge, lasted.Seconds())
+					if lasted >= garbagecollection.RefusedAfter && !stuck && claims[uid] == deleting {
+						wantRefused++
+					}
+				}
+				if claims[uid] == gone {
+					if _, ok := orphaned[uid]; !ok {
+						orphaned[uid] = now
+					}
+				}
+			}
+			beforeRefused := f.events.Calls(garbagecollection.ReasonNodePoolDeletionRefused)
+			beforeStuck := f.events.Calls(garbagecollection.ReasonNodePoolStuckPending)
+			if _, err := f.gc.Reconcile(f.ctx); err != nil {
+				t.Fatalf("garbage collection: %v", err)
+			}
+			if got := f.events.Calls(garbagecollection.ReasonNodePoolDeletionRefused) - beforeRefused; got != wantRefused {
+				t.Fatalf("%d refusals reported in a pass, want %d", got, wantRefused)
+			}
+			if got := f.events.Calls(garbagecollection.ReasonNodePoolStuckPending) - beforeStuck; got != wantStuck {
+				t.Fatalf("%d pending pools reported in a pass, want %d", got, wantStuck)
+			}
+			if got := oldestRefusal(t); got != wantGauge {
+				t.Fatalf("gauge = %v s, want %v s", got, wantGauge)
+			}
+			for uid, since := range orphaned {
+				if now.Sub(since) >= garbagecollection.GracePeriod {
+					try(uid)
+				}
+			}
+		}
+		pick := func(t *rapid.T, state string) string {
+			var out []string
+			for _, uid := range uids {
+				if claims[uid] == state {
+					out = append(out, uid)
+				}
+			}
+			if len(out) == 0 {
+				t.Skip("no NodeClaim is " + state)
+			}
+			return rapid.SampledFrom(out).Draw(t, "uid")
+		}
+
+		t.Repeat(map[string]func(*rapid.T){
+			"launch": func(t *rapid.T) {
+				uid := fmt.Sprint("u", len(uids))
+				uids = append(uids, uid)
+				claims[uid] = alive
+				claim := nodeClaim(uid)
+				claim.Finalizers = []string{"test/keep"}
+				if err := f.kube.Create(f.ctx, claim); err != nil {
+					t.Fatalf("creating nodeclaim: %v", err)
+				}
+				f.api.NeverActive = rapid.Bool().Draw(t, "never active")
+				refusing[uid] = f.api.NeverActive
+				if err := f.launch(uid); err != nil {
+					t.Fatalf("launching: %v", err)
+				}
+			},
+			"delete a nodeclaim": func(t *rapid.T) {
+				uid := pick(t, alive)
+				if err := f.kube.Delete(f.ctx, nodeClaim(uid)); err != nil {
+					t.Fatalf("deleting nodeclaim: %v", err)
+				}
+				claims[uid] = deleting
+			},
+			"a deleting nodeclaim vanishes": func(t *rapid.T) {
+				uid := pick(t, deleting)
+				claim := &karpv1.NodeClaim{}
+				if err := f.kube.Get(f.ctx, client.ObjectKey{Name: "claim-" + uid}, claim); err != nil {
+					t.Fatalf("getting nodeclaim: %v", err)
+				}
+				claim.Finalizers = nil
+				if err := f.kube.Update(f.ctx, claim); err != nil {
+					t.Fatalf("releasing nodeclaim: %v", err)
+				}
+				claims[uid] = gone
+			},
+			"core deletes": func(t *rapid.T) {
+				uid := pick(t, deleting)
+				had := poolOf(uid) != nil
+				err := f.pools.Delete(f.ctx, uid, "")
+				if had && err != nil || !had && !errors.Is(err, instance.ErrNotFound) {
+					t.Fatalf("Delete = %v, pool existed: %v", err, had)
+				}
+				try(uid)
+				if had && (poolOf(uid) == nil) == refusing[uid] {
+					t.Fatalf("pool of %s left: %v, VKE refuses: %v", uid, poolOf(uid) != nil, refusing[uid])
+				}
+			},
+			"VKE changes its mind": func(t *rapid.T) {
+				if len(uids) == 0 {
+					t.Skip("no pools")
+				}
+				uid := rapid.SampledFrom(uids).Draw(t, "uid")
+				pool := poolOf(uid)
+				if pool == nil || pool.Status != fake.StatusActive {
+					t.Skip("no active pool")
+				}
+				refusing[uid] = !refusing[uid]
+				f.api.SetRefusesDelete(pool.ID, refusing[uid])
+			},
+			"time passes": func(t *rapid.T) {
+				f.clock.Step(time.Duration(rapid.IntRange(1, 20).Draw(t, "minutes")) * time.Minute)
+			},
+			"collect": collect,
+			// Random steps seldom add up to a refusal that has lasted for
+			// just about RefusedAfter, so this goes there directly.
+			"a refusal lasts": func(t *rapid.T) {
+				uid := pick(t, deleting)
+				if err := f.pools.Delete(f.ctx, uid, ""); err != nil && !errors.Is(err, instance.ErrNotFound) {
+					t.Fatalf("Delete = %v", err)
+				}
+				try(uid)
+				collect(t)
+				f.clock.Step(garbagecollection.RefusedAfter - time.Duration(rapid.IntRange(0, 1).Draw(t, "seconds short"))*time.Second)
+				collect(t)
+			},
+		})
+	})
+}

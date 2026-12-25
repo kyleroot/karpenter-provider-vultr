@@ -37,6 +37,8 @@ A pool whose status is still `pending` answers 403 "Cannot close Node Pool until
 
 Once, on 2026-12-22, a pool's instance never started and the pool stayed `pending`. Neither the pool nor its cluster could then be deleted through the API (the cluster answers 409 "Cannot close until all node pools are active"), which leaves it to Vultr support to remove. Karpenter cannot remove such a pool either, but it reports it: once a managed pool has been `pending` for half an hour, its NodeClaim gets a `NodePoolStuckPending` warning event, the controller's log names the pool, and the `karpenter_vultr_node_pool_oldest_pending_seconds` metric shows its age (see [Monitoring](monitoring.md)). Leave the pool's instance alone, since deleting it did not help, and ask Vultr support to remove the pool. Whether anything through the API clears such a pool is [not yet known](https://github.com/kyleroot/karpenter-provider-vultr/issues/18).
 
+VKE also refuses to delete a pool whose status is `active` while a node of it is not (seen on 2026-12-22, VKE v1.36.8 in `ewr`: 403 "Cannot close Node Pool until all nodes are active"). Karpenter keeps trying. Once VKE has refused for half an hour, the NodeClaim gets a `NodePoolDeletionRefused` warning event with VKE's last answer, the controller's log names the pool, and the `karpenter_vultr_node_pool_oldest_refused_deletion_seconds` metric shows how long it has lasted. A pool with no NodeClaim is only in the log and the metric. Whether such a refusal can last has not been observed; if it does, ask Vultr support.
+
 Deleting the VKE cluster removes its node pools, instances and VPC. The API refuses to delete a cluster while one of its pools is `pending`. Load balancers and block storage volumes that workloads created are separate Vultr resources and keep billing until deleted.
 
 ## Upgrading the cluster's Kubernetes version
@@ -81,6 +83,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 | Nodes with only system pods are replaced, not removed | VKE's own pods (for example `calico-typha`) have no node selector and can land on Karpenter's nodes. Karpenter must then move them before it can remove the node. |
 | "Cannot close Node Pool until it is active" in the debug log | Expected when a node is deleted minutes after it was created. Karpenter retries. |
 | A NodeClaim stays in deletion for a long time, and its pool is `pending` in Vultr | The pool's instance never started. After half an hour the NodeClaim carries a `NodePoolStuckPending` warning (`kubectl get events -A --field-selector reason=NodePoolStuckPending`). See [Cleaning up by hand](#cleaning-up-by-hand). |
+| A NodeClaim stays in deletion for a long time, and its pool is `active` in Vultr | VKE refuses to delete the pool. After half an hour the NodeClaim carries a `NodePoolDeletionRefused` warning with VKE's answer (`kubectl get events -A --field-selector reason=NodePoolDeletionRefused`). See [Cleaning up by hand](#cleaning-up-by-hand). If there is no such event, the node may still be draining. |
 
 ## Known limits
 
