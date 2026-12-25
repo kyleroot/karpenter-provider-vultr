@@ -675,6 +675,30 @@ class ImageExists(unittest.TestCase):
             self.assertIsNone(image.split(bad), bad)
 
 
+class ImageWorkflow(unittest.TestCase):
+    """up.sh runs the image the image workflow published for the commit, so
+    the two have to agree on when there is one and on what it is called."""
+    ROOT = HACK.parent
+    WORKFLOWS = ROOT / ".github/workflows"
+
+    def test_every_push_to_main_and_no_pull_request_is_published(self):
+        text = (self.WORKFLOWS / "image.yml").read_text()
+        triggers = text.split("\non:\n")[1].split("\npermissions:")[0]
+        self.assertIn("  push:\n    branches: [main]\n", triggers)
+        self.assertNotIn("pull_request", triggers)
+        self.assertNotIn("paths", triggers)
+
+    def test_the_tag_is_the_one_up_sh_looks_for(self):
+        text = (self.WORKFLOWS / "image.yml").read_text()
+        self.assertIn("type=sha,format=short\n", text)
+        self.assertIn("DOCKER_METADATA_SHORT_SHA_LENGTH: 7\n", text)
+        self.assertIn("sha-$(git -C \"$root\" rev-parse HEAD | cut -c1-7)", (HACK / "e2e/up.sh").read_text())
+
+    def test_no_other_workflow_may_write_packages(self):
+        writers = [p.name for p in self.WORKFLOWS.glob("*.y*ml") if "packages: write" in p.read_text()]
+        self.assertEqual(writers, ["image.yml"])
+
+
 class AlertsCheck(unittest.TestCase):
     RULES = "groups:\n  - name: example\n    rules:\n      - alert: One\n      - alert: Two\n"
 
