@@ -3,12 +3,13 @@ SETUP_ENVTEST := go run sigs.k8s.io/controller-runtime/tools/setup-envtest@relea
 ENVTEST_K8S_VERSION := 1.36.x
 HELM := go run helm.sh/helm/v3/cmd/helm@v3.19.0
 CHART := charts/karpenter-provider-vultr
+KIND := go run sigs.k8s.io/kind@v0.33.0
 CHAINSAW := go run github.com/kyverno/chainsaw@v0.2.15
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # Which live tests to run: all=true, smoke=true, or category=<name>.
 E2E_SELECTOR := all=true
 
-.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-lint docs docs-serve docs-check docs-check-links e2e e2e-lint
+.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-lint chart-test-images fake-vultr-image chart-test docs docs-serve docs-check docs-check-links e2e e2e-lint
 
 all: generate build test
 
@@ -53,6 +54,18 @@ chart-crds: ## Copy the CRDs (core's and the provider's) into the Helm chart
 chart-lint: ## Lint the Helm chart and render it once
 	$(HELM) lint $(CHART) --set vultr.clusterID=example --set vultr.apiKey.existingSecret=example
 	$(HELM) template karpenter $(CHART) --namespace karpenter --set vultr.clusterID=example --set vultr.apiKey.existingSecret=example > /dev/null
+
+chart-test-images: ## Build the images chart-test installs: the controller, and a fake Vultr API
+	docker build -t karpenter-provider-vultr:ci .
+	$(MAKE) fake-vultr-image
+
+fake-vultr-image:
+	@! go list -deps ./cmd/controller | grep -E 'pkg/fake|test/chart' || { echo "the controller depends on test code"; exit 1; }
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/fakevultr ./test/chart/fakevultr
+	docker build -t fake-vultr:ci -f test/chart/Dockerfile .
+
+chart-test: ## Install the chart on a throwaway local cluster (kind) against a fake Vultr API; needs the images
+	KIND="$(KIND)" HELM="$(HELM)" test/chart/run.sh
 
 verify: generate chart-crds vet chart-lint ## Fail if generated files are out of date
 	git diff --exit-code -- pkg/apis $(CHART)/crds

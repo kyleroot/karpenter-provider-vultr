@@ -13,6 +13,7 @@ A Vultr API key gives access to the whole account, not to one cluster. The proje
 
 - says so plainly in the user documentation ([Installation](../docs/installation.md), [Operations](../docs/operations.md));
 - takes the key from a Secret, and never logs it or puts it in an event or a status field;
+- sends the key only over HTTPS, and only to Vultr's API. A test can name another address (`VULTR_API_URL`), which must be `https` as well; there is no exception, and the controller logs it;
 - changes or deletes only node pools that carry its own `karpenter.ksroot.com/managed` label. This rule has state-machine property tests and is not relaxed.
 
 ## Known vulnerabilities

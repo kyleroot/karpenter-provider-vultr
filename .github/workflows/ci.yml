@@ -86,3 +86,28 @@ jobs:
           tags: karpenter-provider-vultr:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  chart:
+    # Runs the controller from the chart, on a cluster that exists only on the
+    # runner, against a fake Vultr API with a made-up key. It launches no node.
+    name: chart installs and runs (kind, fake Vultr API)
+    runs-on: ubuntu-latest
+    # The image job has just built the same image: this takes it from the cache.
+    needs: image
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-go
+        with:
+          cache-name: chart
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: karpenter-provider-vultr:ci
+          cache-from: type=gha
+      - run: make fake-vultr-image
+      - run: make chart-test
+        timeout-minutes: 12

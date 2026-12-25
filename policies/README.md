@@ -26,6 +26,7 @@ What this project holds itself to. Read the relevant one before changing the thi
 | `make verify` | Generated code and CRDs are current; vet; chart lint | Every change |
 | `make test` | Unit, property and integration tests | Every change, on each Kubernetes minor version VKE offers |
 | `make fuzz` | The input parsers | Every change |
+| `make chart-test` | The chart installs on a local cluster and the controller keeps running, against a fake Vultr API | Every change |
 | `make e2e-lint` | The live scenarios are well formed | Every change |
 | `make vuln` | Known vulnerabilities in code this project calls | Every change, and daily |
 | `make docs-check` | The site policies, as far as a machine can check them | Every change to the docs, the site or a policy |
