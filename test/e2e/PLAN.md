@@ -186,7 +186,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | The Vultr API client: paging, retries, rate limits, decoding | Unit and fuzz in `pkg/vultr` | O04 |
 | The plan catalogue: eligibility, prices, refresh | Properties in `pkg/providers/instancetype` and `pkg/controllers/catalogue` | O04 (plans offered and available) |
 | The node pool quota setting | Unit | O13 |
-| Metrics | Unit and properties in `pkg/metrics` and where they are recorded | O04, O06 |
+| Metrics and the example alert rules | Unit and properties in `pkg/metrics` and where they are recorded; `make alerts-check` for the rules | O04, O06 |
 | The chart: RBAC, two replicas, leader election, ServiceMonitor | `make chart-test` runs it on a local cluster against a fake Vultr API, without launching a node; the ServiceMonitor is only rendered | O05, O06, O26 |
 | The published examples, instructions and guides | Integration "Published manifests" and "Guides" | O26, O27 |
 | Each Kubernetes minor | CI runs the integration suite on each | O12 |
@@ -197,7 +197,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 
 Open checks that need no cluster and cost nothing, kept here so that they are not mistaken for live work:
 
-- Run the example alert rules in [Monitoring](../../docs/monitoring.md#example-alerts) through `promtool check rules` ([#35](https://github.com/kyleroot/karpenter-provider-vultr/issues/35)).
+- The example alert rules in [Monitoring](../../docs/monitoring.md#example-alerts) are checked and tested with `promtool` in CI on each push (`make alerts-check`).
 - The integration suite on every Kubernetes minor VKE offers runs in CI on each push.
 
 ## Keeping this file

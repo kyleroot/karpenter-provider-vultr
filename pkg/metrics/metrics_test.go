@@ -16,6 +16,7 @@ limitations under the License.
 package metrics_test
 
 import (
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -104,7 +105,8 @@ func TestSetNodePools(t *testing.T) {
 	})
 }
 
-// Every metric the provider registers carries its prefix and a help text.
+// Every metric the provider registers carries its prefix and a help text, and
+// the Monitoring page names those metrics and no others.
 func TestNamesAndHelp(t *testing.T) {
 	metrics.ObserveAPIRequest(metrics.OpGetCluster, 200, time.Millisecond)
 	metrics.APIRetries.WithLabelValues(metrics.OpGetCluster).Add(0)
@@ -113,6 +115,15 @@ func TestNamesAndHelp(t *testing.T) {
 	families, err := crmetrics.Registry.Gather()
 	if err != nil {
 		t.Fatal(err)
+	}
+	page, err := os.ReadFile("../../docs/monitoring.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A full name: one that ends in an underscore is a prefix in the text.
+	named := map[string]bool{}
+	for _, name := range regexp.MustCompile(`karpenter_vultr_[a-z_]*[a-z]`).FindAllString(string(page), -1) {
+		named[name] = true
 	}
 	found := 0
 	for _, family := range families {
@@ -123,8 +134,17 @@ func TestNamesAndHelp(t *testing.T) {
 		if family.GetHelp() == "" {
 			t.Errorf("%s has no help text", family.GetName())
 		}
+		if !named[family.GetName()] {
+			t.Errorf("%s is not on the Monitoring page", family.GetName())
+		}
+		delete(named, family.GetName())
 	}
 	if found != 11 {
 		t.Errorf("found %d karpenter_vultr_ metrics, want 11: update this test and the Monitoring page together", found)
+	}
+	// The page's tables and its example alerts, which promtool cannot check
+	// against the metrics that exist.
+	for name := range named {
+		t.Errorf("the Monitoring page names %s, which does not exist", name)
 	}
 }

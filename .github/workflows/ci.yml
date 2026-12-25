@@ -37,6 +37,16 @@ jobs:
           cache-name: verify
       - run: make verify
 
+  alerts:
+    name: example alert rules (promtool)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-go
+        with:
+          cache-name: alerts
+      - run: make alerts-check
+
   e2e-lint:
     name: live test scenarios are valid
     runs-on: ubuntu-latest

@@ -35,6 +35,7 @@ reboot = load("reboot_node", "e2e/reboot-node.py")
 orphan = load("orphan_pool", "e2e/orphan-pool.py")
 record = load("record", "e2e/record.py")
 image = load("image_exists", "e2e/image-exists.py")
+alerts = load("alerts_check", "alerts-check.py")
 
 
 class FakeVultr:
@@ -672,6 +673,36 @@ class ImageExists(unittest.TestCase):
     def test_only_a_full_ghcr_name_is_accepted(self):
         for bad in ("ghcr.io/owner/name", "docker.io/owner/name:tag", "ghcr.io/name", "", "ghcr.io/:tag"):
             self.assertIsNone(image.split(bad), bad)
+
+
+class AlertsCheck(unittest.TestCase):
+    RULES = "groups:\n  - name: example\n    rules:\n      - alert: One\n      - alert: Two\n"
+
+    @staticmethod
+    def page(*blocks):
+        return "# Page\n\n" + "\n".join(f"Text.\n\n```yaml\n{b}```\n" for b in blocks)
+
+    def test_the_rules_are_found_among_other_blocks(self):
+        self.assertEqual(alerts.rules(self.page("scrape_configs: []\n", self.RULES, "a: b\n")), self.RULES)
+
+    def test_a_page_with_no_rules_or_with_two_sets_is_refused(self):
+        for blocks in ([], ["a: b\n"], [self.RULES, self.RULES]):
+            with self.assertRaises(ValueError):
+                alerts.rules(self.page(*blocks))
+
+    def test_an_alert_without_a_test_is_named(self):
+        self.assertEqual(alerts.untested(self.RULES, "- alertname: One\n"), ["Two"])
+        self.assertEqual(alerts.untested(self.RULES, "- alertname: One\n  alertname: Two\n"), [])
+        self.assertEqual(alerts.untested(self.RULES, "- {alertname: One, eval_time: 1m}\n- {alertname: Two, eval_time: 1m}\n"), [])
+
+    def test_a_failure_of_promtool_fails_the_check(self):
+        for codes, want, calls in (([0, 0], 0, 2), ([1], 1, 1), ([0, 1], 1, 2)):
+            results = [mock.Mock(returncode=c) for c in codes]
+            with mock.patch.object(alerts.subprocess, "run", side_effect=results) as run, \
+                    mock.patch.dict(os.environ, {"PROMTOOL": "go run promtool"}):
+                self.assertEqual(alerts.main(), want)
+            self.assertEqual(run.call_count, calls)
+            self.assertEqual(run.call_args_list[0].args[0][:5], ["go", "run", "promtool", "check", "rules"])
 
 
 if __name__ == "__main__":
