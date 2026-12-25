@@ -7,7 +7,7 @@ weight: 6
 
 The controller serves [Prometheus](https://prometheus.io) metrics on port 8080 at `/metrics` (the chart's `controller.metrics.port`). Most of them are Karpenter core's and are described in [Karpenter's metrics reference](https://karpenter.sh/docs/reference/metrics/). This page covers how to collect them, and the metrics this provider adds.
 
-**Status (2026-12-23):** the provider's metrics are new and are covered by unit and property tests. They have not yet been collected from a controller on a real cluster, and the ServiceMonitor has not yet been tested with a Prometheus Operator. The alert rules below are a starting point and have not been run.
+**Status (2026-12-23):** the provider's metrics are new and are covered by unit and property tests. They have not yet been collected from a controller on a real cluster, and the ServiceMonitor has not yet been tested with a Prometheus Operator. The alert rules below are a starting point: since 2026-12-25 they are checked and tested with `promtool` against made-up series, and they have not yet run in a Prometheus server that watches a real controller.
 
 ## Collecting
 
@@ -99,20 +99,20 @@ groups:
   - name: karpenter-provider-vultr
     rules:
       - alert: VultrAPIFailing
-        expr: sum(rate(karpenter_vultr_api_requests_total{status=~"5..|error"}[10m])) > 0
-        for: 15m
+        expr: sum(rate(karpenter_vultr_api_requests_total{status=~"5..|error"}[20m])) > 0
+        for: 30m
         annotations:
-          summary: Requests to the Vultr API have been failing for 15 minutes.
+          summary: Requests to the Vultr API have been failing for half an hour.
       - alert: VultrAPIUnauthorized
-        expr: sum(rate(karpenter_vultr_api_requests_total{status="401"}[10m])) > 0
+        expr: sum(rate(karpenter_vultr_api_requests_total{status="401"}[20m])) > 0
         for: 5m
         annotations:
           summary: The Vultr API is refusing the key, or the key's access list does not include the controller's address.
       - alert: VultrAPIRateLimited
-        expr: sum(rate(karpenter_vultr_api_requests_total{status="429"}[10m])) > 0
-        for: 15m
+        expr: sum(rate(karpenter_vultr_api_requests_total{status="429"}[20m])) > 0
+        for: 30m
         annotations:
-          summary: The Vultr API has been rate limiting the controller for 15 minutes.
+          summary: The Vultr API has been rate limiting the controller for half an hour.
       - alert: VultrNodePoolStuckPending
         expr: max(karpenter_vultr_node_pool_oldest_pending_seconds) > 1800
         annotations:
@@ -122,6 +122,10 @@ groups:
         annotations:
           summary: The plan catalogue has not been refreshed for three hours; prices and plans may be out of date.
 ```
+
+The 20 minutes over which the first three rules look back are deliberate. When calls keep failing, the controller tries less and less often, in the end about every 17 minutes (1,000 seconds). A shorter look-back finds no errors between two attempts, and the alert would stop firing in the middle of an outage. The first and third rules wait half an hour, longer than they look back, so that a short run of errors does not set them off.
+
+None of these alerts fires when the controller is not running or its metrics are not collected. Watch for that separately, for example with the `up` series of the scrape job.
 
 The half hour in `VultrNodePoolStuckPending` is a guess from one case: on 2026-12-22 a pool of plan `vc2-2c-2gb` was active within a minute of being created, and another of the same plan stayed pending for 25 minutes and never became active. The provider's own warning event uses the same half hour. A pool in that state cannot be removed by Karpenter: see [Operations](operations.md#cleaning-up-by-hand).
 

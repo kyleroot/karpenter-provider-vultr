@@ -6,10 +6,12 @@ CHART := charts/karpenter-provider-vultr
 KIND := go run sigs.k8s.io/kind@v0.33.0
 CHAINSAW := go run github.com/kyverno/chainsaw@v0.2.15
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
+# Prometheus 3.17.0: its Go module numbers releases 0.<major><minor>.<patch>.
+PROMTOOL := go run github.com/prometheus/prometheus/cmd/promtool@v0.317.0
 # Which live tests to run: all=true, smoke=true, or category=<name>.
 E2E_SELECTOR := all=true
 
-.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-lint chart-test-images fake-vultr-image chart-test docs docs-serve docs-check docs-check-links e2e e2e-lint
+.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-lint chart-test-images fake-vultr-image chart-test docs docs-serve docs-check docs-check-links alerts-check e2e e2e-lint
 
 all: generate build test
 
@@ -78,6 +80,9 @@ docs-check: ## Check the documentation site against policies/site
 
 docs-check-links: ## The same, and request every external link (needs the network)
 	hack/docs-check.py --links
+
+alerts-check: ## Check and test the example alert rules in docs/monitoring.md with promtool
+	PROMTOOL="$(PROMTOOL)" hack/alerts-check.py
 
 docs-serve: ## Preview the documentation site at http://localhost:1313
 	cd website && hugo server

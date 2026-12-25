@@ -17,6 +17,7 @@ Requires Go 1.26.12 or later. Go downloads the right toolchain on first build. T
 | `make fuzz` | Fuzzes all input parsers (`FUZZTIME ?= 10s` per target) |
 | `make chart-lint` | Lints and renders the Helm chart |
 | `make chart-test` | Installs the Helm chart on a throwaway local cluster and checks that the controller runs; see [The chart on a local cluster](#the-chart-on-a-local-cluster). Needs Docker, `kubectl` and OpenSSL, and `make chart-test-images` first. |
+| `make alerts-check` | Checks the example alert rules in [Monitoring](monitoring.md#example-alerts) with `promtool`, and tests when each one fires. Needs Python 3. |
 | `make e2e-lint` | Checks the live test scenario files, without a cluster |
 | `make docs`, `make docs-serve` | Builds or previews this documentation site with [Hugo](https://gohugo.io). The layout and stylesheet are in `website/`. |
 | `make docs-check` | Checks the site against [its policies](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/README.md): links, structure, contrast, no scripts. `make docs-check-links` also requests every external link. |
@@ -35,13 +36,14 @@ No test below the last row needs a Vultr account or costs anything.
 | Fuzzing | `pkg/vultr`, `pkg/providers/instance`, `pkg/providers/instancetype`, `pkg/controllers/nodeclass`, `pkg/operator/options` | External and user-supplied inputs: Vultr JSON decoders, `Retry-After` headers, API error matching, provider IDs, kubelet eviction strings, `userData` validation, and environment variables |
 | Integration | `test/integration` | Karpenter's real scheduler, registration, consolidation, drift, expiry, disruption budgets and garbage collection, with this provider, and a controller restart in the middle of a launch, against a local Kubernetes API server and the fake Vultr API. It also applies the manifests in the [guides](guides/_index.md) and runs the scheduler over them. CI runs it on every Kubernetes minor VKE offers. |
 | Chart | `test/chart` | The Helm chart, installed on a local cluster beside a fake Vultr API: the controller starts and keeps running with the chart's permissions. No node is launched. |
+| Alert rules | `test/alerts` | The example alert rules, taken from the [Monitoring](monitoring.md#example-alerts) page: `promtool` checks them and plays made-up series to them, such as a long outage and a short run of errors. |
 | Live | `test/e2e`, `hack/test-cluster` | Twenty-two scenarios run with [Chainsaw](https://kyverno.github.io/chainsaw/) against a real VKE cluster: scale up and down, scheduling, storage, consolidation, drift, and lifecycle. First run on 2026-12-22 with the controller on a workstation, not yet with the chart installed; nine of the thirteen scenarios run passed and the rest were corrected afterwards. Eight more were added on 2026-12-23 and have not yet been run. [The live test plan](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/PLAN.md) lists every scenario with its last result, and the observations made by hand. |
 
 **Every new feature lands with property tests**, not only examples. When a property fails, rapid prints the smallest sequence that breaks it.
 
 ### Continuous integration
 
-Every push and pull request runs, side by side: formatting and the build; `make verify`; `make e2e-lint`; `make test` against each Kubernetes minor version VKE offers; `make fuzz`; an image build; and `make chart-test`. A separate workflow runs `make vuln` on every change and once a day. [Dependabot](https://docs.github.com/en/code-security/dependabot) proposes updates to Go modules, GitHub Actions and the image base each week; it leaves the Kubernetes libraries on the minor version Karpenter core builds against. The live suite runs only when started by hand, since it spends money.
+Every push and pull request runs, side by side: formatting and the build; `make verify`; `make alerts-check`; `make e2e-lint`; `make test` against each Kubernetes minor version VKE offers; `make fuzz`; an image build; and `make chart-test`. A separate workflow runs `make vuln` on every change and once a day. [Dependabot](https://docs.github.com/en/code-security/dependabot) proposes updates to Go modules, GitHub Actions and the image base each week; it leaves the Kubernetes libraries on the minor version Karpenter core builds against. The live suite runs only when started by hand, since it spends money.
 
 ### Testing requirements
 
