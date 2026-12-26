@@ -57,6 +57,10 @@ func GenPlan() *rapid.Generator[vultr.Plan] {
 			p.GPUType = "NVIDIA_L40S"
 			p.GPUCount = rapid.IntRange(1, 8).Draw(t, "gpu count")
 		}
+		// These plans come with a brand and nothing else about the GPU.
+		if p.Type == "vdm" {
+			p.GPUBrand = rapid.SampledFrom([]string{"NVIDIA", "AMD"}).Draw(t, "gpu brand")
+		}
 		return p
 	})
 }

@@ -30,11 +30,12 @@ The chart comes first, because it has never been installed on a cluster and ever
 | 4 | `make e2e 2>&1 \| tee <state dir>/suite.log` (S01 to S22) | S01 to S22, O01 to O04, O07, O10, O11, O17, O18, O20, O21 | The whole suite, three scenarios at a time. The log holds the answers that scenarios print |
 | 5 | Save the results: the metrics again and their `report`, `record.py report`, and the controller's log (`kubectl -n karpenter logs deploy/karpenter`). Then O19 | O04, O19 | Nothing after this can lose them |
 | 6 | O26 with `examples/default.yaml`, and delete what it made. Then O24, O23 and O25, in that order, with `nodepool.yaml` and `workload.yaml` of `baseline-scale-up-down`; O06 if agreed | | Each needs a node for some minutes, and one node serves the last three. O23 needs a NodePool with a taint, which the example has not |
+| 6a | Only if agreed for this run: S23, with `hack/e2e/gpu.sh` | S23, O15 | One GPU node, half an hour to three quarters. See [run A](#a-one-gpu-node). Before step 7, which may leave a pool stuck |
 | 7 | O09 and O22 together, then O08 | | Half an hour each. O22 and O08 break a node on purpose, and what that does to its pool is not known |
 | 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03 | Always, and also after a failure |
 | 9 | Write the results into this file, the README's status line and the design notes | | |
 
-If time or money runs short, leave out step 7 first, then step 6. O12 to O16 and O27 are not part of this run.
+If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 and O28 are not part of this run; most have [a run of their own](#further-runs).
 
 **How long:** about an hour to an hour and a half for step 4, half an hour for step 6, an hour for step 7, and half an hour for steps 1, 3 and 8 together. These are estimates from the three and a half to four minutes a node took to register on 2026-12-22; no full run has been timed.
 
@@ -78,8 +79,9 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S20 | `storage-volume-survives-replacement` | not yet run | New 2026-12-23. Deletes the NodeClaim under a pod with a volume and reads the volume on the new node. Whether VKE's volumes move between nodes at all has not been observed: see O07. |
 | S21 | `scheduling-tight-fit` | not yet run | New 2026-12-23. A 1600m pod on a NodePool of `vc2` plans; fails if a second node is launched for it. Answers O18. |
 | S22 | `lifecycle-expiry` | not yet run | New 2026-12-23. `expireAfter: 10m`; takes about a quarter of an hour. |
+| S23 | `gpu-scale-up-down` | not yet run | New 2026-12-25. **Not part of `make e2e`**: only `hack/e2e/gpu.sh` runs it, see [run A](#a-one-gpu-node). Its manifests go through Karpenter's scheduler in the integration suite. |
 
-The nine that passed ran against a build from before several later changes (the wording fix for "pool not active", the taint repair, stuck-pool reporting, the metrics, the extra labels). One clean run of all twenty-two on one commit is wanted before a release.
+The nine that passed ran against a build from before several later changes (the wording fix for "pool not active", the taint repair, stuck-pool reporting, the metrics, the extra labels). One clean run of S01 to S22 on one commit is wanted before a release.
 
 ## Observations
 
@@ -110,7 +112,7 @@ The suite's nodes are gone when it ends, so these are read from what was saved w
 | O09 | Does VKE's own cluster autoscaler leave pools with `auto_scaler=false` alone in every case? | With pending pods that no NodePool accepts, watch for thirty minutes that no pool's `node_quantity` changes: `hack/e2e/pools.py --list`, and the Vultr console for the system pool. | None beyond the cluster | Not yet observed ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
 | O10 | VKE's system pods without node selectors (`calico-typha`, `snapshot-controller`, `irsa-webhook`) land on Karpenter's nodes and turn "remove an empty node" into "replace it". How often, and is a mitigation worth documenting? | `hack/e2e/record.py report` lists the pods VKE runs on Karpenter's nodes, other than those of DaemonSets. Compare with S08's nodes. | None | Seen on 2026-11-30, not measured ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
 | O11 | How long do nodes of different plan families take to become Ready? On 2026-11-30: 2m37s (`vhf-1c-2gb`), 3m53s (`vc2-1c-2gb`), 7m16s (`vhp-2c-4gb-amd`), three samples on a cluster minutes old. | `hack/e2e/record.py report` gives each NodeClaim's plan and its time to register and to be Ready; O04 has the wait for the pool's node. S15 adds a `vhf` sample and S02 a `vhp` one. | None | Three samples ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
-| O12 | Does the suite pass on each Kubernetes minor VKE offers? | Repeat step 2 with `E2E_KUBERNETES=v1.35` and `v1.37`. | A whole run for each minor | v1.36 only ([#9](https://github.com/kyleroot/karpenter-provider-vultr/issues/9)) |
+| O12 | Does the suite pass on each Kubernetes minor VKE offers? | [Run C](#c-the-other-kubernetes-versions). | About an hour and a quarter for each minor | v1.36 only ([#9](https://github.com/kyleroot/karpenter-provider-vultr/issues/9)) |
 | O20 | Does `userData` run on a node's first boot? No test at any layer shows it; the lower layers only check that it is sent, base64-encoded. | S18. If its pod never starts, look on the node for `/etc/karpenter-e2e-marker` and at `/var/log/cloud-init.log` before the scenario: how VKE treats a pool's user data on its own node image has not been observed. | With S18 | Never checked ([#16](https://github.com/kyleroot/karpenter-provider-vultr/issues/16)) |
 | O21 | Is a managed pool with no NodeClaim collected on a real cluster? | S19. | With S19 | Never checked live; covered by properties |
 | O22 | When a node's instance is destroyed in Vultr behind VKE's back, does VKE give the pool a new node, and does Karpenter retire the NodeClaim? The fake API and an integration spec assume both. | `DELETE /v2/instances/{id}` for a Karpenter node whose pool is `active`; watch `hack/e2e/pools.py --list`, the NodeClaim and the Node for thirty minutes. Tried once on 2026-12-22, on a pool that was stuck pending: the pool stayed, with no node. Not yet tried on an active pool. | One node for half an hour | Not yet observed |
@@ -125,11 +127,13 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 
 | Id | Question | Why it waits |
 |---|---|---|
-| O13 | The largest number of node pools a cluster accepts, and the error when it is passed. Sixty were accepted on 2026-11-30. | Needs well over sixty nodes at once ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
-| O14 | The account's instance limit and its error body. | Would have to exhaust the account's limit ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
-| O15 | What VKE sets for `vke.vultr.com/gpu` on a GPU plan, and whether GPU plans work as VKE workers at all. | GPU plans are far dearer by the hour, and are off by default ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19), [#16](https://github.com/kyleroot/karpenter-provider-vultr/issues/16)) |
-| O16 | A VKE cluster upgrade with Karpenter's nodes in place. | Its own run, with its own plan ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
+| O13 | The largest number of node pools a cluster accepts, and the error when it is passed. Sixty were accepted on 2026-11-30. | [Run D](#d-the-limits): needs well over sixty nodes at once ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
+| O14 | The account's instance limit and its error body. | [Run D](#d-the-limits): has to exhaust the account's limit ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
+| O15 | What VKE sets for `vke.vultr.com/gpu` on a GPU plan, whether `nvidia.com/gpu` appears without installing anything, and whether GPU plans work as VKE workers at all. | [Run A](#a-one-gpu-node), step "record what VKE gives a GPU node" of S23. GPU plans are dearer by the hour, and are off by default ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19), [#16](https://github.com/kyleroot/karpenter-provider-vultr/issues/16)) |
+| O16 | A VKE cluster upgrade with Karpenter's nodes in place. | Needs a plan of its own; could follow the v1.35 cluster of [run C](#c-the-other-kubernetes-versions) ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
 | O27 | Do the [guides](../../docs/guides/_index.md) work as written? Apply each one's manifests in turn and do what the page says; take the "not yet tested live" line off a guide that held. | A few nodes for an hour or so, on top of the suite ([#36](https://github.com/kyleroot/karpenter-provider-vultr/issues/36)) |
+
+| O28 | Does a node of every plan match what the provider predicts for it? | [Run B](#b-every-plan) ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15), [#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)) |
 
 ### What a run cannot produce at will
 
@@ -139,6 +143,95 @@ These depend on Vultr's state and cannot be brought about by a test. A run notes
 - A pool that never becomes active, and its `NodePoolStuckPending` event ([#18](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)). Covered by a state-machine property.
 - An `active` pool that VKE keeps refusing to delete, and its `NodePoolDeletionRefused` event ([#18](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)). The refusal was seen on 2026-12-22; whether it can last is not known. Covered by a state-machine property and an integration spec.
 - Rate limiting (429) and server errors from the Vultr API. Covered by unit tests; O04 shows whether any occurred.
+
+## Further runs
+
+Proposed on 2026-12-25, none agreed to and none yet run. Each needs the owner's agreement of its own, and [Before the run](#before-the-run) holds for each. One cluster at a time, torn down before the next.
+
+**Order:** the run above on v1.36, with A at its end; then C, B and D. Each is worth less if the one before it failed, and D comes last because it fills the account.
+
+| Run | What | Extra time | Expected | If something goes wrong |
+|---|---|---|---|---|
+| A | One GPU node | 30 to 45 minutes | $0.51 | $0.94 if it passes an hour; $11.30 if the node cannot be deleted for a day |
+| C | v1.35 and v1.37 | 2.5 hours | $0.80 | $7 for a cluster left up for a day |
+| B | 27 plans, one of each family and size up to $1 an hour | 2.5 hours | $6.50 | $13 if every node passes an hour; $24 for the dearest node left up for a day |
+| D | The limits, with at most 120 nodes | 2 hours | $3.40 | $40 for 120 nodes left up for a day |
+
+The arithmetic is in each section. Prices are those of `GET /v2/plans` on 2026-12-25. Every started hour is counted as a whole one, which is an assumption: the pages of Vultr's documentation read that day say that a destroyed instance costs nothing and a stopped one costs the same as a running one, and do not say how part of an hour is billed. The system node is $0.027 an hour. Times are estimates from the four to seven minutes a node took to register.
+
+### A: one GPU node
+
+`hack/e2e/gpu.sh` on a cluster that `up.sh` made, with `E2E_GPU_MAX_COST=1`. It stops before launching anything if the plan is out of stock or two hours of it cost more than that; it turns the GPU families on in the controller only for the test; and whatever happens it removes the node, and says so loudly if a GPU pool is left. S23 starts without a GPU node, and checks that an ordinary pod does not cause one; that a pod asking for `nvidia.com/gpu` gets one, runs there and sees the GPU; that Karpenter's estimate of the node holds; and that the node goes with the pod.
+
+- **Plan:** `vcg-a16-6c-60g-16vram`, one NVIDIA A16 GPU, $0.471 an hour: the cheapest GPU plan. On 2026-12-25 it was in stock in nine regions, `ewr` among them; a few minutes earlier `ewr` had none. No L40S, A100, H100, B200 or AMD plan was in stock in any region. If it is gone when the run comes, `hack/e2e/survey.py --plans vcg-a16-6c-60g-16vram --regions` says where it is, and the choice is to skip A or to make the whole cluster there (`E2E_REGION`). A second cluster only for A would add about 25 minutes and $0.05.
+- **Cost:** 1 × $0.471 + about $0.04 for the ordinary and the system node = $0.51. A day: 24 × $0.471 = $11.30.
+- **Not known:** whether VKE accepts the plan for a node pool; whether the account may use it (nothing in the API says; the Console's node pool form shows what it offers); and whether `nvidia.com/gpu` appears by itself. VKE's changelog says of v1.28.9 (2024-05-14) that it uses the "GPU Operator for Nvidia package management", but not whether the user installs it. S23 waits ten minutes and prints what it finds. If the resource does not appear, S23 fails there, removes the node, and the answer is recorded; trying again with NVIDIA's operator installed is a second launch.
+- **Not covered:** more than one GPU, other models, AMD, sharing a GPU, and a cluster upgrade with GPU nodes. Selecting a node by plan or family is covered offline.
+
+### B: every plan
+
+Launch each plan once and compare the node with the provider's prediction: labels, CPU, memory, disk, GPUs, allocatable, time to Ready. `hack/e2e/survey.py` lists the plans and the cost of any choice, and creates nothing. **The part that launches is not written**: what it has to do depends on the choice below.
+
+On 2026-12-25 Vultr lists 158 plans, of which:
+
+| Family | Listed | The provider can offer | In stock somewhere | An hour of each in stock | Note |
+|---|---|---|---|---|---|
+| vc2 | 12 | 8 | 8 | $1.76 | The other 4 have less than 2 GB, too little for VKE |
+| vhf | 10 | 9 | 9 | $1.52 | The same, 1 plan |
+| vhp | 16 | 14 | 14 | $1.14 | The same, 2 plans |
+| voc | 51 | 51 | 51 | $45.10 | Up to $5.26 an hour each |
+| **Together** | 89 | **82** | **82** | **$49.52** | All 82 were in stock at once in `waw`, `mad` and `bom` |
+| `vdm`, `vcg` (GPU) | 15 | 14, if allowed | 3 | $3.12 | All three in `lhr`. The other 11 cost $1.67 to $67.92 an hour; one of the 15 cannot be deployed on demand |
+| vx1 | 54 | 0 | not checked | | Boot from block storage, which the provider does not offer. Whether VKE takes them is not documented |
+
+Vultr's API does not say which plans VKE takes. Its documentation names regular, high frequency, high performance and optimized plans for node pools, and at least 2 GB of memory; it is silent on GPU, `vx1` and bare metal plans. The bare metal list is a separate one, which the provider does not read.
+
+| Scope | Plans | Nodes' cost | Time, three at a time | Would miss |
+|---|---|---|---|---|
+| **One of each family and vCPU count, up to $1 an hour (recommended)** | 27 | $6.38 | 1 h 50 | Plans that differ only in memory or disk, and `voc` above $1 an hour. The predictions are formulas in vCPU, memory and disk, so a wrong one shows on any size step |
+| Every plan up to $1 an hour | 66 | $16.95 | 4 h 25 | The 16 largest `voc` plans |
+| Every ordinary plan | 82 | $49.52 | 5 h 30 | GPU plans |
+| The three GPU plans in stock, in `lhr` | 3 | $3.12 | 15 minutes | The 11 out of stock; needs A to have passed |
+
+Time is 12 minutes a plan, divided by three. Expected cost is the nodes plus three hours of the system node: $6.38 + $0.08. Worst: every node in its second hour, 2 × $6.38 = $12.76; the dearest of the 27 for a day, 24 × $0.986 = $24. For every ordinary plan that is $99, and 24 × $5.26 = $126.
+
+What the part that launches has to do: take the plan list or price limit from the operator and launch nothing without one; read prices and stock again before each launch and stop at a total the operator gave; run at most three at a time, in one region; give each node 20 minutes; write one result for each plan to a file as it ends, and skip plans that have one when started again; record a plan out of stock as not tested; and end with `hack/e2e/pools.py --list` showing no managed pool. It is a run of its own, not part of [#20](https://github.com/kyleroot/karpenter-provider-vultr/issues/20): the suite's question is whether the provider works, and this one's is whether a table is right.
+
+### C: the other Kubernetes versions
+
+VKE offered v1.35.12, v1.36.8 and v1.37.4 on 2026-12-25: the minors the integration suite runs on, and all within the 1.31 to 1.37 that Karpenter 1.15 supports. The full suite stays on v1.36. For each of the other two:
+
+```sh
+E2E_KUBERNETES=v1.35 hack/e2e/up.sh
+make e2e E2E_SELECTOR=versions=true
+hack/e2e/down.sh
+```
+
+`versions=true` selects S01, S03, S07, S15, S17, S18 and S21: a node joining and leaving, taints, a volume, VKE's labels, a reboot, `userData`, and the kubelet's reservations. Those meet the node image, the kubelet, the CSI driver and the chart's permissions, which can differ by version. Consolidation, drift, expiry and limits are Karpenter's own logic against the Kubernetes API, and the integration suite runs them on each minor on every push. The full suite on both would take about two hours more, for perhaps $2.
+
+**Cost:** for each version, two hours of the system node (2 × $0.027) and about ten small nodes for a started hour each (10 × $0.033 at most) = $0.39. A cluster with ten nodes left for a day: 24 × ($0.027 + 10 × $0.027) = $7.
+
+An upgrade (O16, [#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) could follow on the v1.35 cluster once its scenarios have passed: it needs a cluster on an older version with some nodes, which is what is there. It would save one bring-up. It is not part of C, and has no plan yet.
+
+### D: the limits
+
+Only after the run above has passed, with nothing else on the account. What Vultr answers at a limit has never been seen, so the first aim is to record the answers (O13, O14), and the second to see that nothing runs away.
+
+| Limit | Value | How to reach it |
+|---|---|---|
+| Instances in the account | In the Console under Billing, Limits. Not in the API | Pools of `vc2-1c-2gb`, $0.014 an hour, one at a time, until one is refused |
+| Monthly cost of the account's instances | The same page | The same ramp may meet it first. Cheaper, if the Console shows that less is left than a plan costs in a month: ask for that one plan. If it is not refused after all, it costs an hour of the plan |
+| Node pools in a cluster | Not documented; above 60 (2026-11-30) | The same ramp, if the account allows more than that |
+| Nodes in a pool | Not documented | Does not apply: the provider's pools have one node, always |
+| Requests to the API | Not documented as a number | Not to be provoked. The client keeps to its own limit and waits on a 429; unit tests cover it |
+
+**How:** one NodePool that allows only `vc2-1c-2gb`, so that a refusal cannot send Karpenter to dearer plans, with a CPU limit equal to the most nodes the run may have (at most 120); one Deployment whose pods refuse to share a node, scaled up by ten at a time. At the first refusal, save the controller's log, which holds Vultr's answer, and leave it for fifteen minutes. Then remove ten pods.
+
+**Right behaviour:** the NodeClaims that were refused say so; the number of requests stays low; no pool is left without a NodeClaim; nodes already there are untouched; and when there is room again, waiting pods get nodes. From the code: a refusal the provider does not know sets `NodePoolCreationFailed` on the NodeClaim, Karpenter tries again with growing pauses, and after five minutes gives the NodeClaim up and makes another while the pod still waits. A property covers the provider's part, for any answer. Two things may need changing once the answers are known: the NodeClaim does not say what Vultr answered, only the log does; and if a limit is answered with 422 "Invalid NodePool plan", the provider would take the plan for sold out.
+
+**Risks:** while it lasts nothing else can be created on the account; removing needs no room, so teardown is not blocked. A pool can only be deleted once it is active, so with many nodes `down.sh` needs longer: set `E2E_DRAIN_LIMIT=2700`.
+
+**Cost:** 120 × $0.014 = $1.68 an hour, two hours $3.36, and the system node $0.05. A day: 24 × $1.68 = $40. If the account's own limit is lower, less.
 
 ## Bring-up and teardown
 
@@ -163,8 +256,9 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | NodePool requirements and node selectors on the provider's labels | Integration "Provisioning" | S02 |
 | Taints from the NodePool; startup taints | Unit; integration "Registration on VKE" | S03 |
 | Registration, and VKE putting pool taints back | `pkg/controllers/node`; integration "Registration on VKE" | S01, S17, O03, O23 |
-| Labels VKE sets, and DaemonSet sizing | Properties in `pkg/providers/instancetype`; integration "Limits, daemons and storage" | S15, S16, S21, O02, O18; **gap:** GPU plans (O15) |
-| Allocatable estimates and the `kubelet` field | Properties in `pkg/providers/instancetype`, with values measured on 2026-11-30 | O17 |
+| Labels VKE sets, and DaemonSet sizing | Properties in `pkg/providers/instancetype`; integration "Limits, daemons and storage" | S15, S16, S21, O02, O18; O15; GPU plans S23 |
+| Allocatable estimates and the `kubelet` field | Properties in `pkg/providers/instancetype`, with values measured on 2026-11-30 | O17, O28 |
+| GPU plans: how many GPUs, launched only for pods that ask | Unit, property and fuzz in `pkg/vultr`; integration "GPU plans", with S23's manifests | S23, O15 |
 | Ephemeral storage | Integration | S05 |
 | The capacity-type warning | `pkg/controllers/nodepool` | S06 |
 | Block storage volumes | None: this is the CSI driver's | S07, S20, O07 |
@@ -188,6 +282,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | The Vultr API client: paging, retries, rate limits, decoding | Unit and fuzz in `pkg/vultr` | O04 |
 | The plan catalogue: eligibility, prices, refresh | Properties in `pkg/providers/instancetype` and `pkg/controllers/catalogue` | O04 (plans offered and available) |
 | The node pool quota setting | Unit | O13 |
+| A launch that Vultr refuses for a reason the provider does not know, such as a limit | Property in `pkg/cloudprovider` | O13, O14 |
 | Metrics and the example alert rules | Unit and properties in `pkg/metrics` and where they are recorded; `make alerts-check` for the rules | O04, O06 |
 | The chart: RBAC, two replicas, leader election, ServiceMonitor | `make chart-test` runs it on a local cluster against a fake Vultr API, without launching a node; the ServiceMonitor is only rendered | O05, O06, O26 |
 | The published examples, instructions and guides | Integration "Published manifests" and "Guides" | O26, O27 |

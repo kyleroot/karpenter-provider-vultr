@@ -4,6 +4,7 @@ metadata:
   name: baseline-scale-up-down
   labels:
     all: "true"
+    versions: "true"
     category: baseline
     smoke: "true"
 spec:

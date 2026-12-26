@@ -92,7 +92,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 - No public image or release.
 - One region per cluster, no zones, on-demand only, x86 only.
 - No node auto-repair and no in-place reboot.
-- GPU plans are off by default and untested.
+- GPU plans are off by default and not yet tested on VKE. See [Resources](resources.md#gpu-plans).
 - The kubelet cannot be configured; `spec.kubelet` only informs Karpenter's estimates.
 - The largest number of node pools a VKE cluster accepts is not known. Sixty were accepted in testing.
 - The Vultr API key is account-wide. Anyone who can read the Secret can act on the whole account.

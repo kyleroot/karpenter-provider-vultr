@@ -1,0 +1,11 @@
+# What Karpenter expects of the node, before it has seen it.
+apiVersion: karpenter.sh/v1
+kind: NodeClaim
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-gpu
+    node.kubernetes.io/instance-type: vcg-a16-6c-60g-16vram
+status:
+  capacity:
+    cpu: "6"
+    nvidia.com/gpu: "1"

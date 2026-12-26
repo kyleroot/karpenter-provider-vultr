@@ -4,6 +4,7 @@ metadata:
   name: scheduling-tight-fit
   labels:
     all: "true"
+    versions: "true"
     category: scheduling
 spec:
   description: "A pod that leaves little room on a 2-vCPU plan runs on the first node Karpenter launches for it: Karpenter's sizing counts the DaemonSets VKE runs on every node."

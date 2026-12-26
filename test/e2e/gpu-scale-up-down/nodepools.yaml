@@ -1,0 +1,64 @@
+# Two NodePools side by side, as in a cluster that only sometimes needs a GPU.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: e2e-gpu
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.ksroot.com
+        kind: VultrNodeClass
+        name: e2e
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        # The only plan this test may launch: one A16 GPU, the cheapest GPU
+        # plan Vultr lists. hack/e2e/gpu.sh reads its price before the run.
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["vcg-a16-6c-60g-16vram"]
+      expireAfter: Never
+      # Not the suite's own test taint: NVIDIA's DaemonSets, which make the
+      # GPU usable, tolerate this one only.
+      taints:
+        - key: nvidia.com/gpu
+          value: "true"
+          effect: NoSchedule
+  # One node.
+  limits:
+    cpu: "6"
+    nvidia.com/gpu: "1"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 30s
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: e2e-gpu-ordinary
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.ksroot.com
+        kind: VultrNodeClass
+        name: e2e
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: karpenter.ksroot.com/instance-family
+          operator: In
+          values: ["vc2"]
+      expireAfter: Never
+      taints:
+        - key: e2e.karpenter.ksroot.com/test
+          value: "true"
+          effect: NoSchedule
+  limits:
+    cpu: "4"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 30s

@@ -4,6 +4,7 @@ metadata:
   name: scheduling-vke-labels
   labels:
     all: "true"
+    versions: "true"
     category: scheduling
 spec:
   description: "A pod that selects on the labels VKE sets itself gets a node, and the node carries them with the values the provider declares, on a plan family other than vc2."

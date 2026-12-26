@@ -4,6 +4,7 @@ metadata:
   name: storage-block-volume
   labels:
     all: "true"
+    versions: "true"
     category: storage
 spec:
   description: "A pod with a Vultr block storage volume runs on a node Karpenter launched. The volume is deleted with the test."

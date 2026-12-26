@@ -8,6 +8,7 @@
 # Optional: E2E_STATE_DIR       where Terraform state and the kubeconfig go
 #                               (default ~/.local/state/karpenter-e2e)
 #           E2E_LABEL           cluster name (default karpenter-test-e2e)
+#           E2E_REGION          Vultr region (default ewr)
 #           E2E_IMAGE_TAG       controller image tag (default sha-<commit>, the
 #                               tag the image workflow gives the checked-out
 #                               commit)
@@ -38,7 +39,7 @@ mkdir -p "$state" && chmod 700 "$state"
 "$root/hack/e2e/image-exists.py" "ghcr.io/kyleroot/karpenter-provider-vultr:$tag"
 
 tf=(terraform -chdir="$root/hack/test-cluster")
-vars=(-state="$state/terraform.tfstate" -var "label=$label" -var "kubeconfig_path=$state/kubeconfig")
+vars=(-state="$state/terraform.tfstate" -var "label=$label" -var "region=${E2E_REGION:-ewr}" -var "kubeconfig_path=$state/kubeconfig")
 # Vultr retires VKE versions every few weeks; ask what is offered now.
 version=$("$root/hack/vke-version.py" "${E2E_KUBERNETES:-v1.36}")
 echo "creating cluster $label on VKE $version"

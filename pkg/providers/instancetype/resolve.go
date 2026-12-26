@@ -62,15 +62,14 @@ const (
 	storageRatio = 0.97
 
 	localStorage = "local_storage"
-	gpuPlanType  = "vcg"
 
 	// ResourceNvidiaGPU is the extended resource name for NVIDIA GPUs.
 	ResourceNvidiaGPU corev1.ResourceName = "nvidia.com/gpu"
 )
 
 // DefaultAllowedPlanTypes are the plan families offered as VKE workers by
-// default. GPU plans ("vcg") are opt-in; "vx1" and "vdm" stay out until they
-// have been checked on VKE.
+// default. GPU plans ("vcg" and "vdm") are opt-in, and have not yet been tested
+// on VKE; "vx1" boots from block storage, which this provider does not offer.
 func DefaultAllowedPlanTypes() sets.Set[string] {
 	return sets.New("vc2", "vhf", "vhp", "voc")
 }
@@ -166,9 +165,7 @@ func requirements(p vultr.Plan, region string) scheduling.Requirements {
 }
 
 // HasGPU reports whether a plan comes with a GPU.
-func HasGPU(p vultr.Plan) bool {
-	return p.GPUCount > 0 || p.GPUType != "" || p.Type == gpuPlanType
-}
+func HasGPU(p vultr.Plan) bool { return p.HasGPU() }
 
 // Capacity estimates the resources a node of this plan reports.
 func Capacity(p vultr.Plan, kubelet *v1alpha1.KubeletConfiguration, o Options) corev1.ResourceList {
@@ -184,8 +181,8 @@ func Capacity(p vultr.Plan, kubelet *v1alpha1.KubeletConfiguration, o Options) c
 		corev1.ResourceEphemeralStorage: *resource.NewQuantity(int64(float64(p.Disk)*storageRatio*1e9), resource.DecimalSI),
 		corev1.ResourcePods:             *resource.NewQuantity(maxPods, resource.DecimalSI),
 	}
-	if p.GPUCount > 0 && strings.EqualFold(p.GPUBrand, "nvidia") {
-		capacity[ResourceNvidiaGPU] = *resource.NewQuantity(int64(p.GPUCount), resource.DecimalSI)
+	if gpus := p.GPUs(); gpus > 0 && strings.EqualFold(p.GPUBrand, "nvidia") {
+		capacity[ResourceNvidiaGPU] = *resource.NewQuantity(int64(gpus), resource.DecimalSI)
 	}
 	return capacity
 }
