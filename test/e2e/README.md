@@ -59,7 +59,7 @@ make e2e                       # or: make e2e E2E_SELECTOR=smoke=true
 hack/e2e/down.sh               # destroys everything, then checks the account
 ```
 
-`up.sh` runs the image of the checked-out commit, tagged `sha-` and its first seven characters, or the tag in `E2E_IMAGE_TAG`. The `image` workflow builds it, when started by hand. If the image cannot be pulled, `up.sh` stops before it creates anything (`hack/e2e/image-exists.py`).
+`up.sh` runs the image of the checked-out commit, tagged `sha-` and its first seven characters, or the tag in `E2E_IMAGE_TAG`. The `image` workflow publishes it for every push to `main`; for a commit that is only on a branch, start the workflow on that branch by hand. If the image cannot be pulled, `up.sh` stops before it creates anything (`hack/e2e/image-exists.py`).
 
 While the controller image is private, `up.sh` also needs `GHCR_USERNAME` and `GHCR_TOKEN` (a GitHub token that can read packages) to create a pull secret.
 

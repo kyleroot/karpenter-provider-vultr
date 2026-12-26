@@ -5,7 +5,7 @@ weight: 2
 
 # Installation
 
-**No container image is published yet.** Until one is, installing the chart means building the image from the `Dockerfile` and pushing it to a registry your cluster can pull from, then pointing the chart's `controller.image` values at it. The chart itself has not yet been installed on a real cluster; the live test ran the controller from a workstation (see [Development](development.md)). Expect these steps to change.
+**There is no public container image yet.** Until one is, installing the chart means building the image from the `Dockerfile` and pushing it to a registry your cluster can pull from, then pointing the chart's `controller.image` values at it. The chart itself has not yet been installed on a real cluster; the live test ran the controller from a workstation (see [Development](development.md)). Expect these steps to change.
 
 ## Prerequisites
 

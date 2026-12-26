@@ -89,7 +89,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 
 - Tested twice on a real cluster (VKE v1.36, 2026-11-30 and 2026-12-22), both times with the controller run from a workstation. The live suite has not yet passed in full, and the Helm chart has not been installed on a real cluster.
 - A node pool whose instance never starts cannot be removed by Karpenter or through the API; Karpenter can only report it ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)).
-- No published image or release.
+- No public image or release.
 - One region per cluster, no zones, on-demand only, x86 only.
 - No node auto-repair and no in-place reboot.
 - GPU plans are off by default and untested.
