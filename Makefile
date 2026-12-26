@@ -11,7 +11,7 @@ PROMTOOL := go run github.com/prometheus/prometheus/cmd/promtool@v0.317.0
 # Which live tests to run: all=true, smoke=true, or category=<name>.
 E2E_SELECTOR := all=true
 
-.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-lint chart-test-images fake-vultr-image chart-test docs docs-serve docs-check docs-check-links alerts-check e2e e2e-lint
+.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-notices chart-lint chart-test-images fake-vultr-image chart-test docs docs-serve docs-check docs-check-links alerts-check e2e e2e-lint
 
 all: generate build test
 
@@ -54,11 +54,15 @@ chart-crds: ## Copy the CRDs (core's and the provider's) into the Helm chart
 	cp pkg/apis/crds/*.yaml $(CHART)/crds/
 	chmod u+w $(CHART)/crds/*.yaml
 
-chart-lint: ## Lint the Helm chart, render it, and check its feature gates and image tag
+chart-notices: ## Copy LICENSE and NOTICE into the Helm chart
+	cp LICENSE NOTICE $(CHART)/
+
+chart-lint: ## Lint the Helm chart, render it, and check its feature gates, image tag and notices
 	$(HELM) lint $(CHART) --set vultr.clusterID=example --set vultr.apiKey.existingSecret=example
 	$(HELM) template karpenter $(CHART) --namespace karpenter --set vultr.clusterID=example --set vultr.apiKey.existingSecret=example > /dev/null
 	HELM="$(HELM)" test/chart/feature-gates.sh
 	HELM="$(HELM)" test/chart/image-tag.sh
+	HELM="$(HELM)" test/chart/notices.sh
 
 chart-test-images: ## Build the images chart-test installs: the controller, and a fake Vultr API
 	docker build -t karpenter-provider-vultr:ci .
@@ -72,8 +76,8 @@ fake-vultr-image:
 chart-test: ## Install the chart on a throwaway local cluster (kind) against a fake Vultr API; needs the images
 	KIND="$(KIND)" HELM="$(HELM)" test/chart/run.sh
 
-verify: generate chart-crds vet chart-lint ## Fail if generated files are out of date
-	git diff --exit-code -- pkg/apis $(CHART)/crds
+verify: generate chart-crds chart-notices vet chart-lint ## Fail if generated files are out of date
+	git diff --exit-code -- pkg/apis $(CHART)/crds $(CHART)/LICENSE $(CHART)/NOTICE
 
 docs: ## Build the documentation site into website/public
 	cd website && hugo --gc --minify

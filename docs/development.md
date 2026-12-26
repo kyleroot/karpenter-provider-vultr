@@ -15,7 +15,7 @@ Requires Go 1.26.12 or later. Go downloads the right toolchain on first build. T
 | `make test-scripts` | Tests of the scripts in `hack/` against a fake Vultr API. Part of `make test`. Needs Python 3. |
 | `make test-unit` | Only the tests that need no API server |
 | `make fuzz` | Fuzzes all input parsers (`FUZZTIME ?= 10s` per target) |
-| `make chart-lint` | Lints and renders the Helm chart, and checks its feature gates and image tag |
+| `make chart-lint` | Lints and renders the Helm chart, and checks its feature gates, image tag and notices |
 | `make chart-test` | Installs the Helm chart on a throwaway local cluster and checks that the controller runs; see [The chart on a local cluster](#the-chart-on-a-local-cluster). Needs Docker, `kubectl` and OpenSSL, and `make chart-test-images` first. |
 | `make alerts-check` | Checks the example alert rules in [Monitoring](monitoring.md#example-alerts) with `promtool`, and tests when each one fires. Needs Python 3. |
 | `make e2e-lint` | Checks the live test scenario files, without a cluster |

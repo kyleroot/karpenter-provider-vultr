@@ -9,7 +9,7 @@
 
 ## What the provider is trusted with
 
-A Vultr API key gives access to the whole account, not to one cluster. The project cannot narrow that, so it:
+Unless an access policy limits its user, a Vultr API key gives access to the whole account, not to one cluster. Vultr's documentation (read 2026-12-26) says a policy can name one cluster; this has not yet been tested with the controller ([#53](https://github.com/kyleroot/karpenter-provider-vultr/issues/53)). So the project:
 
 - says so plainly in the user documentation ([Installation](../docs/installation.md), [Operations](../docs/operations.md));
 - takes the key from a Secret, and never logs it or puts it in an event or a status field;
@@ -39,6 +39,7 @@ A Vultr API key gives access to the whole account, not to one cluster. The proje
 - The image is built from `Dockerfile` onto a distroless base, and runs as a non-root user.
 - The `image` workflow publishes it, on a push to `main`, on a version tag, or when started by hand; never for a pull request. It is the only workflow that may write packages. An image tagged only `sha-` is for testing and is not a release. A version tag `v1.2.3` publishes the image tag `v1.2.3`, which is what the chart of that `appVersion` asks for; `make verify` checks that the two agree.
 - The workflows that build the image keep the event that started them out of the log, the build record and the image: it holds names, email addresses and the text of the pull request. This is why the image has no provenance attestation.
+- The image carries the licence and notice files of everything compiled into it, in `/licenses` (`hack/licenses.sh`), and the chart carries `LICENSE` and `NOTICE`. `NOTICE` holds the notice of the pinned Karpenter release; `make verify` fails when it is out of date.
 - The Go release that builds the image should not be older than the one in `go.mod`.
 - The chart is adapted from Karpenter's own. Changes that widen what the controller may do (RBAC rules, host access, privileges) are called out in the commit message.
 
@@ -52,4 +53,4 @@ The `review` workflow sends the change under review, and the files around it, to
 
 ## Reporting a vulnerability
 
-Until the project has a security policy on GitHub, report a suspected vulnerability privately to the maintainer, not in a public issue.
+Privately, as [SECURITY.md](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/SECURITY.md) says, not in a public issue. It relies on GitHub's private vulnerability reporting, which is to be turned on when the repository becomes public.

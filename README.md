@@ -114,4 +114,4 @@ The Helm chart is adapted from the reference chart in [kubernetes-sigs/karpenter
 
 ## Licence
 
-Apache-2.0. See [LICENSE](LICENSE). Copyright is held by the project's authors, listed in [AUTHORS](AUTHORS).
+Apache-2.0. See [LICENSE](LICENSE). Copyright is held by the project's authors, listed in [AUTHORS](AUTHORS). [NOTICE](NOTICE) has the notices of the work this project adapts.
