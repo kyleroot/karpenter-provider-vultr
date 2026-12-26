@@ -26,7 +26,7 @@ A Vultr API key gives access to the whole account, not to one cluster. The proje
 ## Dependencies
 
 - **Few.** A new direct dependency needs a reason that the standard library or an existing dependency does not meet. The Vultr API client is the project's own (`pkg/vultr`) for this reason.
-- **Pinned.** Tools run with `go run` carry an exact version in the `Makefile`. The Hugo version is pinned in the `docs` workflow.
+- **Pinned.** Tools run with `go run` carry an exact version in the `Makefile`. The Hugo version is pinned in the `docs` workflow. GitHub Actions are pinned to a full commit, with the version in a comment beside it.
 - **Kubernetes libraries follow Karpenter core.** `k8s.io/*` and `sigs.k8s.io/controller-runtime` stay on the minor version the pinned `sigs.k8s.io/karpenter` builds against; a newer minor does not compile. They move when core moves. Dependabot is configured to leave them alone (`.github/dependabot.yml`).
 - **Updates are proposed weekly by Dependabot** for Go modules, GitHub Actions and the image base. One is merged when:
   1. `ci` and `vuln` are green on it, after a rebase if `main` has moved;
