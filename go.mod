@@ -8,7 +8,7 @@ require (
 	github.com/onsi/ginkgo/v2 v2.39.1
 	github.com/onsi/gomega v1.47.1
 	github.com/prometheus/client_golang v1.23.2
-	github.com/prometheus/client_model v0.6.2
+	github.com/prometheus/client_model v0.6.3
 	github.com/samber/lo v1.53.0
 	golang.org/x/time v0.16.0
 	k8s.io/api v0.36.8
