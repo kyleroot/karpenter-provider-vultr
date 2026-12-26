@@ -42,6 +42,14 @@ type VultrNodeClassSpec struct {
 	// the cluster's VPC.
 	// +optional
 	VPCOnly *bool `json:"vpcOnly,omitempty"`
+	// PoolReusePremiumPercent is how much more than the cheapest plan that
+	// fits, in percent, a node may cost if that lets it join a VKE node pool
+	// that exists already. With 0, the default, the cheapest plan is always
+	// chosen, even if that takes a new node pool.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	PoolReusePremiumPercent *int32 `json:"poolReusePremiumPercent,omitempty"`
 	// Kubelet describes the kubelet settings VKE nodes run with. Karpenter
 	// uses it only to estimate allocatable resources: the provider does not
 	// configure the kubelet.
@@ -51,7 +59,8 @@ type VultrNodeClassSpec struct {
 
 // Hash returns a hash of the settings a node is launched with. A NodeClaim
 // whose recorded hash differs from its NodeClass's has drifted. The kubelet
-// estimates are left out: changing them does not change any node. An unset
+// estimates and the pool reuse premium are left out: they bear on which plan
+// is chosen, and changing them does not change any node. An unset
 // field and its zero value hash the same, since they launch the same node.
 func (in *VultrNodeClass) Hash() string {
 	launch := struct {

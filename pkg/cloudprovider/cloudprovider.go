@@ -107,26 +107,37 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 	if types, err = c.overlaid(ctx, nodeClaim, types); err != nil {
 		return nil, err
 	}
-	chosen := cheapestCompatible(types, nodeClaim)
-	if chosen == nil {
+	candidates := compatible(types, nodeClaim)
+	if len(candidates) == 0 {
 		return nil, cloudprovider.NewInsufficientCapacityError(
 			fmt.Errorf("no available Vultr plan satisfies the requirements and requests of nodeclaim %q", nodeClaim.Name))
 	}
 
-	inst, err := c.instances.Create(ctx, instance.CreateRequest{
+	req := instance.CreateRequest{
 		NodeClaimName: nodeClaim.Name,
 		NodeClaimUID:  string(nodeClaim.UID),
 		NodePoolName:  nodeClaim.Labels[karpv1.NodePoolLabelKey],
-		Plan:          chosen.Name,
 		Tag:           deref(nodeClass.Spec.Tag),
 		UserData:      deref(nodeClass.Spec.UserData),
 		VPCOnly:       deref(nodeClass.Spec.VPCOnly),
 		NodeClassHash: nodeClass.Hash(),
 		Taints:        registrationTaints(nodeClaim),
-	})
+	}
+	chosen, reuse, err := c.choose(ctx, nodeClass, candidates, nodeClaim.Spec.Taints, req)
+	if err != nil {
+		return nil, cloudprovider.NewCreateError(err, "NodePoolCreationFailed", "looking for a VKE node pool to grow failed")
+	}
+	req.Plan, req.GrowOnly = chosen.it.Name, reuse
+	inst, err := c.instances.Create(ctx, req)
+	if errors.Is(err, instance.ErrNoPoolToGrow) {
+		// The premium was for a pool that cannot grow after all.
+		chosen = candidates[0]
+		req.Plan, req.GrowOnly = chosen.it.Name, false
+		inst, err = c.instances.Create(ctx, req)
+	}
 	switch {
 	case errors.Is(err, instance.ErrInsufficientCapacity):
-		c.unavailable.MarkUnavailable(chosen.Name)
+		c.unavailable.MarkUnavailable(chosen.it.Name)
 		return nil, cloudprovider.NewInsufficientCapacityError(err)
 	case errors.Is(err, instance.ErrPending):
 		return nil, cloudprovider.NewCreateError(err, "NodePoolProvisioning", "waiting for a VKE node pool to report the node")
@@ -330,9 +341,6 @@ func withoutAvailability(it *cloudprovider.InstanceType) *cloudprovider.Instance
 	}
 }
 
-// cheapestCompatible picks the cheapest instance type that satisfies the
-// NodeClaim's requirements, has an available offering and fits its resource
-// requests. Ties go to the name that sorts first, so the choice is stable.
 // registrationTaints are the taints a node must carry when it first joins:
 // the NodeClaim's own, and the provider's unregistered taint, which keeps pods
 // off until Karpenter has taken the node on.
@@ -358,12 +366,17 @@ func registrationTaints(nodeClaim *karpv1.NodeClaim) []corev1.Taint {
 	return out
 }
 
-func cheapestCompatible(types []*cloudprovider.InstanceType, nodeClaim *karpv1.NodeClaim) *cloudprovider.InstanceType {
+// candidate is an instance type a NodeClaim could be launched with.
+type candidate struct {
+	it    *cloudprovider.InstanceType
+	price float64
+}
+
+// compatible returns the instance types that satisfy the NodeClaim's
+// requirements, have an available offering and fit its resource requests, the
+// cheapest first. Ties go to the name that sorts first, so the order is stable.
+func compatible(types []*cloudprovider.InstanceType, nodeClaim *karpv1.NodeClaim) []candidate {
 	reqs := scheduling.NewNodeSelectorRequirementsWithMinValues(nodeClaim.Spec.Requirements...)
-	type candidate struct {
-		it    *cloudprovider.InstanceType
-		price float64
-	}
 	var candidates []candidate
 	for _, it := range types {
 		if reqs.Compatible(it.Requirements, scheduling.AllowUndefinedWellKnownLabels) != nil {
@@ -378,16 +391,13 @@ func cheapestCompatible(types []*cloudprovider.InstanceType, nodeClaim *karpv1.N
 		}
 		candidates = append(candidates, candidate{it: it, price: offerings.Cheapest().Price})
 	}
-	if len(candidates) == 0 {
-		return nil
-	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		if candidates[i].price != candidates[j].price {
 			return candidates[i].price < candidates[j].price
 		}
 		return candidates[i].it.Name < candidates[j].it.Name
 	})
-	return candidates[0].it
+	return candidates
 }
 
 func findType(types []*cloudprovider.InstanceType, name string) *cloudprovider.InstanceType {

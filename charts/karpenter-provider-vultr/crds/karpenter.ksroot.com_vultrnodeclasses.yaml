@@ -94,6 +94,16 @@ spec:
                       system daemons.
                     type: object
                 type: object
+              poolReusePremiumPercent:
+                description: |-
+                  PoolReusePremiumPercent is how much more than the cheapest plan that
+                  fits, in percent, a node may cost if that lets it join a VKE node pool
+                  that exists already. With 0, the default, the cheapest plan is always
+                  chosen, even if that takes a new node pool.
+                format: int32
+                maximum: 100
+                minimum: 0
+                type: integer
               tag:
                 description: |-
                   Tag is applied to each VKE node pool the provider creates. VKE allows a

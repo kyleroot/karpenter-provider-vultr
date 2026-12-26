@@ -92,6 +92,7 @@ A few of [Karpenter's own](https://karpenter.sh/docs/reference/metrics/) say mos
 | `karpenter_cloudprovider_errors_total` | Calls into this provider that failed, by method and kind of error. Insufficient capacity shows here. |
 | `karpenter_cloudprovider_duration_seconds` | How long each provider method took. `Create` includes a second in which launches gather, and the wait for a pool to list the node, up to twenty seconds. |
 | `karpenter_nodeclaims_created_total`, `karpenter_nodeclaims_terminated_total`, `karpenter_nodeclaims_disrupted_total` | Nodes launched, removed and replaced, with reasons. |
+| `karpenter_nodepools_cost_total` | What a NodePool's nodes cost by the hour, as Karpenter sees it. Reads low if the VultrNodeClass accepts a [pool reuse premium](resources.md#specpoolreusepremiumpercent). |
 
 ## Example alerts
 

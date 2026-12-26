@@ -134,9 +134,20 @@ type Provider struct {
 	// creating is held while a pool is created, so that the quota holds.
 	creating sync.Mutex
 
+	// growable is the last look taken for Growable, and what poolChanges
+	// was before it.
+	growable struct {
+		sync.Mutex
+		view    *view
+		at      time.Time
+		changes int
+	}
+
 	// mu guards everything below, and is never held during a request.
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+	// poolChanges counts the pools created and deleted.
+	poolChanges int
 	// launches are the NodeClaims being launched, by uid, each until the
 	// NodeClaim records its instance or is gone.
 	launches map[string]*launch

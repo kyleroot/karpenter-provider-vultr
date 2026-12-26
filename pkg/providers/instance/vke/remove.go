@@ -358,6 +358,7 @@ func (p *Provider) Collect(ctx context.Context, machine Machine) (deleted bool, 
 // deleted again later.
 func (p *Provider) deletePool(ctx context.Context, poolID string) error {
 	err := p.api.DeleteNodePool(ctx, p.opts.ClusterID, poolID)
+	p.countPoolChange()
 	switch {
 	case err == nil, vultr.IsNotFound(err):
 		log.FromContext(ctx).Info("deleted node pool", "node-pool-id", poolID)

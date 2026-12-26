@@ -86,6 +86,8 @@ type CreateRequest struct {
 	NodeClassHash string
 	// Taints are the NodeClaim's lasting taints.
 	Taints []corev1.Taint
+	// GrowOnly launches the instance only if that takes no new node pool.
+	GrowOnly bool
 }
 
 var (
@@ -99,6 +101,9 @@ var (
 	ErrQuotaExceeded = errors.New("node pool quota reached")
 	// ErrInsufficientCapacity reports that the plan is out of stock.
 	ErrInsufficientCapacity = errors.New("insufficient capacity for the plan")
+	// ErrNoPoolToGrow reports that a request with GrowOnly would have taken
+	// a new node pool. Nothing was launched.
+	ErrNoPoolToGrow = errors.New("no node pool of the plan can be grown")
 )
 
 // Provider launches, finds and removes instances. Every method is safe to
@@ -108,6 +113,10 @@ type Provider interface {
 	// already launched for it. Its Plan may differ from the request's when
 	// an earlier call launched it.
 	Create(ctx context.Context, req CreateRequest) (*Instance, error)
+	// Growable says for which of the plans an instance like the one the
+	// request describes could be had by growing a node pool. The request's
+	// own plan is ignored.
+	Growable(ctx context.Context, req CreateRequest, plans []string) (map[string]bool, error)
 	// Get returns the instance with the given id, or ErrNotFound.
 	Get(ctx context.Context, instanceID string) (*Instance, error)
 	// List returns every instance the provider launched that has an id.

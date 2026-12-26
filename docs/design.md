@@ -40,7 +40,7 @@ A pool serves every NodeClaim that needs the same **kind** of node, meaning ever
 
 #### Selection
 
-Karpenter's scheduler and `cheapestCompatible` choose the plan first, at the prices of any NodeOverlays if their gate is on; pools have no say in it. Then, for one kind of node at a time (a lock for each `pool-key`):
+Karpenter's scheduler and `cheapestCompatible` choose the plan first, at the prices of any NodeOverlays if their gate is on; pools have no say in it, unless the NodeClass accepts a [premium](#pool-reuse-premium). Then, for one kind of node at a time (a lock for each `pool-key`):
 
 1. **Gather.** Karpenter launches the NodeClaims it has decided on at the same time. Each waits one second, and the first to go on acts for all that wait for the same kind, except those deleted meanwhile.
 2. **Look.** List the pools, then the NodeClaims and Nodes, in that order: a node that is taken between the two is then seen as taken.
@@ -52,6 +52,17 @@ Karpenter's scheduler and `cheapestCompatible` choose the plan first, at the pri
 A pool cannot grow while its autoscaler is on; while a node of it has been pending for 15 minutes; while it has listed fewer nodes than its size for 4 minutes; for 10 minutes after VKE refused to grow it; or when its size has twice in a row not gone down after a deletion. If the reported size only trails a deletion made a moment ago, the provider waits instead of creating a pool.
 
 NodeClaims that arrive while a pool grows begin again at step 2, and find either a free node or a pool to grow further. After a clear refusal (out of stock, quota, any 4xx) the launch is forgotten and the next attempt may choose another plan. After a lost or unclear answer it is remembered, and the next attempt first looks for a node of the first kind.
+
+#### Pool reuse premium
+
+Decided on 2026-12-26: the cheapest plan is the default, and `spec.poolReusePremiumPercent` of the NodeClass lets a user pay up to that much more to reuse a pool. In `pkg/cloudprovider/reuse.go`, with a premium of N percent:
+
+- **Create** takes the plans that fit in order of price, after NodeOverlays. If the cheapest has no pool that can grow, it launches the first that is in use, provided that its price is at most (1 + N/100) times that of the cheapest and it has a pool that can grow. Otherwise it launches the cheapest. A pool whose plan is not in use is about to go, so paying to keep it would save none. If the pool turns out not to grow, no other is created for the more expensive plan: the same call goes on with the cheapest.
+- **Karpenter is shown** the plans that are in use at their price divided by (1 + N/100), by a decorator around core's own for NodeOverlays. A plan is in use if a NodeClaim of the same kind, but for the plan, has a node of it and is not being deleted. Consolidation, which only takes a strictly cheaper replacement, then leaves a node alone for which a premium was paid.
+- **Why "in use" and not "can grow":** the price shown for a running node's plan must not change when its pool stops growing, or all nodes of the pool would become candidates for replacement at once. It also comes from the cluster's NodeClaims, so it is right immediately after a restart and costs no request.
+- **Why no premium over a cheaper plan in use:** both would be shown lowered, and the new node would be replaced at once.
+- **It comes to an end:** within NodePools of the same premium, each replacement costs less than the node it replaces.
+- With 0, Karpenter gets the same instance types as without the field, and nothing more is asked of VKE.
 
 #### Removing nodes
 
@@ -87,7 +98,7 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
 
 ### VultrNodeClass (`v1alpha1`, cluster-scoped)
 
-- **Spec:** `tag` (VKE allows one per pool), `userData` (extra cloud-init), `vpcOnly`, and `kubelet` reservations used only to estimate allocatable.
+- **Spec:** `tag` (VKE allows one per pool), `userData` (extra cloud-init), `vpcOnly`, `poolReusePremiumPercent` (see [Pool reuse premium](#pool-reuse-premium)), and `kubelet` reservations used only to estimate allocatable.
 - **Status:** `Ready` and `ValidationSucceeded` conditions, observed cluster version and region.
 - **Cluster-level settings** (Helm values and env, not in the NodeClass): API key Secret, VKE cluster id (region discovered from it), pool cap and threshold, plan-type allowlist.
 - **API group:** `karpenter.ksroot.com`, held in one constant. The project is not Vultr's, so it avoids `*.vultr.com`. The README carries a "community project, not affiliated with Vultr" notice.

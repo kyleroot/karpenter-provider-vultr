@@ -37,7 +37,7 @@ The chart comes first, because it has never been installed on a cluster and ever
 | 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03, T05, O32 | Always, and also after a failure |
 | 9 | Write the results into this file, the README's status line and the design notes | | |
 
-If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 and O34 are not part of this run; most have [a run of their own](#further-runs).
+If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 to O35 are not part of this run; most have [a run of their own](#further-runs).
 
 **How long:** about an hour to an hour and a half for step 4, half an hour for step 6, an hour for step 7, and half an hour for steps 1, 3 and 8 together. These are estimates from the three and a half to four minutes a node took to register on 2026-12-22; no full run has been timed.
 
@@ -127,6 +127,7 @@ The suite's nodes are gone when it ends, so these are read from what was saved w
 | O32 | When a pool is deleted with its last node, does VKE start another instance, as it did for a pool of two? | After the suite and before `down.sh`: `GET /v2/instances` shows no instance besides the system pool's. Look again five minutes later. | None | Pool of two: yes, on 2026-12-26, and still there after 98 seconds. Pool of one: not yet observed |
 | O33 | Do pools made by a version from before 2026-12-26 go on working, and does an earlier version leave shared pools alone after a rollback? | Install the last image from before the change, launch a node, upgrade, launch another of the same plan, delete both; then the other way round. | Three or four nodes for an hour | Upgrade: covered by unit tests. Rollback: from the code only |
 | O34 | What does a pool list while VKE recycles one of its nodes, and does the replacement survive without being handed out twice? | Recycle one node of a pool of two through the Console or the API, and watch `pools.py --list`, the NodeClaims and the Nodes for thirty minutes. Expected: one node over the size for some minutes, the old NodeClaim retired, and the new node used or collected. | Three nodes for an hour | Not yet observed; the fake follows Vultr's documentation (read 2026-12-26) |
+| O35 | With `poolReusePremiumPercent` set, does a pod for which a slightly cheaper plan would do get a node in the existing pool, and does the node then stay? | A NodeClass with a premium that covers the difference between two plans; a NodePool that allows only the more expensive one, and one pod; then allow both, and add a second pod. One pool of two nodes, and no replacement in the next half hour. | Two nodes for an hour | Not yet run: covered against the fake API |
 
 ### Not in the next run without a decision
 
@@ -278,6 +279,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | Launch the cheapest plan that fits; bigger pods, bigger plans; packing | Properties in `pkg/cloudprovider`; integration "Provisioning" | S01, S04 |
 | NodePool requirements and node selectors on the provider's labels | Integration "Provisioning" | S02 |
 | Taints from the NodePool; startup taints | Unit; integration "Registration on VKE" | S03 |
+| Paying more to reuse a pool: the limit, and that consolidation agrees | Unit and property in `pkg/cloudprovider`; integration "Pool reuse premium" and "Consolidation" | O35 |
 | Sharing pools: growing one before creating another, batches, restarts | Unit and state machine in `pkg/providers/instance/vke`; integration "Provisioning" | S08, O24, O30, O34 |
 | Pools made by earlier versions | Unit in `pkg/providers/instance/vke` | O33 |
 | Registration, and VKE putting pool taints back | `pkg/controllers/node`; integration "Registration on VKE" | S01, S17, O03, O23, O31 |
