@@ -16,8 +16,11 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "sigs.k8s.io/controller-runtime"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  # "/" covers the workflows only, so the project's own action is named too.
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/setup-go
     schedule:
       interval: weekly
   - package-ecosystem: docker

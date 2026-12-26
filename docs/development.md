@@ -15,7 +15,7 @@ Requires Go 1.26.12 or later. Go downloads the right toolchain on first build. T
 | `make test-scripts` | Tests of the scripts in `hack/` against a fake Vultr API. Part of `make test`. Needs Python 3. |
 | `make test-unit` | Only the tests that need no API server |
 | `make fuzz` | Fuzzes all input parsers (`FUZZTIME ?= 10s` per target) |
-| `make chart-lint` | Lints and renders the Helm chart, and checks the feature gates it sets |
+| `make chart-lint` | Lints and renders the Helm chart, and checks its feature gates, image tag and notices |
 | `make chart-test` | Installs the Helm chart on a throwaway local cluster and checks that the controller runs; see [The chart on a local cluster](#the-chart-on-a-local-cluster). Needs Docker, `kubectl` and OpenSSL, and `make chart-test-images` first. |
 | `make alerts-check` | Checks the example alert rules in [Monitoring](monitoring.md#example-alerts) with `promtool`, and tests when each one fires. Needs Python 3. |
 | `make e2e-lint` | Checks the live test scenario files, without a cluster |
@@ -118,4 +118,4 @@ Karpenter core's own settings (log level, batching, feature gates) are in [its d
 
 ## Contributing
 
-Issues and pull requests are welcome. The project's [policies](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/README.md) say what a change needs: tests, security and dependencies, compatibility, and the rules for this site. Please run `make verify` and `make test` before sending a change (and `make docs-check` for a change to the documentation), and include property tests for new behaviour. Never put a Vultr API key, a kubeconfig or Terraform state in a commit.
+Issues and pull requests are welcome; [CONTRIBUTING.md](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/CONTRIBUTING.md) is the short version. The project's [policies](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/README.md) say what a change needs: tests, security and dependencies, compatibility, and the rules for this site. Please run `make verify` and `make test` before sending a change (and `make docs-check` for a change to the documentation), and include property tests for new behaviour. Never put a Vultr API key, a kubeconfig or Terraform state in a commit.
