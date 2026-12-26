@@ -40,7 +40,7 @@ A pool serves every NodeClaim that needs the same **kind** of node, meaning ever
 
 #### Selection
 
-Karpenter's scheduler and `cheapestCompatible` choose the plan first; pools have no say in it. Then, for one kind of node at a time (a lock for each `pool-key`):
+Karpenter's scheduler and `cheapestCompatible` choose the plan first, at the prices of any NodeOverlays if their gate is on; pools have no say in it. Then, for one kind of node at a time (a lock for each `pool-key`):
 
 1. **Gather.** Karpenter launches the NodeClaims it has decided on at the same time. Each waits one second, and the first to go on acts for all that wait for the same kind.
 2. **Look.** List the pools, then the NodeClaims and Nodes, in that order: a node that is taken between the two is then seen as taken.

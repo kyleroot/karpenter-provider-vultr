@@ -82,6 +82,35 @@ var _ = Describe("Node overlays", func() {
 		Expect(poolPlans()).To(Equal([]string{"vhp-2c-4gb-amd"}))
 	})
 
+	It("grows the pool of the plan an overlay makes the cheapest, not the one of the plan used before", func() {
+		sizes := func() map[string]int {
+			out := map[string]int{}
+			for _, p := range api.Pools() {
+				out[p.Plan] += p.NodeQuantity
+			}
+			return out
+		}
+		// Each pod fills a node, so that the next one needs another.
+		launch := func() {
+			GinkgoHelper()
+			p := pod("1500m", "1Gi", nil)
+			ExpectApplied(ctx, env.Client, p)
+			ExpectProvisioned(ctx, env.Client, cluster, decorated, prov, p)
+			ExpectScheduled(ctx, env.Client, p)
+		}
+		_, err := overlays.Reconcile(ctx, reconcile.Request{})
+		Expect(err).ToNot(HaveOccurred())
+		launch()
+		Expect(sizes()).To(Equal(map[string]int{"vc2-2c-4gb": 1}))
+
+		apply(corev1alpha1.NodeOverlaySpec{Requirements: vhp, PriceAdjustment: lo.ToPtr("-50%")})
+		launch()
+		Expect(sizes()).To(Equal(map[string]int{"vc2-2c-4gb": 1, "vhp-2c-4gb-amd": 1}))
+		launch()
+		Expect(sizes()).To(Equal(map[string]int{"vc2-2c-4gb": 1, "vhp-2c-4gb-amd": 2}))
+		Expect(api.Pools()).To(HaveLen(2))
+	})
+
 	It("accepts the NodeOverlay in the documentation, and launches by it", func() {
 		o := guideObject("../resources.md", "NodeOverlay", "vhp-discount", &corev1alpha1.NodeOverlay{})
 		apply(o.Spec)
