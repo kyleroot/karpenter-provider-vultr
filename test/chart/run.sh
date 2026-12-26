@@ -160,6 +160,23 @@ YAML
 warned() { [ -n "$(k get events -A --field-selector reason=CapacityTypeNotRestricted,involvedObject.name=warned -o name)" ]; }
 eventually 60 "the controller can record an event" warned
 
+# The overlay controller runs only with its feature gate, which values.yaml
+# turns on. It writes the status of each NodeOverlay.
+k apply -f - <<'YAML'
+apiVersion: karpenter.sh/v1alpha1
+kind: NodeOverlay
+metadata:
+  name: discount
+spec:
+  requirements:
+    - key: karpenter.ksroot.com/instance-family
+      operator: In
+      values: ["vhp"]
+  priceAdjustment: "-20%"
+YAML
+kubectl wait --for=condition=Ready nodeoverlay/discount --timeout=1m
+ok "a NodeOverlay is evaluated and becomes Ready"
+
 step "it stays up for $stay_up seconds"
 sleep "$stay_up"
 [ "$(pods -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort)" = "$started" ] || fail "the pods are not those that started"
@@ -208,6 +225,7 @@ raced=$(grep -cF "$race" "$work/controller.log" || true)
 ok "$(wc -l <"$work/controller.log") lines, without \"forbidden\", the API key or an error (replicas that met while creating the lease: $raced)"
 
 step "removing everything, as docs/installation.md says"
+kubectl delete nodeoverlay discount --timeout=1m
 kubectl delete nodepools.karpenter.sh --all --timeout=1m
 kubectl delete vultrnodeclass default --timeout=1m
 ok "the NodePools and the VultrNodeClass go, so the finalizers are lifted"

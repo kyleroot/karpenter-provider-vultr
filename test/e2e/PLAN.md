@@ -35,7 +35,7 @@ The chart comes first, because it has never been installed on a cluster and ever
 | 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03 | Always, and also after a failure |
 | 9 | Write the results into this file, the README's status line and the design notes | | |
 
-If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 and O28 are not part of this run; most have [a run of their own](#further-runs).
+If time or money runs short, leave out step 7 first, then step 6. O12 to O16 and O27 to O29 are not part of this run; most have [a run of their own](#further-runs).
 
 **How long:** about an hour to an hour and a half for step 4, half an hour for step 6, an hour for step 7, and half an hour for steps 1, 3 and 8 together. These are estimates from the three and a half to four minutes a node took to register on 2026-12-22; no full run has been timed.
 
@@ -132,8 +132,8 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 | O15 | What VKE sets for `vke.vultr.com/gpu` on a GPU plan, whether `nvidia.com/gpu` appears without installing anything, and whether GPU plans work as VKE workers at all. | [Run A](#a-one-gpu-node), step "record what VKE gives a GPU node" of S23. GPU plans are dearer by the hour, and are off by default ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19), [#16](https://github.com/kyleroot/karpenter-provider-vultr/issues/16)) |
 | O16 | A VKE cluster upgrade with Karpenter's nodes in place. | Needs a plan of its own; could follow the v1.35 cluster of [run C](#c-the-other-kubernetes-versions) ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
 | O27 | Do the [guides](../../docs/guides/_index.md) work as written? Apply each one's manifests in turn and do what the page says; take the "not yet tested live" line off a guide that held. | A few nodes for an hour or so, on top of the suite ([#36](https://github.com/kyleroot/karpenter-provider-vultr/issues/36)) |
-
 | O28 | Does a node of each family and size match what the provider predicts for it? | [Run B](#b-one-plan-of-each-family-and-size) ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15), [#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)) |
+| O29 | With `settings.featureGates.nodeOverlay=true`, does an overlay that makes another plan the cheapest change the plan launched, and does the node then stay? Does a resource added by an overlay work with a device plugin that offers it? | With O05, as it needs the chart: the NodeOverlay in [Resources](../../docs/resources.md#nodeoverlay), with an adjustment large enough to change the order, and one small pod. One or two nodes for half an hour, on top of the suite. The second part needs a device plugin and has no manifest yet ([#49](https://github.com/kyleroot/karpenter-provider-vultr/issues/49)) |
 
 ### What a run cannot produce at will
 
@@ -273,6 +273,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | Registration, and VKE putting pool taints back | `pkg/controllers/node`; integration "Registration on VKE" | S01, S17, O03, O23 |
 | Labels VKE sets, and DaemonSet sizing | Properties in `pkg/providers/instancetype`; integration "Limits, daemons and storage" | S15, S16, S21, O02, O18; O15; GPU plans S23 |
 | Allocatable estimates and the `kubelet` field | Properties in `pkg/providers/instancetype`, with values measured on 2026-11-30 | O17, O28 |
+| NodeOverlays: prices and added resources, with the gate on and off | Unit and property in `pkg/cloudprovider`; integration "Node overlays"; the gate and the permissions in `make chart-test` | O29 |
 | GPU plans: how many GPUs, launched only for pods that ask | Unit, property and fuzz in `pkg/vultr`; integration "GPU plans", with S23's manifests | S23, O15 |
 | Ephemeral storage | Integration | S05 |
 | The capacity-type warning | `pkg/controllers/nodepool` | S06 |

@@ -55,6 +55,8 @@ Chart values under `vultr`:
 
 The other values are those of Karpenter's own chart (replicas, resources, log level, feature gates).
 
+`settings.featureGates.nodeOverlay` (default `false`) turns on [NodeOverlays](resources.md#nodeoverlay), an alpha feature of Karpenter that has not yet been tested on a real cluster (2026-12-26).
+
 ### Upgrading the chart
 
 Helm installs the CRDs in the chart's `crds/` directory on first install but does not upgrade them. Apply them yourself before upgrading:

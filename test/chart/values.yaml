@@ -1,6 +1,7 @@
 # What the chart needs beyond docs/installation.md to run against the fake
 # Vultr API: where it is, and the certificate to trust. Go reads the latter
 # from SSL_CERT_FILE, so the controller needs no setting that weakens TLS.
+# One feature gate is turned on as well; see below.
 controller:
   image:
     repository: karpenter-provider-vultr
@@ -14,6 +15,11 @@ controller:
     - name: fake-vultr-ca
       mountPath: /etc/fake-vultr
       readOnly: true
+# On, so that the overlay controller runs with the chart's permissions. That
+# it is off by default is checked by feature-gates.sh.
+settings:
+  featureGates:
+    nodeOverlay: true
 extraVolumes:
   - name: fake-vultr-ca
     configMap:

@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	"sigs.k8s.io/karpenter/pkg/cloudprovider"
+	"sigs.k8s.io/karpenter/pkg/controllers/nodeoverlay"
 	"sigs.k8s.io/karpenter/pkg/scheduling"
 	"sigs.k8s.io/karpenter/pkg/utils/resources"
 
@@ -64,6 +65,8 @@ type CloudProvider struct {
 	unavailable   *cache.UnavailableOfferings
 	// region is the VKE cluster's region; it doubles as the zone.
 	region string
+	// overlays is nil unless WithOverlays has set it.
+	overlays *nodeoverlay.InstanceTypeStore
 }
 
 func New(kubeClient client.Client, instanceTypes *instancetype.Provider, instances instance.Provider,
@@ -91,6 +94,9 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 	types, err := c.typesFor(nodeClass)
 	if err != nil {
 		return nil, cloudprovider.NewCreateError(err, "InstanceTypesUnavailable", "the Vultr plan catalogue is not loaded yet")
+	}
+	if types, err = c.overlaid(ctx, nodeClaim, types); err != nil {
+		return nil, err
 	}
 	chosen := cheapestCompatible(types, nodeClaim)
 	if chosen == nil {

@@ -170,6 +170,13 @@ settings:
     staticCapacity: false
     # -- capacityBuffer is ALPHA and is disabled by default.
     capacityBuffer: false
+    # -- nodeOverlay is ALPHA and is disabled by default.
+    # Setting this to true will apply NodeOverlay objects, which change the price Karpenter sees for chosen plans
+    # or add resources to them. Not yet tested on a real cluster (2026-12-26).
+    nodeOverlay: false
+    # Karpenter's other gates have no value here. ReservedCapacity: Vultr has no capacity reservations, so it changes
+    # nothing. TerminateFirstRepair: it needs nodeRepair, for which this provider has no repair policies.
+    # TerminateFirstDrift: it removes a node before its replacement is ready, not yet tried with this provider.
 
 # -- Settings for Vultr Kubernetes Engine.
 vultr:

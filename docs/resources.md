@@ -122,6 +122,30 @@ spec:
 - **Keep `consolidateAfter` generous.** Vultr bills by the hour, and a node takes minutes to join.
 - **Taints** in the template are put on the node pool, and so are on the node from the moment it registers. **Startup taints** are added by Karpenter when it registers the node, before any pod can be scheduled there. They are kept off the node pool because VKE applies a pool's taints to its node again after it has joined, which would bring a startup taint back after it had been removed.
 
+## NodeOverlay
+
+**Alpha in Karpenter, off by default, and not yet tested on a real cluster** (2026-12-26); the integration suite covers it. Turn it on with the chart value `settings.featureGates.nodeOverlay=true`.
+
+A NodeOverlay changes the price Karpenter sees for chosen plans, or adds resources to them. This one stands for a discount of 20% on the `vhp` family:
+
+```yaml
+apiVersion: karpenter.sh/v1alpha1
+kind: NodeOverlay
+metadata:
+  name: vhp-discount
+spec:
+  requirements:
+    - key: karpenter.ksroot.com/instance-family
+      operator: In
+      values: ["vhp"]
+  priceAdjustment: "-20%"
+```
+
+- The provider launches the cheapest plan at the adjusted prices. What Vultr bills does not change.
+- `price` sets an hourly price instead of adjusting it. `capacity` adds a resource, such as one that a device plugin offers. The node must come to report that resource itself, or Karpenter does not count it as initialized.
+- `kubectl get nodeoverlays` shows whether an overlay is `Ready`. One that conflicts with another of the same weight is not, and is left out.
+- After the gate is turned on or the controller starts, a launch waits until the overlays have been read. A NodeClaim that waits says `NodeOverlaysNotEvaluated`.
+
 ## Labels to select on
 
 Use these in NodePool requirements and in pod node selectors and affinities.
