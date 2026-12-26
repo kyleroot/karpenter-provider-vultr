@@ -93,6 +93,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 | An `UnregisteredTaintMissing` event on each new NodeClaim | Expected. Karpenter looks for its own taint, and this provider uses another. See [Architecture](architecture.md#from-pending-pod-to-node). |
 | Karpenter's nodes briefly carry `karpenter.ksroot.com/unregistered:NoSchedule`, about once a minute | Expected while their pool grows: VKE applies the pool's taints again and Karpenter lifts this one. Running pods stay. If it does not go, the controller is not running. |
 | Karpenter creates a second pool of the same plan | The pools are for different taints or VultrNodeClass settings, or the first cannot grow: a node of it is stuck, VKE refused, or its autoscaler is on. The controller's log says when VKE refuses. |
+| Karpenter creates a pool for every batch of nodes, and the log says "VKE refused to grow a node pool" each time | VKE refuses every growth, not one pool's. If its answer in the log is a 403, the API key's user may lack the permission to change node pools. What Vultr answers to such a key has not yet been observed. `karpenter_vultr_api_requests_total{operation="resize_node_pool"}` counts the answers by status. |
 
 ## Known limits
 

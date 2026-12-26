@@ -42,9 +42,9 @@ A pool serves every NodeClaim that needs the same **kind** of node, meaning ever
 
 Karpenter's scheduler and `cheapestCompatible` choose the plan first, at the prices of any NodeOverlays if their gate is on; pools have no say in it. Then, for one kind of node at a time (a lock for each `pool-key`):
 
-1. **Gather.** Karpenter launches the NodeClaims it has decided on at the same time. Each waits one second, and the first to go on acts for all that wait for the same kind.
+1. **Gather.** Karpenter launches the NodeClaims it has decided on at the same time. Each waits one second, and the first to go on acts for all that wait for the same kind, except those deleted meanwhile.
 2. **Look.** List the pools, then the NodeClaims and Nodes, in that order: a node that is taken between the two is then seen as taken.
-3. **Hand out free nodes**, active ones first, to the NodeClaims that have waited longest. A node is free if no NodeClaim has it, it has never registered, and its deletion was never asked for. A node that has been used is not handed on.
+3. **Hand out free nodes**, active ones first, to the NodeClaims that have waited longest. A node is free if no NodeClaim has it, it has never registered, and its deletion was never asked for, or VKE refused it. A node that has been used is not handed on.
 4. **Count what is coming:** nodes that a pool's size promises and that are not listed yet.
 5. **Grow a pool** for those still lacking, by one request for the whole batch. Of several pools that can grow, take the largest, so that small ones empty over time. The request states the size wanted, never a difference, so that repeating it adds nothing.
 6. **Create a pool** only if none can grow, with the whole batch as its quantity. The quota (`VKE_NODE_POOL_QUOTA`, off by default until the real cap is known) is checked here only, and exceeding it is a plain retryable error, never a capacity error.
@@ -67,7 +67,7 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
 
 **Garbage collection** looks once a minute for nodes that no NodeClaim has, and for pools without nodes, and removes them in the same way after 2 minutes. It leaves a free node while a launch may still want it, for at most 30 minutes.
 
-**A pool that lists more nodes than its size** has a node that is about to go: one that VKE is recycling, with its replacement beside it, or one whose deletion was asked for before a restart. Which of them it is cannot be told, so none is handed out or collected while both are listed, nor for 2 minutes after. The nodes added by the provider's own last growth are exempt.
+**A pool that lists more nodes than its size** has a node that is about to go: one that VKE is recycling, with its replacement beside it, or one whose deletion was asked for before a restart. Which of them it is cannot be told, so none is handed out or collected while both are listed, nor for 2 minutes after. A launch that grows such a pool takes the new nodes from VKE's answer. This relies on VKE listing a new node at once, as it did on 2026-12-26: one that is asked for and not listed would make up for the one too many. Recycling itself has not yet been observed (O32 and O34 in the [test plan](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/PLAN.md) are open).
 
 **After a restart** only the memory is lost, not the ownership. What can go wrong then: if a launch is tried again with another plan than before, the first node is left over until garbage collection takes it.
 

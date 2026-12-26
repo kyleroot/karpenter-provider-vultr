@@ -172,11 +172,20 @@ func (p *Provider) removeNode(ctx context.Context, pool vultr.NodePool, v *view,
 		return fmt.Errorf("node %s of node pool %s, while another node goes: %w", nodeID, pool.ID, ErrPending)
 	}
 	p.mu.Lock()
-	if m.tried[nodeID].IsZero() {
+	first := m.tried[nodeID].IsZero()
+	if first {
 		m.tried[nodeID] = p.clock.Now()
 	}
 	p.mu.Unlock()
 	err := p.api.DeleteNode(ctx, p.opts.ClusterID, pool.ID, nodeID)
+	var apiErr *vultr.APIError
+	if first && errors.As(err, &apiErr) && apiErr.StatusCode < 500 && !vultr.IsNotFound(err) {
+		// Refused, so the node is not going. After an earlier attempt whose
+		// answer was lost, it still may be.
+		p.mu.Lock()
+		delete(p.memoryOf(pool.ID).tried, nodeID)
+		p.mu.Unlock()
+	}
 	switch {
 	case vultr.IsNotFound(err):
 		return nil
@@ -237,7 +246,7 @@ func (p *Provider) Machines(ctx context.Context) ([]Machine, error) {
 	defer p.mu.Unlock()
 	waiting := map[string]bool{}
 	for _, l := range p.launches {
-		if l.nodeID == "" {
+		if l.nodeID == "" && v.wanting[l.claim.UID] {
 			waiting[l.key] = true
 		}
 	}

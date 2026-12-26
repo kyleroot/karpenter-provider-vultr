@@ -19,7 +19,6 @@ package vultr
 import (
 	"errors"
 	"net/http"
-	"time"
 )
 
 // Cluster is a VKE cluster.
@@ -46,16 +45,6 @@ type NodePool struct {
 	Labels       map[string]string `json:"labels"`
 	Taints       []Taint           `json:"taints"`
 	Nodes        []Node            `json:"nodes"`
-}
-
-// CreatedAt parses DateCreated; it returns the zero time when the API's
-// value is missing or not RFC 3339.
-func (p NodePool) CreatedAt() time.Time {
-	t, err := time.Parse(time.RFC3339, p.DateCreated)
-	if err != nil {
-		return time.Time{}
-	}
-	return t
 }
 
 // Node is a worker in a node pool. Its id is the id of the underlying Vultr

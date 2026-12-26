@@ -433,7 +433,6 @@ func (c *CloudProvider) toNodeClaim(inst *instance.Instance, it *cloudprovider.I
 	}
 	nodeClaim.Name = inst.NodeClaimName
 	nodeClaim.Labels = labels
-	nodeClaim.CreationTimestamp = metav1.NewTime(inst.CreatedAt)
 	if inst.Deleting {
 		now := metav1.Now()
 		nodeClaim.DeletionTimestamp = &now

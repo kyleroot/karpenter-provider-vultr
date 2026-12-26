@@ -67,9 +67,6 @@ func FuzzDecodeNodePools(f *testing.F) {
 			}
 			return
 		}
-		for _, p := range pools {
-			_ = p.CreatedAt()
-		}
 	})
 }
 

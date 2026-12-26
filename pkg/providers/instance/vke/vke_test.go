@@ -339,7 +339,9 @@ func TestUserDataIsBase64Encoded(t *testing.T) {
 	req := request("uid-1")
 	req.UserData = "#cloud-config\npackages: [htop]\n"
 	req.VPCOnly = true
-	p := vke.NewProvider(api, newCluster(), newClock(), vke.Options{ClusterID: fake.ClusterID})
+	c := newCluster()
+	c.set(vke.Claim{UID: "uid-1"})
+	p := vke.NewProvider(api, c, newClock(), vke.Options{ClusterID: fake.ClusterID})
 	if _, err := p.Create(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -356,6 +358,7 @@ func TestCreateWaitsForTheNode(t *testing.T) {
 	f := newFixture()
 	f.api.NodeDelay = 3
 	f.clock.waited = f.api.Tick
+	f.cluster.set(vke.Claim{UID: "uid-1"})
 	p := vke.NewProvider(f.api, f.cluster, f.clock, vke.Options{ClusterID: fake.ClusterID})
 	inst, err := p.Create(f.ctx, request("uid-1"))
 	if err != nil || inst.ID == "" {
@@ -839,6 +842,138 @@ func TestARecycledNode(t *testing.T) {
 	f.wantSizes(t, 2)
 	if got := f.api.Calls(fake.OpResizeNodePool); got != 1 {
 		t.Errorf("%d resizes, want 1: the replacement serves the last launch", got)
+	}
+}
+
+// The same in a pool that has been grown: that its newest node came with the
+// last growth says nothing about which node goes once that growth is done.
+func TestARecycledNodeOfAGrownPool(t *testing.T) {
+	f := newFixture()
+	f.mustLaunch(t, "a")
+	newest := f.mustLaunch(t, "b")
+	f.collect(t)
+	replacement := f.api.StartRecycle(newest.PoolID, newest.ID)
+	f.collect(t)
+	f.clock.Step(3 * time.Minute)
+	f.collect(t)
+	if nodes := f.api.Pools()[0].Nodes; len(nodes) != 3 {
+		t.Fatalf("nodes = %+v, want the replacement left alone", nodes)
+	}
+	if inst := f.mustLaunch(t, "c"); inst.ID == replacement {
+		t.Fatal("the replacement was handed out while VKE was recycling a node")
+	}
+	f.wantSizes(t, 3)
+}
+
+// A deletion that VKE has refused has not taken place, so it does not hold up
+// that of the pool's other node.
+func TestARefusedDeletionDoesNotDelayAnother(t *testing.T) {
+	for name, refusal := range map[string]error{
+		"not active":  nil, // the fake's own answer
+		"rate limits": &vultr.APIError{StatusCode: 429},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.mustLaunch(t, "a")
+			f.api.NeverActive = refusal == nil
+			b := f.mustLaunch(t, "b")
+			if refusal != nil {
+				f.api.FailNext(fake.OpDeleteNode, fake.Before, refusal)
+			}
+			if err := f.p.Delete(f.ctx, "b", b.ID); !errors.Is(err, refusal) {
+				t.Fatalf("Delete = %v, want %v", err, refusal)
+			}
+			f.wantSizes(t, 2)
+			f.finish(t, "a") // while no time passes
+			f.wantSizes(t, 1)
+		})
+	}
+}
+
+// A NodeClaim that is deleted, or gone, while Create still runs for it gets no
+// node, whether that call or one for another NodeClaim acts next.
+func TestNoNodeForANodeClaimThatWentMeanwhile(t *testing.T) {
+	for name, end := range map[string]func(*cluster){
+		"gone":     func(c *cluster) { c.remove("a") },
+		"deleting": func(c *cluster) { c.set(vke.Claim{UID: "a", Deleting: true}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.clock.waited = func() {
+				f.clock.waited = func() {}
+				end(f.cluster)
+				f.mustLaunch(t, "b")
+				f.wantSizes(t, 1)
+			}
+			f.cluster.set(vke.Claim{UID: "a"})
+			if inst, err := f.p.Create(f.ctx, request("a")); !errors.Is(err, instance.ErrPending) {
+				t.Fatalf("Create = %+v, %v, want ErrPending", inst, err)
+			}
+			f.wantSizes(t, 1)
+		})
+	}
+}
+
+// A launch that failed without a clear answer and was then made again keeps
+// its kind of node: that node is on its way.
+func TestARepeatedLaunchKeepsItsKind(t *testing.T) {
+	f := newFixture()
+	f.api.NodeDelay = 1
+	f.api.FailNext(fake.OpCreateNodePool, fake.Before, errInjected)
+	if _, err := f.launch(request("a")); !errors.Is(err, errInjected) {
+		t.Fatalf("launch = %v", err)
+	}
+	if _, err := f.launch(request("a")); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("launch = %v, want ErrPending", err)
+	}
+	other := request("a")
+	other.Plan = "vhp-4c-8gb-amd"
+	if _, err := f.launch(other); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("launch = %v, want ErrPending", err)
+	}
+	f.wantSizes(t, 1)
+	f.api.Tick()
+	if inst, err := f.launch(other); err != nil || inst.Plan != plan {
+		t.Fatalf("launch = %+v, %v, want the node of the first kind", inst, err)
+	}
+	f.wantSizes(t, 1)
+}
+
+// Core makes one call at a time for a NodeClaim. Calls that overlap all the
+// same, and ask for different kinds, agree on one node. (With -race, this also
+// checks how the launch's kind is read.)
+func TestOverlappingCallsForOneNodeClaim(t *testing.T) {
+	for range 50 {
+		f := newFixture()
+		f.api.FailNext(fake.OpCreateNodePool, fake.Before, errInjected)
+		if _, err := f.launch(request("a")); !errors.Is(err, errInjected) {
+			t.Fatalf("launch = %v", err)
+		}
+		ids := make([]string, 6)
+		var wg sync.WaitGroup
+		for i := range ids {
+			wg.Go(func() {
+				req := request("a")
+				if i%2 == 1 {
+					req.Plan = "vhp-4c-8gb-amd"
+				}
+				inst, err := f.p.Create(f.ctx, req)
+				switch {
+				case err == nil:
+					ids[i] = inst.ID
+				case !errors.Is(err, instance.ErrPending):
+					t.Errorf("Create: %v", err)
+				}
+			})
+		}
+		wg.Wait()
+		want := f.mustLaunch(t, "a").ID
+		for _, id := range ids {
+			if id != "" && id != want {
+				t.Fatalf("one NodeClaim was given the nodes %v and %s", ids, want)
+			}
+		}
+		f.wantSizes(t, 1)
 	}
 }
 

@@ -75,9 +75,6 @@ func TestNodePoolCalls(t *testing.T) {
 	if err != nil || len(pools) != 2 || pools[0].Labels["a"] != "b" || pools[0].Nodes[0].ID != "n1" {
 		t.Errorf("ListNodePools = %+v, %v", pools, err)
 	}
-	if len(pools) == 2 && (pools[1].CreatedAt().IsZero() || !pools[0].CreatedAt().IsZero()) {
-		t.Errorf("CreatedAt: %v and %v", pools[0].CreatedAt(), pools[1].CreatedAt())
-	}
 	pool, err := c.GetNodePool(ctx, "c1", "p1")
 	if err != nil || !pool.AutoScaler || len(pool.Taints) != 1 || pool.Taints[0].Effect != "NoSchedule" {
 		t.Errorf("GetNodePool = %+v, %v", pool, err)

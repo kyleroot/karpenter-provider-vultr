@@ -184,6 +184,9 @@ type view struct {
 	// holder is the NodeClaim that has each node, by instance id: from the
 	// NodeClaims, and from launches whose NodeClaim does not say so yet.
 	holder map[string]Claim
+	// wanting are the uids of the NodeClaims that have no instance and are
+	// not being deleted.
+	wanting map[string]bool
 }
 
 // look reads the pools and then the cluster. In that order, a node that is in
@@ -197,12 +200,14 @@ func (p *Provider) look(ctx context.Context) (*view, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing nodeclaims and nodes: %w", err)
 	}
-	v := &view{pools: pools, Snapshot: snapshot, holder: map[string]Claim{}}
+	v := &view{pools: pools, Snapshot: snapshot, holder: map[string]Claim{}, wanting: map[string]bool{}}
 	exists := map[string]Claim{}
 	for _, c := range snapshot.Claims {
 		exists[c.UID] = c
 		if c.InstanceID != "" {
 			v.holder[c.InstanceID] = c
+		} else if !c.Deleting {
+			v.wanting[c.UID] = true
 		}
 	}
 	p.mu.Lock()
@@ -267,7 +272,6 @@ func toInstance(pool vultr.NodePool, node vultr.Node, holder Claim) *instance.In
 		NodeClaimUID:  holder.UID,
 		NodePoolName:  holder.NodePool,
 		NodeClassHash: pool.Labels[LabelNodeClassHash],
-		CreatedAt:     pool.CreatedAt(),
 		Deleting:      pool.Status == statusDeleting,
 		Altered:       altered(pool),
 	}

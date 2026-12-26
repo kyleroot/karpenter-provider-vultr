@@ -76,7 +76,7 @@ func (p *Provider) Create(ctx context.Context, req instance.CreateRequest) (*ins
 	}
 	deadline := p.clock.Now().Add(p.opts.NodeWait)
 	for {
-		unlock := p.lock(l.key)
+		unlock := p.lockLaunch(l)
 		err := p.serve(ctx, l)
 		inst := p.result(l)
 		unlock()
@@ -119,17 +119,41 @@ func (p *Provider) enter(req instance.CreateRequest) (l *launch, isNew bool) {
 	return l, !ok
 }
 
+// lockLaunch returns once the caller alone may change pools of l's kind. Until
+// then another call for the same NodeClaim may give l another kind; whoever
+// does that holds the lock of the old one.
+func (p *Provider) lockLaunch(l *launch) (unlock func()) {
+	key := func() string {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return l.key
+	}
+	for {
+		locked := key()
+		unlock := p.lock(locked)
+		if key() == locked {
+			return unlock
+		}
+		unlock()
+	}
+}
+
 // reconsider lets a launch whose last attempt may or may not have worked have
 // the kind of node that is asked for now, unless there is one of the first
 // kind for it after all.
 func (p *Provider) reconsider(ctx context.Context, l *launch, req instance.CreateRequest) error {
-	p.mu.Lock()
-	unsure := l.unsure && l.nodeID == "" && l.key != poolKey(req)
-	p.mu.Unlock()
-	if !unsure {
+	unsure := func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return l.unsure && l.nodeID == "" && l.key != poolKey(req)
+	}
+	if !unsure() {
 		return nil
 	}
-	defer p.lock(l.key)()
+	defer p.lockLaunch(l)()
+	if !unsure() {
+		return nil // settled by another call meanwhile
+	}
 	v, err := p.look(ctx)
 	if err != nil {
 		return err
@@ -212,6 +236,11 @@ func (p *Provider) serve(ctx context.Context, l *launch) error {
 		p.fail(l, err)
 		return err
 	}
+	p.mu.Lock()
+	for _, w := range waiting {
+		w.unsure = false
+	}
+	p.mu.Unlock()
 	p.assign(l, v)
 	return nil
 }
@@ -255,7 +284,8 @@ func sameKind(key string, v *view) []vultr.NodePool {
 }
 
 // assign hands the free nodes to the launches of l's kind, longest waiting
-// first, and returns the launches that are left without one.
+// first, and returns the launches that are left without one. A NodeClaim that
+// was deleted while Create still runs for it needs none.
 func (p *Provider) assign(l *launch, v *view) []*launch {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -271,7 +301,7 @@ func (p *Provider) assign(l *launch, v *view) []*launch {
 		if w.nodeID != "" && !slices.ContainsFunc(pools, func(pool vultr.NodePool) bool { return hasNode(pool, w.nodeID) }) {
 			w.nodeID, w.inst = "", nil
 		}
-		if w.nodeID == "" {
+		if w.nodeID == "" && v.wanting[w.claim.UID] {
 			waiting = append(waiting, w)
 		}
 	}
@@ -337,7 +367,6 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 		case err == nil:
 			log.FromContext(ctx).Info("grew node pool", "node-pool-id", pool.ID, "from", size[pool.ID], "to", target)
 			p.changed(pool.ID, target)
-			p.grown(pool)
 			if grown.ID == pool.ID && Shared(*grown) {
 				v.replace(*grown)
 			}
@@ -378,17 +407,6 @@ func (p *Provider) changed(poolID string, size int) {
 	defer p.mu.Unlock()
 	m := p.memoryOf(poolID)
 	m.expect, m.expectAt = size, p.clock.Now()
-}
-
-// grown records which nodes a pool had before VKE accepted to grow it.
-func (p *Provider) grown(pool vultr.NodePool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	before := map[string]bool{}
-	for _, node := range pool.Nodes {
-		before[node.ID] = true
-	}
-	p.memoryOf(pool.ID).before = before
 }
 
 func (p *Provider) createPool(ctx context.Context, key string, v *view, req instance.CreateRequest, quantity int) error {

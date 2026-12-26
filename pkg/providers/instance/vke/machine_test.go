@@ -19,6 +19,7 @@ package vke_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -34,13 +35,14 @@ import (
 // State machine: NodeClaims are launched, retried and deleted, and vanish, at
 // random, while API calls fail before or after taking effect, nodes take time
 // to be listed, to become active and to go, the reported sizes trail, plans
-// sell out, VKE replaces nodes, the controller restarts, garbage collection
+// sell out, VKE replaces and recycles nodes, the controller restarts, garbage collection
 // runs, and pools the provider does not own come and go.
 //
 // Always: no node is given to two NodeClaims; no node of a NodeClaim that is
 // not being deleted goes, unless VKE replaces it; no pool is ever resized
 // downwards; pools the provider does not own are left alone; and no pool is
-// created while one of its kind could plainly be grown. Once everything has
+// created while one of its kind could plainly be grown; and the replacement of
+// a node that VKE is recycling is neither handed out nor deleted. Once everything has
 // settled, there is exactly one node for each NodeClaim, and no empty pool.
 func TestNodesMatchNodeClaims(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
@@ -62,6 +64,8 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 		// held is the node each NodeClaim was given, for as long as it is
 		// entitled to it.
 		held := map[string]string{}
+		// recycling is the replacement of each node VKE is recycling.
+		recycling := map[string]string{}
 		next := 0
 
 		uids := func(pred func(vke.Claim) bool) []string {
@@ -94,6 +98,19 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 			f.api.Tick()
 			f.clock.Step(time.Minute)
 		}
+		finishRecycling := func(id string) {
+			f.api.FinishRecycle(nodes()[id], id)
+			delete(recycling, id)
+			for uid, c := range f.cluster.claims {
+				if c.InstanceID == id { // core finds the instance gone
+					delete(held, uid)
+					c.Deleting = true
+					f.cluster.set(c)
+				}
+			}
+		}
+		// steady says that VKE is not recycling the NodeClaim's node.
+		steady := func(c vke.Claim) bool { return recycling[c.InstanceID] == "" }
 		// growable says that there is a pool of the plan with nothing about
 		// it that could keep it from being grown.
 		growable := func(plan string) bool {
@@ -135,6 +152,11 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 				for other, id := range held {
 					if other != uid && id == inst.ID {
 						t.Fatalf("node %s was given to %s and %s", id, other, uid)
+					}
+				}
+				for old, replacement := range recycling {
+					if inst.ID == replacement {
+						t.Fatalf("%s was given %s, the replacement of %s, which VKE is recycling", uid, inst.ID, old)
 					}
 				}
 				if had := held[uid]; had != "" && had != inst.ID {
@@ -193,7 +215,7 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 				f.cluster.registered[f.cluster.claims[uid].InstanceID] = true
 			},
 			"delete": func(t *rapid.T) {
-				uid := pick(t, func(vke.Claim) bool { return true })
+				uid := pick(t, steady)
 				switch rapid.SampledFrom([]string{"none", "none", "list fails", "delete fails", "delete answer lost"}).Draw(t, "fault") {
 				case "list fails":
 					f.api.FailNext(fake.OpListNodePools, fake.Before, errInjected)
@@ -214,7 +236,7 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 				f.api.ClearFaults()
 			},
 			"a nodeclaim vanishes, its node stays": func(t *rapid.T) {
-				uid := pick(t, func(vke.Claim) bool { return true })
+				uid := pick(t, steady)
 				f.cluster.remove(uid)
 				delete(held, uid)
 			},
@@ -257,7 +279,7 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 				foreign[pool.ID] = true
 			},
 			"VKE replaces a node": func(t *rapid.T) {
-				uid := pick(t, func(c vke.Claim) bool { return c.InstanceID != "" && !c.Deleting })
+				uid := pick(t, func(c vke.Claim) bool { return c.InstanceID != "" && !c.Deleting && steady(c) })
 				id := f.cluster.claims[uid].InstanceID
 				if f.api.ReplaceNodeByID(id) {
 					// Core finds the instance gone and deletes the NodeClaim.
@@ -267,7 +289,36 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 					f.cluster.set(claim)
 				}
 			},
+			"VKE starts to recycle a node": func(t *rapid.T) {
+				// A new node that is not listed yet would make up for the
+				// one too many, and hide it. VKE lists nodes at once
+				// (2026-12-26).
+				if f.api.NodeDelay > 0 {
+					t.Skip("nodes are listed late")
+				}
+				uid := pick(t, func(c vke.Claim) bool { return c.InstanceID != "" && !c.Deleting && steady(c) })
+				id := f.cluster.claims[uid].InstanceID
+				f.collect(t) // which looks at the pools every minute
+				for _, pool := range f.api.Pools() {
+					if pool.ID != nodes()[id] {
+						continue
+					}
+					if pool.Status != fake.StatusActive || len(pool.Nodes) != pool.NodeQuantity {
+						t.Skip("the pool is changing")
+					}
+					recycling[id] = f.api.StartRecycle(pool.ID, id)
+				}
+			},
+			"VKE is done recycling a node": func(t *rapid.T) {
+				if len(recycling) == 0 {
+					t.Skip("none")
+				}
+				finishRecycling(rapid.SampledFrom(slices.Sorted(maps.Keys(recycling))).Draw(t, "node"))
+			},
 			"everything settles": func(t *rapid.T) {
+				for _, id := range slices.Sorted(maps.Keys(recycling)) {
+					finishRecycling(id)
+				}
 				for _, plan := range plans {
 					soldOut[plan] = false
 					f.api.SetOutOfStock(plan, false)
@@ -334,6 +385,12 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 				for uid, id := range held {
 					if _, ok := listed[id]; !ok {
 						t.Fatalf("node %s of NodeClaim %s, which is not being deleted, is gone", id, uid)
+					}
+				}
+
+				for old, replacement := range recycling {
+					if _, ok := listed[replacement]; !ok {
+						t.Fatalf("node %s is gone, the replacement of %s, which VKE is recycling", replacement, old)
 					}
 				}
 

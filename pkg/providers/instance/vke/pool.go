@@ -170,18 +170,15 @@ type poolMemory struct {
 	// settleTime. Zero means that nothing is expected.
 	expect   int
 	expectAt time.Time
-	// tried is when the deletion of each node was first asked for, whatever
-	// came of it. Such a node is never handed out. deleted are those of them for which
-	// VKE has accepted it.
+	// tried is when the deletion of each node was first asked for, unless
+	// VKE refused it. Such a node is never handed out. deleted are those of
+	// them for which VKE has accepted it.
 	tried   map[string]time.Time
 	deleted map[string]time.Time
-	// before are the nodes the pool had when it was last grown. Any other
-	// is new, and here to stay.
-	before map[string]bool
 	// doubtful is when each node was last seen while the pool listed more
-	// nodes than its size, unless the node is known to be new. One of them
-	// is about to go: a node whose deletion was asked for before a restart,
-	// or one that VKE is recycling and has put a replacement beside.
+	// nodes than its size. One of them is about to go: a node whose deletion
+	// was asked for before a restart, or one that VKE is recycling and has
+	// put a replacement beside.
 	doubtful map[string]time.Time
 	// shortSince is since when the pool lists fewer nodes than its size.
 	shortSince time.Time
@@ -266,9 +263,7 @@ func (m *poolMemory) settle(pool vultr.NodePool, now time.Time) {
 	maps.DeleteFunc(m.doubtful, func(_ string, at time.Time) bool { return now.Sub(at) >= settleTime })
 	if len(present) > m.size(pool) {
 		for _, node := range present {
-			if m.before == nil || m.before[node.ID] {
-				m.doubtful[node.ID] = now
-			}
+			m.doubtful[node.ID] = now
 		}
 		if m.crowdedSince.IsZero() {
 			m.crowdedSince = now
