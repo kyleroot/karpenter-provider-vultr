@@ -13,6 +13,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# build-push-action's log, summary and stored build record would otherwise
+# hold the whole event that started the run, with names, email addresses and
+# the text of the pull request.
+env:
+  BUILDX_METADATA_PROVENANCE: disabled
+  DOCKER_BUILD_SUMMARY: false
+  DOCKER_BUILD_RECORD_UPLOAD: false
+
 jobs:
   # Each job below compiles different things, so each keeps its own cache
   # and they run side by side.

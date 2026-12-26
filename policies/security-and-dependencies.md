@@ -38,6 +38,7 @@ A Vultr API key gives access to the whole account, not to one cluster. The proje
 
 - The image is built from `Dockerfile` onto a distroless base, and runs as a non-root user.
 - The `image` workflow publishes it, on a push to `main`, on a version tag, or when started by hand; never for a pull request. It is the only workflow that may write packages. An image tagged only `sha-` is for testing and is not a release.
+- The workflows that build the image keep the event that started them out of the log, the build record and the image: it holds names, email addresses and the text of the pull request. This is why the image has no provenance attestation.
 - The Go release that builds the image should not be older than the one in `go.mod`.
 - The chart is adapted from Karpenter's own. Changes that widen what the controller may do (RBAC rules, host access, privileges) are called out in the commit message.
 

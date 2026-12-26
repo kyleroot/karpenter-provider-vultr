@@ -21,6 +21,14 @@ permissions:
   contents: read
   packages: write
 
+# build-push-action's log, summary and stored build record would otherwise
+# hold the whole event that started the run, with names, email addresses and
+# the text of the pull request.
+env:
+  BUILDX_METADATA_PROVENANCE: disabled
+  DOCKER_BUILD_SUMMARY: false
+  DOCKER_BUILD_RECORD_UPLOAD: false
+
 jobs:
   push:
     runs-on: ubuntu-latest
@@ -49,6 +57,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          # The attestation can hold the same event as the log.
+          provenance: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
