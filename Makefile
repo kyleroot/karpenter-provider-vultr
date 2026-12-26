@@ -54,10 +54,11 @@ chart-crds: ## Copy the CRDs (core's and the provider's) into the Helm chart
 	cp pkg/apis/crds/*.yaml $(CHART)/crds/
 	chmod u+w $(CHART)/crds/*.yaml
 
-chart-lint: ## Lint the Helm chart, render it, and check the feature gates it sets
+chart-lint: ## Lint the Helm chart, render it, and check its feature gates and image tag
 	$(HELM) lint $(CHART) --set vultr.clusterID=example --set vultr.apiKey.existingSecret=example
 	$(HELM) template karpenter $(CHART) --namespace karpenter --set vultr.clusterID=example --set vultr.apiKey.existingSecret=example > /dev/null
 	HELM="$(HELM)" test/chart/feature-gates.sh
+	HELM="$(HELM)" test/chart/image-tag.sh
 
 chart-test-images: ## Build the images chart-test installs: the controller, and a fake Vultr API
 	docker build -t karpenter-provider-vultr:ci .

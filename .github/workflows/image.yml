@@ -46,9 +46,11 @@ jobs:
           # hack/e2e/up.sh looks for "sha-" and seven characters.
           DOCKER_METADATA_SHORT_SHA_LENGTH: 7
         with:
+          # {{raw}} is the git tag as it is, "v1.2.3", which the chart asks for.
+          # Another pattern would lose the "v" of a pre-release.
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
+            type=semver,pattern={{raw}}
             type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' }}
             type=sha,format=short
       # Vultr has no ARM instances, so the image is amd64 only.
