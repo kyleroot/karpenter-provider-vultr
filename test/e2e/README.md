@@ -77,6 +77,8 @@ E2E_GPU_MAX_COST=1 hack/e2e/gpu.sh
 
 `hack/e2e/survey.py` lists the plans that could be VKE nodes, whether they are in stock in a region, and what launching each once would cost. It creates nothing and needs no API key.
 
+`hack/e2e/survey.sh` launches one plan of each family and size, on a cluster of its own, and reports where the provider's prediction was wrong. **It spends money**, up to a ceiling you give it; `E2E_SURVEY_DRY_RUN=1` prints the plans and the cost instead. It destroys the cluster whatever happens. Run B in [the plan](PLAN.md#b-one-plan-of-each-family-and-size) has the details. (Written 2026-12-25, and tried only against stand-ins.)
+
 ### What the run did on Vultr's side
 
 The controller counts its requests to the Vultr API, how long node pools take, and how often it has to remove a taint VKE put back (see [Monitoring](../../docs/monitoring.md)). `hack/e2e/metrics.py` saves those metrics and reports what changed over a run:

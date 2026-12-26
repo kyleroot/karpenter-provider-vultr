@@ -21,6 +21,13 @@ spec:
             file: assert-ready.yaml
         - assert:
             file: assert-node.yaml
+    # Karpenter writes the labels it expects onto the node when it registers,
+    # so the assertion above holds even where VKE sets another value. This
+    # looks at who set each one, and fails if it was Karpenter.
+    - name: VKE itself set the labels
+      try:
+        - script:
+            content: ../../../hack/e2e/survey-run.py labels e2e-vke-labels
     - name: record every label VKE and Karpenter put on the node
       try:
         - script:

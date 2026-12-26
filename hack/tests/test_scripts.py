@@ -37,6 +37,7 @@ orphan = load("orphan_pool", "e2e/orphan-pool.py")
 record = load("record", "e2e/record.py")
 image = load("image_exists", "e2e/image-exists.py")
 survey = load("survey", "e2e/survey.py")
+survey_run = load("survey_run", "e2e/survey-run.py")
 alerts = load("alerts_check", "alerts-check.py")
 
 
@@ -371,6 +372,7 @@ class Shell(unittest.TestCase):
     TERRAFORM = """echo "terraform $*" >>"$CALLS"
 case " $* " in
   *" output "*) echo cluster-1; exit 0 ;;
+  *" state list "*) echo "${OLD_CLUSTER:-}"; exit 0 ;;
   *" $HANG "*) trap 'echo interrupted >>"$CALLS"; exit 1' INT; while :; do sleep 0.1; done ;;
   *" destroy "*) rm -f "$KUBECONFIG"; exit "${DESTROY_STATUS:-0}" ;;
   *" apply "*) exit "${APPLY_STATUS:-0}" ;;
@@ -394,7 +396,7 @@ exit 0
         self.addCleanup(shutil.rmtree, self.dir)
         self.state = self.dir / "state"
         self.state.mkdir()
-        for name in ("up.sh", "down.sh", "gpu.sh"):
+        for name in ("up.sh", "down.sh", "gpu.sh", "survey.sh"):
             self.write(f"hack/e2e/{name}", (HACK / "e2e" / name).read_text())
         self.write("bin/terraform", "#!/usr/bin/env bash\n" + self.TERRAFORM)
         self.write("bin/kubectl", "#!/usr/bin/env bash\n" + self.KUBECTL)
@@ -467,6 +469,53 @@ exit 0
                 r"allowedPlanTypes=vc2\,vhf\,vhp\,voc\,vdm ", "E2E_SELECTOR=gpu=true", "delete nodepools.karpenter.sh e2e-gpu ",
                 "pools --nodepool e2e-gpu --expect 0", "allowedPlanTypes= ")]
             self.assertEqual(order, sorted(order))
+
+    def survey_sh(self, up="", run="", down="", **env):
+        """survey.sh, with up.sh, the survey and down.sh as stand-ins."""
+        for name, body in (("up.sh", up), ("survey-run.py", run), ("down.sh", down)):
+            self.write(f"hack/e2e/{name}", f'#!/usr/bin/env bash\necho "{name} $E2E_LABEL $E2E_REGION ${{VKE_CLUSTER_ID:-}} $*" >>"$CALLS"\n{body}\n')
+        status, out, calls = self.run_script("survey.sh", **{"E2E_SURVEY_MAX_COST": "10", **env})
+        return status, out, [line for line in calls.splitlines() if not line.startswith("terraform")]
+
+    def test_survey_makes_a_cluster_of_its_own_and_destroys_it(self):
+        status, _, calls = self.survey_sh()
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [
+            "survey --region waw --per-size --max-hourly 1 --max-total 10",
+            "up.sh karpenter-survey waw  ",
+            f"survey-run.py karpenter-survey waw cluster-1 run --per-size --max-hourly 1 --max-total 10 {self.state}/survey/results.jsonl",
+            "down.sh karpenter-survey waw cluster-1 "])
+        self.assertFalse("karpenter-test-e2e".startswith("karpenter-survey"))  # down.sh deletes by the beginning of a name
+
+    def test_survey_destroys_the_cluster_after_any_failure(self):
+        for failing in ({"up": "exit 3"}, {"run": "exit 3"}):
+            status, _, calls = self.survey_sh(**failing)
+            self.assertEqual((status, calls[-1].split()[0]), (3, "down.sh"))
+        status, out, _ = self.survey_sh(down="exit 1")
+        self.assertEqual(status, 1)
+        self.assertIn("TEARDOWN FAILED", out)
+
+    def test_survey_interrupted_lets_the_step_end_and_then_destroys_the_cluster(self):
+        # Two signals: one while the survey runs, one while it removes its nodes.
+        waits = "trap 'touch \"$CALLS.1\"' TERM; kill -TERM $PPID; until [ -e \"$CALLS.1\" ]; do sleep 0.1; done; " \
+                "kill -TERM $PPID; sleep 0.5; echo removed >>\"$CALLS\"; exit 1"
+        for step in ("up", "run"):
+            (self.dir / "calls.1").unlink(missing_ok=True)
+            status, _, calls = self.survey_sh(**{step: waits})
+            self.assertEqual(status, 130)
+            self.assertEqual([c.split()[0] for c in calls[-2:]], ["removed", "down.sh"])
+
+    def test_survey_creates_nothing_for_a_dry_run_or_above_the_ceiling_or_beside_a_cluster(self):
+        self.assertEqual(self.survey_sh(E2E_SURVEY_DRY_RUN="1", VULTR_API_KEY="")[::2],
+                         (0, ["survey --region waw --per-size --max-hourly 1 --max-total 10"]))
+        self.assertEqual(self.survey_sh(E2E_SURVEY_MAX_COST="")[::2], (1, []))
+        status, _, calls = self.survey_sh(SURVEY_STATUS="1")
+        self.assertEqual((status, len(calls)), (1, 1))
+        (self.state / "survey").mkdir(exist_ok=True)
+        (self.state / "survey/terraform.tfstate").write_text("{}")
+        status, out, calls = self.survey_sh(OLD_CLUSTER="vultr_kubernetes.test")
+        self.assertEqual((status, len(calls)), (1, 1))
+        self.assertIn("holds a cluster from an earlier run", out)
 
     def test_gpu_fails_loudly_if_a_node_pool_is_left(self):
         status, out, calls = self.run_script("gpu.sh", POOLS_STATUS="1", **self.GPU)
@@ -806,6 +855,292 @@ class Survey(unittest.TestCase):
             raise OSError("down")
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(survey.main([], fetch), 2)
+
+
+class SurveyWorld:
+    """Vultr, a cluster with Karpenter, and a clock that only sleeping moves.
+    A pool is made at once and its node is ready after `ready` seconds."""
+
+    def __init__(self, plans, ready=240):
+        self.plans, self.ready = plans, ready
+        self.stock = {p["id"] for p in plans}
+        self.time, self.live, self.launches, self.billed, self.most = 1e9, {}, [], 0.0, 0
+        self.refused, self.never, self.stuck, self.slow, self.deaf = set(), set(), set(), set(), False
+        self.at = lambda world: None  # called at each sleep
+
+    def now(self):
+        return self.time
+
+    def sleep(self, seconds):
+        self.time += seconds
+        self.at(self)
+
+    def offers(self, region):
+        if self.deaf:
+            raise OSError("no answer")
+        return self.plans, self.stock
+
+    def names(self, refused):
+        return {survey_run.PREFIX + n for n in self.live if refused or n not in self.refused}
+
+    def pools(self):
+        if self.deaf:
+            raise OSError("no answer")
+        return self.names(False)
+
+    def nodepools(self):
+        return self.names(True)
+
+    def launch(self, name, plan):
+        assert plan["id"] not in self.live
+        self.live[plan["id"]] = self.time
+        self.launches.append(plan["id"])
+        self.most = max(self.most, len(self.live))
+
+    def look(self, name):
+        name = name.removeprefix(survey_run.PREFIX)
+        if name not in self.live or name in self.refused | self.never or self.time - self.live[name] < self.ready + 60 * (name in self.slow):
+            return None, None
+        return SurveyRun.CLAIM, SurveyRun.node()
+
+    def remove(self, name):
+        name = name.removeprefix(survey_run.PREFIX)
+        if name in self.live and name not in self.stuck:
+            started = self.live.pop(name)
+            if name not in self.refused:
+                price = next(p["hourly_cost"] for p in self.plans if p["id"] == name)
+                self.billed += price * survey_run.hours(self.time - started)
+
+
+class SurveyRun(unittest.TestCase):
+    CLAIM = {"metadata": {"creationTimestamp": "2026-12-25T10:00:00Z"}, "status": {
+        "capacity": {"cpu": "2"}, "allocatable": {"cpu": "1800m", "memory": "3Gi"},
+        "conditions": [{"type": t, "status": "True", "lastTransitionTime": f"2026-12-25T10:0{m}:00Z"} for t, m in (("Registered", 3), ("Initialized", 4))]}}
+
+    @staticmethod
+    def node(gpu="false", gpu_owner="vke"):
+        entry = lambda manager, *labels: {"manager": manager, "fieldsV1": {"f:metadata": {"f:labels": {"f:" + l: {} for l in labels}}}}
+        return {"metadata": {"labels": {"karpenter.sh/registered": "true", "vke.vultr.com/gpu": gpu, "vultr.com/baremetal": "false"},
+                             "managedFields": [entry("vke", "vultr.com/baremetal"), entry("karp", "karpenter.sh/registered"), entry(gpu_owner, "vke.vultr.com/gpu")]},
+                "status": {"capacity": {"cpu": "2"}, "allocatable": {"cpu": "1800m", "memory": "3100Mi"}, "conditions": [{"type": "Ready", "status": "True"}]}}
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.file = str(self.dir / "results.jsonl")
+
+    @staticmethod
+    def plans(n, cost=0.5):
+        return [Survey.plan(f"p{i}", cost=cost) for i in range(n)]
+
+    def survey(self, world, total=100, again=False):
+        self.said = []
+        return survey_run.Survey(world, survey_run.Results(self.file), "waw", lambda plans: list(plans), total, again, self.said.append)
+
+    def status(self):
+        return {n: line["status"] for n, line in survey_run.Results(self.file).last().items()}
+
+    def test_every_plan_is_launched_once_and_removed(self):
+        world = SurveyWorld(self.plans(7))
+        self.assertTrue(self.survey(world).run())
+        self.assertEqual(sorted(world.launches), [f"p{i}" for i in range(7)])
+        self.assertEqual((world.most, world.live), (3, {}))
+        self.assertEqual(set(self.status().values()), {"measured"})
+        self.assertAlmostEqual(survey_run.Results(self.file).spent(), world.billed)
+
+    def test_done_plans_are_not_launched_again(self):
+        self.assertTrue(self.survey(SurveyWorld(self.plans(3))).run())
+        world = SurveyWorld(self.plans(5))
+        self.assertTrue(self.survey(world).run())
+        self.assertEqual(world.launches, ["p3", "p4"])
+        self.assertAlmostEqual(survey_run.Results(self.file).spent(), 2.5)
+
+    def test_it_stops_before_the_ceiling_and_counts_earlier_runs(self):
+        for _ in range(2):
+            world = SurveyWorld(self.plans(9))
+            self.assertFalse(self.survey(world, total=2.2).run())
+            self.assertEqual(world.live, {})
+        self.assertEqual(world.launches, [])  # the second run had nothing left to spend
+        self.assertEqual(len(self.status()), 4)
+        self.assertTrue(any("above the limit of $2.20" in s for s in self.said))
+
+    def test_the_ceiling_uses_the_price_of_the_moment(self):
+        world = SurveyWorld(self.plans(6))
+
+        def dearer(w):
+            w.plans = self.plans(6, cost=2)
+        world.at = dearer
+        self.assertFalse(self.survey(world, total=3).run())
+        self.assertEqual(len(world.launches), 3)
+
+    def test_out_of_stock_and_refused_plans_cost_nothing_and_are_tried_again(self):
+        world = SurveyWorld(self.plans(4))
+        world.stock.remove("p1")
+        world.refused.add("p2")
+        self.assertFalse(self.survey(world).run())
+        self.assertEqual(self.status(), {"p0": "measured", "p1": "not tested", "p2": "not tested", "p3": "measured"})
+        self.assertAlmostEqual(survey_run.Results(self.file).spent(), 1.0)
+        world = SurveyWorld(self.plans(4))
+        self.assertTrue(self.survey(world).run())
+        self.assertEqual(world.launches, ["p1", "p2"])
+
+    def test_a_node_that_is_never_ready_is_removed_and_not_paid_for_again(self):
+        world = SurveyWorld(self.plans(3))
+        world.never.add("p1")
+        self.assertFalse(self.survey(world).run())
+        self.assertEqual((self.status()["p1"], world.live), ("never ready", {}))
+        world = SurveyWorld(self.plans(3))
+        self.assertFalse(self.survey(world).run())
+        self.assertEqual(world.launches, [])
+        self.assertTrue(self.survey(world, again=True).run())
+        self.assertEqual(world.launches, ["p1"])
+
+    def test_three_failures_in_a_row_stop_the_run(self):
+        world = SurveyWorld(self.plans(9))
+        world.never.update(p["id"] for p in world.plans)
+        self.assertFalse(self.survey(world).run())
+        self.assertEqual((len(world.launches), world.live), (3, {}))
+
+    def test_a_node_that_does_not_go_stops_the_run_and_is_named(self):
+        world = SurveyWorld(self.plans(60))
+        world.stuck.add("p1")
+        world.slow.add("p2")  # so that the other two nodes do not go at the same moment
+        self.assertFalse(self.survey(world).run())
+        self.assertEqual(list(world.live), ["p1"])
+        self.assertLess(len(world.launches), 20)
+        self.assertTrue(any("STILL THERE" in s and "e2e-survey-p1" in s for s in self.said))
+        self.assertTrue(survey_run.Results(self.file).last()["p1"]["left"])
+
+    def test_an_interrupt_removes_the_nodes_and_a_second_one_changes_nothing(self):
+        for after in (15, 300):
+            world, self.file = SurveyWorld(self.plans(9)), str(self.dir / f"{after}.jsonl")
+            it = self.survey(world)
+
+            def signals(w):
+                if w.time >= 1e9 + after:
+                    it.interrupt()
+            world.at = signals
+            self.assertFalse(it.run())
+            self.assertEqual((world.live, survey_run.Results(self.file).open()), ({}, []))
+            self.assertLess(world.time, 1e9 + after + 60)  # it does not wait for them to be ready
+            self.assertLessEqual(len(world.launches), 6)
+            again = SurveyWorld(self.plans(9))
+            self.survey(again).run()
+            self.assertEqual(set(world.launches) & set(again.launches), set())
+
+    def test_an_unexpected_error_still_removes_the_nodes(self):
+        world = SurveyWorld(self.plans(3))
+        world.look = mock.Mock(side_effect=RuntimeError("a fault in the script"))
+        with self.assertRaises(RuntimeError):
+            self.survey(world).run()
+        self.assertEqual((len(world.launches), world.live), (1 + 2, {}))
+
+    def test_a_run_that_was_killed_is_cleaned_up_and_counted(self):
+        world = SurveyWorld(self.plans(3))
+        world.at = mock.Mock(side_effect=SystemError)
+        it = self.survey(world)
+        it.drain = lambda: None  # killed: nothing is removed
+        it.nothing_left = lambda: False
+        with self.assertRaises(SystemError):
+            it.run()
+        self.assertEqual(len(world.live), 3)
+        world.at, world.launches = lambda w: None, []
+        world.time += 2 * 3600 - 60
+        self.assertFalse(self.survey(world).run())
+        self.assertEqual((world.live, world.launches), ({}, []))
+        self.assertAlmostEqual(survey_run.Results(self.file).spent(), 3 * 2 * 0.5)
+
+    def test_nodes_of_another_file_are_not_touched_nor_added_to(self):
+        world = SurveyWorld(self.plans(3))
+        world.live["other"] = world.time
+        world.plans.append(Survey.plan("other"))
+        with self.assertRaises(SystemExit):
+            self.survey(world).run()
+        self.assertEqual((list(world.live), world.launches), (["other"], []))
+
+    def test_no_answer_from_vultr_is_not_taken_for_nothing_left(self):
+        world = SurveyWorld(self.plans(3))
+
+        def deaf(w):
+            w.deaf = True
+        world.at = deaf
+        self.assertFalse(self.survey(world).run())
+        self.assertTrue(any("not known" in s for s in self.said))
+        self.assertEqual(set(self.status().values()), {"measured"})
+        self.assertTrue(all(line["left"] for line in survey_run.Results(self.file).last().values()))
+
+    def test_whatever_happens_the_ceiling_holds_and_nothing_is_left(self):
+        for seed in range(300):
+            rng = random.Random(seed)
+            plans = [Survey.plan(f"p{i}", cost=rng.randint(1, 20) / 10) for i in range(rng.randint(1, 12))]
+            self.file = str(self.dir / f"r{seed}.jsonl")
+            total, billed, paid = rng.randint(0, 100) / 10, 0.0, []
+            for _ in range(3):
+                world = SurveyWorld(plans, ready=rng.randint(0, 1500))
+                some = lambda: {p["id"] for p in plans if rng.random() < 0.2}
+                world.refused, world.never = some(), some()
+                world.stock -= some()
+                it, stop = self.survey(world, total), rng.choice([None, rng.randint(0, 4000)])
+
+                def signal(w):
+                    if stop is not None and w.time > 1e9 + stop:
+                        it.interrupt()
+                world.at = signal
+                it.run()
+                billed += world.billed
+                paid += [n for n in world.launches if n not in world.refused]
+                self.assertEqual(world.live, {}, seed)
+                self.assertLessEqual(world.most, 3)
+            self.assertLessEqual(billed, total + 1e-6, seed)
+            self.assertLessEqual(billed, survey_run.Results(self.file).spent() + 1e-6, seed)
+            self.assertEqual(len(paid), len(set(paid)), seed)
+
+    def test_a_label_counts_as_vkes_only_if_vke_set_it(self):
+        origins = survey_run.label_origins(self.node())
+        self.assertEqual((origins["vke.vultr.com/gpu"], origins["vultr.com/baremetal"]), ("vke", "vke"))
+        self.assertEqual(origins["topology.kubernetes.io/region"], "absent")
+        self.assertEqual(survey_run.label_origins(self.node(gpu_owner="karp"))["vke.vultr.com/gpu"], "karpenter")
+        node = self.node()
+        del node["metadata"]["managedFields"]
+        self.assertEqual(survey_run.label_origins(node)["vke.vultr.com/gpu"], "not known")
+
+    def test_the_report_names_what_was_predicted_wrongly(self):
+        line = survey_run.measure(self.CLAIM, self.node(gpu_owner="karp"))
+        self.assertEqual((line["registered_s"], line["ready_s"]), (180, 240))
+        found = survey_run.differences(line)
+        self.assertIn("label vke.vultr.com/gpu: VKE did not set it to false", found)
+        self.assertFalse([f for f in found if "allocatable" in f])
+        line["predicted"]["allocatable"].update({"cpu": "1900m", "memory": "2Gi", "nvidia.com/gpu": "1"})
+        found = " ".join(survey_run.differences(line))
+        for want in ("cpu: expected 1900m, has 1800m", "memory: expected only 2Gi of 3100Mi", "nvidia.com/gpu: expected 1, has none"):
+            self.assertIn(want, found)
+
+    def test_a_line_cut_short_costs_only_itself(self):
+        results = survey_run.Results(self.file)
+        results.add(plan="a", status="measured", cost=1)
+        with open(self.file, "a", encoding="utf-8") as f:
+            f.write('{"plan": "b", "sta')
+        with contextlib.redirect_stderr(io.StringIO()):
+            survey_run.Results(self.file).add(plan="c", status="measured", cost=2)
+            self.assertEqual(sorted(survey_run.Results(self.file).last()), ["a", "c"])
+
+    def test_nothing_starts_without_a_choice_of_plans_and_a_ceiling(self):
+        for args in (["run", self.file, "--max-total", "5"], ["run", self.file, "--max-hourly", "1"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped, \
+                    mock.patch.object(survey_run, "World") as world:
+                survey_run.main(args)
+            self.assertEqual(stopped.exception.code, 2)
+            world.assert_not_called()
+
+    def test_the_choice_stays_what_it_was_when_prices_change(self):
+        args = mock.Mock(plans="", per_size=True, max_hourly=1.0)
+        choose = survey_run.chooser(args, "waw")
+        a, b, gpu = Survey.plan("a", cost=0.1), Survey.plan("b", cost=0.2), Survey.plan("g", "vdm", 0.1)
+        self.assertEqual([p["id"] for p in choose([a, b, gpu])], ["a"])
+        a["hourly_cost"] = 0.3
+        self.assertEqual([p["id"] for p in choose([a, b, gpu])], ["a"])
+        a["hourly_cost"] = 1.1
+        self.assertEqual(choose([a, b, gpu]), [])
 
 
 class AlertsCheck(unittest.TestCase):
