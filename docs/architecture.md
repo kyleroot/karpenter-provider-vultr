@@ -81,7 +81,7 @@ Core adds its own drift checks for NodePool changes.
 - **Zones.** A Vultr region has none. The region id is used as the zone label, so zone-based topology spread sees one zone.
 - **Spot.** Every offering is `on-demand`.
 - **ARM.** Every instance type is `amd64`.
-- **In-place reboot.** VKE's "recycle" destroys and redeploys a node, so the provider does not implement Karpenter's reboot.
+- **In-place reboot.** VKE's "recycle" replaces a node with a new one, so the provider does not implement Karpenter's reboot.
 
 ## Code layout
 
