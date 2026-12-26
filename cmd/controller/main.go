@@ -69,7 +69,8 @@ func main() {
 	instances := vke.NewProvider(api, op.Clock, vke.Options{ClusterID: opts.ClusterID, PoolQuota: opts.PoolQuota})
 	unavailable := cache.NewUnavailableOfferings(op.Clock, cache.UnavailableOfferingsTTL)
 
-	undecorated := cloudprovider.New(op.GetClient(), instanceTypes, instances, unavailable, cluster.Region)
+	undecorated := cloudprovider.New(op.GetClient(), instanceTypes, instances, unavailable, cluster.Region).
+		WithOverlays(op.InstanceTypeStore)
 	cloudProvider := overlay.Decorate(undecorated, op.GetClient(), op.InstanceTypeStore)
 	repairPolicyMatcher := lo.Must(health.NewRepairPolicyMatcher(ctx, cloudProvider))
 	clusterState := state.NewCluster(op.Clock, op.GetClient(), cloudProvider, state.WithRepairPolicyMatcher(repairPolicyMatcher))

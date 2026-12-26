@@ -60,6 +60,7 @@ Building against `main` on 2026-12-04 (91 commits past v1.15.2): **the controlle
 |---|---|
 | Register capacity types with `SetCapacityTypeClassResolver` | Not available in v1.15.x; do it when upgrading to v1.16 (see above) |
 | `overlay.Decorate`, `health.NewRepairPolicyMatcher`, `state.NewCluster`; decorated and undecorated providers passed to `controllers.NewControllers` | Matches (`cmd/controller/main.go`) |
+| `Create` chooses a plan by the overlaid prices and resources when the `NodeOverlay` gate is on | Matches since 2026-12-26: it applies core's `InstanceTypeStore`, as the decorator does for `GetInstanceTypes` (`pkg/cloudprovider/overlay.go`) |
 | `Delete` safe to repeat, `NodeClaimNotFoundError` once gone | Matches |
 | `Get` returns `NodeClaimNotFoundError` for a missing instance | Matches |
 | `List` must include every live instance, or its NodeClaim is collected | Lists every owned pool that has a node. A pool with no node yet is left out, which is safe: garbage collection only acts on registered NodeClaims |

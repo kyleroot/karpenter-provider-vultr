@@ -15,7 +15,7 @@ Requires Go 1.26.12 or later. Go downloads the right toolchain on first build. T
 | `make test-scripts` | Tests of the scripts in `hack/` against a fake Vultr API. Part of `make test`. Needs Python 3. |
 | `make test-unit` | Only the tests that need no API server |
 | `make fuzz` | Fuzzes all input parsers (`FUZZTIME ?= 10s` per target) |
-| `make chart-lint` | Lints and renders the Helm chart |
+| `make chart-lint` | Lints and renders the Helm chart, and checks the feature gates it sets |
 | `make chart-test` | Installs the Helm chart on a throwaway local cluster and checks that the controller runs; see [The chart on a local cluster](#the-chart-on-a-local-cluster). Needs Docker, `kubectl` and OpenSSL, and `make chart-test-images` first. |
 | `make alerts-check` | Checks the example alert rules in [Monitoring](monitoring.md#example-alerts) with `promtool`, and tests when each one fires. Needs Python 3. |
 | `make e2e-lint` | Checks the live test scenario files, without a cluster |
@@ -71,6 +71,7 @@ When the real API turns out to behave differently from the fake, the fake is cor
 - the key in the Secret is the one the controller sends;
 - the chart's permissions cover start-up, the regular work, events, and lifting finalizers: nothing is logged as forbidden, and no error is logged, except the one line of a replica that finds the leader lease just created by the other;
 - `examples/default.yaml` is accepted and becomes Ready;
+- with the `NodeOverlay` feature gate on, a NodeOverlay becomes Ready;
 - everything can be removed again.
 
 **It does not show** anything about VKE: how it behaves, its networking, storage or timing, or whether a node joins. No node is launched, so the permissions that are used only then (binding a node to its NodeClaim, evicting pods, removing a node) are not exercised. The fake knows only what has been seen of the Vultr API so far. The ServiceMonitor is not installed. The [live test plan](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/PLAN.md) covers what needs a real cluster.
