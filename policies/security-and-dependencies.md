@@ -41,6 +41,14 @@ A Vultr API key gives access to the whole account, not to one cluster. The proje
 - The Go release that builds the image should not be older than the one in `go.mod`.
 - The chart is adapted from Karpenter's own. Changes that widen what the controller may do (RBAC rules, host access, privileges) are called out in the commit message.
 
+## The automated review
+
+The `review` workflow sends the change under review, and the files around it, to Google's Gemini API.
+
+- The model can only read files in the checkout: no shell, no writing, no network. What it may do is set in `.github/review/opencode.json`, which is taken from `main` and not from the change.
+- The job that holds the Gemini key cannot write to GitHub; the job that posts the comment has no key.
+- It runs only for branches of this repository. Do not change its trigger to `pull_request_target`, which would hand the key to a fork's change.
+
 ## Reporting a vulnerability
 
 Until the project has a security policy on GitHub, report a suspected vulnerability privately to the maintainer, not in a public issue.

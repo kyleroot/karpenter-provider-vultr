@@ -1,0 +1,129 @@
+name: review
+
+# A first review of a pull request by a model from another vendor (Gemini
+# Helium, run with OpenCode), before the maintainer reads it. It is advice:
+# it approves nothing and blocks nothing. The steps around it are in
+# CLAUDE.md, "Pull requests".
+#
+# It runs once, when a pull request is opened, since each run costs money.
+# To run it again: gh workflow run review.yml -f pr=NUMBER
+#
+# Needs the repository secret GEMINI_API_KEY. A pull request from a fork gets
+# no secrets, and is skipped. So is Dependabot's.
+on:
+  pull_request:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the pull request
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+env:
+  PR: ${{ github.event.pull_request.number || inputs.pr }}
+  OPENCODE_VERSION: 2.5.1
+
+jobs:
+  # Reads the change and holds the Gemini key. It cannot write to GitHub.
+  review:
+    name: Gemini Helium
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The prompt and the model's permissions come from main, not from the
+      # change under review.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: main
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ env.PR }}/head
+          path: change
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Collect the change
+        working-directory: change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$(gh pr view "$PR" --json isCrossRepository --jq .isCrossRepository)" != false ]; then
+            echo "::error::Pull request $PR comes from a fork; it is not reviewed with the key"
+            exit 1
+          fi
+          base="origin/$(gh pr view "$PR" --json baseRefName --jq .baseRefName)"
+          rm -rf .opencode opencode.json opencode.jsonc .pr-review
+          mkdir .pr-review
+          gh pr view "$PR" --json title,body --jq '"# " + .title + "\n\n" + .body' > .pr-review/pr.md
+          git diff "$base...HEAD" > .pr-review/pr.diff
+          git diff --name-only "$base...HEAD" > .pr-review/files.txt
+          git rev-parse --short HEAD > ../commit.txt
+          cp ../main/.github/review/opencode.json .
+          wc -l .pr-review/*
+      - name: Install OpenCode
+        run: npm install --global "@opencode/cli@$OPENCODE_VERSION"
+      - name: Review
+        working-directory: change
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          test -n "$GEMINI_API_KEY" || { echo "::error::The GEMINI_API_KEY secret is not set"; exit 1; }
+          timeout 25m opencode run --standalone --format json \
+            "$(cat ../main/.github/review/prompt.md)" < /dev/null > ../run.jsonl
+          jq -rRs 'split("\n") | map(fromjson? | select(.type == "text") | .part.text) | last // ""' \
+            ../run.jsonl > ../answer.md
+          if ! grep -q 'Findings:' ../answer.md; then
+            echo "::error::The model gave no review"
+            jq -cR 'fromjson? | select(.type == "error")' ../run.jsonl | head -c 2000
+            exit 1
+          fi
+          # The model can read only the checkout, so this should never match.
+          if grep -qF -- "$GEMINI_API_KEY" ../answer.md; then
+            echo "::error::The review contains the API key; not posting it"
+            exit 1
+          fi
+          {
+            echo "### Review by Gemini Helium"
+            echo
+            echo "Of commit $(cat ../commit.txt). An automated first review; it may be wrong."
+            echo
+            head -c 60000 ../answer.md
+          } > ../review.md
+          jq -sRr '"Cost: $" + (split("\n") | map(fromjson? | select(.type == "step_finish") | .part.cost // 0) | add // 0 | . * 100 | round / 100 | tostring)' ../run.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review
+          path: review.md
+          retention-days: 7
+
+  # Posts the review. It holds no key and does not check out the change.
+  comment:
+    name: post the review
+    needs: review
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: review
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh pr comment "$PR" --body-file review.md

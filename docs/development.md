@@ -47,6 +47,8 @@ Every push and pull request runs, side by side: formatting and the build; `make 
 
 The `image` workflow publishes the controller image to GitHub's container registry for every push to `main`, tagged `sha-` and the first seven characters of the commit, and for version tags. The `sha-` images are for testing: they are published without waiting for the checks above, and the package is private for now. A pull request publishes nothing.
 
+The `review` workflow has a language model (Gemini Helium) read each pull request when it is opened, and post its findings as a comment. It is advice for the author and the maintainer, and approves nothing. It is skipped for a pull request from a fork, which cannot be given the key.
+
 ### Testing requirements
 
 Which of these layers a change needs, and the rules for runs against a real cluster, are in the [testing policy](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/testing.md). In short: unit tests for every change in behaviour, property tests for every new feature, a fuzz target for every parser of outside input, an integration spec for anything that touches Karpenter core, and a live scenario for what only VKE can show.
