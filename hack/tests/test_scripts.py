@@ -52,6 +52,8 @@ class FakeVultr:
         # {cluster id: {"label": ..., "pools": {pool id: {"status": ..., "nodes": n}}}}
         self.clusters = clusters
         self.calls = []
+        self.vpcs = {}  # {id: description}
+        self.refused_vpcs = set()
 
     def _pools(self, cid):
         return [{"id": pid, "label": pid, "plan": "vc2-2c-4gb", "status": p["status"],
@@ -61,6 +63,12 @@ class FakeVultr:
     def call(self, method, path):
         self.calls.append((method, path))
         parts = path.split("?")[0].strip("/").split("/")
+        if parts == ["vpcs"] and method == "GET":
+            return 200, {"vpcs": [{"id": i, "description": d} for i, d in self.vpcs.items()]}
+        if parts[0] == "vpcs" and method == "DELETE":
+            if parts[1] in self.refused_vpcs:
+                return 409, {"error": "in use"}
+            return (204, {}) if self.vpcs.pop(parts[1], None) is not None else (404, {"error": "not found"})
         if parts[:2] != ["kubernetes", "clusters"]:
             return 404, {"error": "not found"}
         if len(parts) == 2 and method == "GET":
@@ -216,6 +224,72 @@ class CleanupRun(unittest.TestCase):
             self.assertEqual(opened.call_count, 2)
             with self.assertRaises(cleanup.APIError):
                 cleanup.Vultr("fake").list("/x", "x")
+
+
+def cluster_id(n):
+    return f"{n:08x}-0000-4000-8000-{n:012x}"
+
+
+class ClusterNetwork(unittest.TestCase):
+    """--network-of removes the network of the one cluster that was torn
+    down, and never another."""
+
+    run_main = CleanupRun.run_main
+
+    def test_the_network_goes_after_its_cluster(self):
+        mine, other = cluster_id(1), cluster_id(2)
+        vultr = FakeVultr({mine: {"label": "karpenter-test-e2e", "pools": {}}, other: {"label": "production", "pools": {}}})
+        vultr.vpcs = {"net-1": "VKE-Network-" + mine, "net-2": "VKE-Network-" + other, "net-3": "office"}
+        status, text, _ = self.run_main(vultr, "--delete", "--network-of", mine)
+        self.assertEqual(status, 0, text)
+        self.assertEqual(set(vultr.vpcs), {"net-2", "net-3"})
+        order = [c for c in vultr.calls if c[0] == "DELETE"]
+        self.assertEqual(order, [("DELETE", f"/kubernetes/clusters/{mine}/delete-with-linked-resources"), ("DELETE", "/vpcs/net-1")])
+
+    def test_the_network_of_a_cluster_that_cannot_be_deleted_stays(self):
+        stuck = cluster_id(1)
+        for label in ("karpenter-test-e2e", "another-name"):
+            vultr = FakeVultr({stuck: {"label": label, "pools": {"p": {"status": "pending", "nodes": 0}}}})
+            vultr.vpcs = {"net-1": "VKE-Network-" + stuck}
+            self.run_main(vultr, "--delete", "--network-of", stuck, "--wait", "60")
+            self.assertEqual(vultr.vpcs, {"net-1": "VKE-Network-" + stuck})
+            self.assertNotIn(("DELETE", "/vpcs/net-1"), vultr.calls)
+
+    def test_a_network_that_vultr_keeps_is_named(self):
+        vultr = FakeVultr({})
+        vultr.vpcs, vultr.refused_vpcs = {"net-1": "VKE-Network-" + cluster_id(1)}, {"net-1"}
+        status, text, _ = self.run_main(vultr, "--delete", "--network-of", cluster_id(1), "--wait", "60")
+        self.assertEqual(status, 1)
+        self.assertIn("VKE-Network-" + cluster_id(1), text)
+        self.assertIn("HTTP 409: in use", text)
+
+    def test_only_a_whole_id_is_accepted(self):
+        for bad in ("", "VKE", cluster_id(1)[:-1], cluster_id(1) + "0", ".*", cluster_id(1).replace("0", "?")):
+            vultr = FakeVultr({})
+            vultr.vpcs = {"net-1": "VKE-Network-" + bad}
+            status, _, _ = self.run_main(vultr, "--delete", "--network-of", bad)
+            self.assertEqual(status, 2)
+            self.assertEqual(vultr.calls, [])
+
+    def test_property_only_the_exact_network_of_a_gone_cluster_goes(self):
+        rng = random.Random(52)
+        for _ in range(300):
+            ids = [cluster_id(n) for n in range(4)]
+            there = {i: {"label": rng.choice(["karpenter-test-e2e", "production"]),
+                         "pools": {"p": {"status": rng.choice(["active", "pending"]), "nodes": 1}}} for i in ids if rng.random() < 0.6}
+            target = rng.choice(ids)
+            names = ["VKE-Network-" + i for i in ids] + ["VKE-Network-" + target + "-2", "vke-network-" + target, "x VKE-Network-" + target, target, ""]
+            vultr = FakeVultr(there)
+            vultr.vpcs = before = {f"net-{k}": rng.choice(names) for k in range(6)}
+            before = dict(before)
+            delete = rng.random() < 0.8
+            self.run_main(vultr, *(["--delete"] if delete else []), "--network-of", target, "--wait", "45")
+            gone = {v for k, v in before.items() if k not in vultr.vpcs}
+            if not delete or target in vultr.clusters:
+                self.assertEqual(vultr.vpcs, before)
+            else:
+                self.assertLessEqual(gone, {"VKE-Network-" + target})
+                self.assertNotIn("VKE-Network-" + target, vultr.vpcs.values())
 
 
 class CleanupAccount(unittest.TestCase):
@@ -442,7 +516,7 @@ class Shell(unittest.TestCase):
     # `apply` or `destroy` run until it is interrupted.
     TERRAFORM = """echo "terraform $*" >>"$CALLS"
 case " $* " in
-  *" output "*) echo cluster-1; exit 0 ;;
+  *" output "*) echo "${CLUSTER_ID-cluster-1}"; exit 0 ;;
   *" state list "*) echo "${OLD_CLUSTER:-}"; exit 0 ;;
   *" $HANG "*) trap 'echo interrupted >>"$CALLS"; exit 1' INT; while :; do sleep 0.1; done ;;
   *" destroy "*) rm -f "$KUBECONFIG"; exit "${DESTROY_STATUS:-0}" ;;
@@ -649,6 +723,20 @@ exit 0
         self.assertNotIn("STILL THERE", text)
         self.assertIn("cleanup --prefix karpenter-test-x --delete --wait 600\n", calls)
         self.assertFalse((self.state / "kubeconfig.keep").exists())
+
+    def test_down_has_the_clusters_own_network_removed(self):
+        cluster = cluster_id(7)
+        self.cluster_exists()
+        # The first try fails after Terraform has forgotten the cluster.
+        _, _, calls = self.run_script("down.sh", CLUSTER_ID=cluster, CLEANUP_STATUS="1")
+        self.assertIn(f"cleanup --prefix karpenter-test-x --network-of {cluster} --delete --wait 600\n", calls)
+        status, _, calls = self.run_script("down.sh", CLUSTER_ID="", CLEANUP_STATUS="0")
+        self.assertEqual(status, 0)
+        self.assertIn(f"--network-of {cluster} ", calls)
+        # Once nothing is left, the id is forgotten.
+        _, text, calls = self.run_script("down.sh", CLUSTER_ID="", CLEANUP_STATUS="0")
+        self.assertIn("cleanup --prefix karpenter-test-x --delete --wait 600\n", calls)
+        self.assertIn("The cluster's id is not known", text)
 
     def test_down_names_a_nodeclaim_that_does_not_go_and_exits_with_an_error(self):
         self.cluster_exists()
