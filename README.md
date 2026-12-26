@@ -106,7 +106,7 @@ make vuln    # known vulnerabilities, with govulncheck
 
 Tests run against an in-memory fake of the Vultr API, so no Vultr account is needed. Property-based tests are part of the project's standard: see [Development](docs/development.md).
 
-What a change needs (tests, security and dependencies, compatibility, and the rules for the documentation site) is set out in [`policies/`](policies/README.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. What a change needs (tests, security and dependencies, compatibility, and the rules for the documentation site) is set out in full in [`policies/`](policies/README.md). Report a suspected vulnerability as [SECURITY.md](SECURITY.md) says.
 
 ## Acknowledgements
 
