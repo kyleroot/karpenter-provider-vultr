@@ -49,7 +49,6 @@ import (
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/garbagecollection"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
-	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
@@ -216,6 +215,26 @@ var _ = Describe("Consolidation", func() {
 		Expect(ExpectNodeClaims(ctx, env.Client)).To(BeEmpty())
 	})
 
+	It("removes one node of a pool and leaves the other where it is", func() {
+		goes, stays := pod("1500m", "1Gi", nil), pod("1500m", "1Gi", nil)
+		launch(goes)
+		_, kept := launch(stays)
+		Expect(api.Pools()).To(HaveLen(1))
+		Expect(api.Pools()[0].NodeQuantity).To(Equal(2))
+		removePod(goes)
+		settle()
+
+		cmd := disrupt()
+		Expect(cmd).ToNot(BeNil())
+		carryOut(cmd)
+		Expect(api.Pools()).To(HaveLen(1))
+		left := api.Pools()[0]
+		Expect(left.NodeQuantity).To(Equal(1))
+		Expect(left.Nodes).To(HaveLen(1))
+		Expect("vultr://" + left.Nodes[0].ID).To(Equal(kept.Spec.ProviderID))
+		Expect(api.Calls(fake.OpDeleteNodePool)).To(BeZero())
+	})
+
 	It("replaces an underused node with a cheaper plan", func() {
 		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{onDemand(), instanceType("vc2-4c-8gb")}
 		ExpectApplied(ctx, env.Client, nodePool)
@@ -306,9 +325,9 @@ var _ = Describe("Drift", func() {
 		Expect(api.Pools()[0].Tag).To(Equal("team-b"))
 	})
 
-	It("reports a node whose pool was resized behind Karpenter's back", func() {
+	It("reports a node whose pool had VKE's autoscaler turned on behind Karpenter's back", func() {
 		nc, _ := launch(pod("1", "1Gi", nil))
-		Expect(api.UpdatePool(api.Pools()[0].ID, func(p *vultr.NodePool) { p.NodeQuantity = 2 })).To(BeTrue())
+		Expect(api.UpdatePool(api.Pools()[0].ID, func(p *vultr.NodePool) { p.AutoScaler = true })).To(BeTrue())
 		settle()
 		isDrifted, reason := drifted(nc)
 		Expect(isDrifted).To(BeTrue())
@@ -424,7 +443,12 @@ var _ = Describe("Several NodePools", func() {
 
 		byNodePool := map[string]vultr.NodePool{}
 		for _, p := range api.Pools() {
-			byNodePool[p.Labels[vke.LabelNodePool]] = p
+			// The two differ in plan and taints, so they share no pool.
+			name := nodePool.Name
+			if p.Plan == "vhp-2c-4gb-amd" {
+				name = "batch"
+			}
+			byNodePool[name] = p
 		}
 		Expect(byNodePool).To(HaveLen(2))
 		Expect(byNodePool[nodePool.Name].Plan).To(Equal("vc2-2c-4gb"))
@@ -534,6 +558,14 @@ var _ = Describe("NodeClaim lifecycle", func() {
 		ExpectDeleted(ctx, env.Client, node)
 		ExpectSingletonReconciled(ctx, nodeclaimgc.NewController(env.Clock, env.Client, cloudProvider))
 		terminate(nc)
+
+		// The replacement belongs to no NodeClaim, so garbage collection
+		// takes it, and the pool with it.
+		Expect(api.Pools()).To(HaveLen(1))
+		collection := garbagecollection.NewController(env.Client, vkePools, env.Clock, recorder)
+		ExpectSingletonReconciled(ctx, collection)
+		env.Clock.Step(garbagecollection.GracePeriod)
+		ExpectSingletonReconciled(ctx, collection)
 		Expect(api.Pools()).To(BeEmpty())
 	})
 

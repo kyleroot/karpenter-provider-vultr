@@ -7,7 +7,7 @@ after creating a pool. Used by the end-to-end test of garbage collection.
   orphan-pool.py delete    remove whatever the test left (for cleanup)
 
 Reads VULTR_API_KEY and VKE_CLUSTER_ID from the environment. `delete` only
-touches pools whose Karpenter NodePool label is the test's own.
+touches pools whose key is the test's own.
 """
 import json
 import os
@@ -15,15 +15,16 @@ import sys
 import urllib.error
 import urllib.request
 
-NODEPOOL = "e2e-orphan"
+# No launch has this key, so no NodeClaim is ever given the pool's node.
+KEY = "e2e-orphan"
 GROUP = "karpenter.ksroot.com"
 
 
-def body(uid):
+def body():
     """The node pool to create. One small node, tainted so that nothing is
     scheduled onto it, labelled as the provider labels its own pools."""
     return {
-        "label": NODEPOOL,
+        "label": KEY,
         "plan": "vc2-1c-2gb",
         "node_quantity": 1,
         "min_nodes": 1,
@@ -31,11 +32,9 @@ def body(uid):
         "auto_scaler": False,
         "tag": "karpenter-e2e",
         "labels": {
-            f"{GROUP}/managed": "true",
-            f"{GROUP}/nodeclaim": NODEPOOL,
-            f"{GROUP}/nodeclaim-uid": uid,
-            f"{GROUP}/nodepool": NODEPOOL,
-            f"{GROUP}/pool-strategy": "per-claim",
+            f"{GROUP}/managed": "shared",
+            f"{GROUP}/pool-strategy": "shared",
+            f"{GROUP}/pool-key": KEY,
         },
         "taints": [{"key": "e2e.karpenter.ksroot.com/test", "value": "true", "effect": "NoSchedule"}],
     }
@@ -44,8 +43,8 @@ def body(uid):
 def mine(pools):
     """The ids of the pools this test made, among a cluster's pools."""
     return [p["id"] for p in pools
-            if (p.get("labels") or {}).get(f"{GROUP}/managed") == "true"
-            and (p.get("labels") or {}).get(f"{GROUP}/nodepool") == NODEPOOL]
+            if (p.get("labels") or {}).get(f"{GROUP}/managed") == "shared"
+            and (p.get("labels") or {}).get(f"{GROUP}/pool-key") == KEY]
 
 
 def call(method, path, key, payload=None):
@@ -71,7 +70,7 @@ def main():
     base = f"/kubernetes/clusters/{cluster}/node-pools"
 
     if sys.argv[1] == "create":
-        status, out = call("POST", base, key, body("e2e-orphan-" + os.urandom(4).hex()))
+        status, out = call("POST", base, key, body())
         if status not in (200, 201):
             sys.exit(f"creating the pool: HTTP {status}: {out.get('error')}")
         print(f"created node pool {out.get('node_pool', {}).get('id')} with Karpenter's labels and no NodeClaim")

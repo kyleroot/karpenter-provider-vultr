@@ -5,5 +5,5 @@ metadata:
     karpenter.sh/nodepool: e2e-baseline
     karpenter.sh/capacity-type: on-demand
     karpenter.ksroot.com/instance-family: vc2
-    karpenter.ksroot.com/managed: "true"
+    karpenter.ksroot.com/managed: shared
     kubernetes.io/arch: amd64

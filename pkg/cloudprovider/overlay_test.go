@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 
@@ -234,4 +235,96 @@ func TestCreateFollowsAnOverlayOnTheFamilyLabel(t *testing.T) {
 	if got := e.api.Pools()[0].Plan; got != "vhf-2c-4gb" {
 		t.Errorf("launched %s, want vhf-2c-4gb", got)
 	}
+}
+
+// poolSizes returns the size of the node pool of each plan. No plan may have two.
+func (e *env) poolSizes() map[string]int {
+	sizes := map[string]int{}
+	for _, pool := range e.api.Pools() {
+		if _, ok := sizes[pool.Plan]; ok {
+			e.failTestFn("%s has two node pools", pool.Plan)
+		}
+		sizes[pool.Plan] = pool.NodeQuantity
+	}
+	return sizes
+}
+
+// The pool that is grown is the one of the plan chosen at the overlaid
+// prices, not one that would have been right without the overlay.
+func TestPoolsAreMatchedOnThePlanChosenByOverlays(t *testing.T) {
+	const usual, discounted = "vc2-2c-4gb", "vhp-2c-4gb-pricey"
+	half := "-50%"
+	e := newEnv(t.Fatalf, defaultPlans)
+	e.ctx = withGate(e.ctx, true)
+	for i, step := range []struct {
+		overlays []corev1alpha1.NodeOverlaySpec
+		want     map[string]int
+	}{
+		{nil, map[string]int{usual: 1}},
+		// A pool of the other plan exists and could grow.
+		{[]corev1alpha1.NodeOverlaySpec{{Requirements: onPlans(discounted), PriceAdjustment: &half}}, map[string]int{usual: 1, discounted: 1}},
+		{[]corev1alpha1.NodeOverlaySpec{{Requirements: onPlans(discounted), PriceAdjustment: &half}}, map[string]int{usual: 1, discounted: 2}},
+		{nil, map[string]int{usual: 2, discounted: 2}},
+	} {
+		e.cp.WithOverlays(e.evaluate(step.overlays...))
+		claim := e.claim("1", "1Gi")
+		created, err := e.cp.Create(e.ctx, claim)
+		if err != nil {
+			t.Fatalf("launch %d: %v", i, err)
+		}
+		e.record(claim, created)
+		if got := e.poolSizes(); !maps.Equal(got, step.want) {
+			t.Fatalf("after launch %d the pools are %v, want %v", i, got, step.want)
+		}
+	}
+}
+
+// For any launches while the overlays change and the gate goes on and off:
+// there is one pool for each plan that was the cheapest at some launch, with
+// as many nodes as there were such launches, and no node is given out twice.
+func TestPropertyPoolsFollowTheOverlaidChoice(t *testing.T) {
+	// Every plan holds what these NodeClaims ask for.
+	rapid.Check(t, func(t *rapid.T) {
+		e := newEnv(t.Fatalf, defaultPlans)
+		base := e.ctx
+		want, nodes := map[string]int{}, map[string]bool{}
+		for range rapid.IntRange(1, 8).Draw(t, "launches") {
+			gate := rapid.Bool().Draw(t, "gate")
+			var specs []corev1alpha1.NodeOverlaySpec
+			cheapest, lowest := "", 0.0
+			for _, p := range defaultPlans {
+				price := p.HourlyCost
+				if rapid.Bool().Draw(t, p.ID+" has a price") {
+					cents := rapid.IntRange(0, 50).Draw(t, p.ID+" cents")
+					value := fmt.Sprintf("%d.%02d", cents/100, cents%100)
+					specs = append(specs, corev1alpha1.NodeOverlaySpec{Requirements: onPlans(p.ID), Price: &value})
+					if gate {
+						price = float64(cents) / 100
+					}
+				}
+				if cheapest == "" || price < lowest || price == lowest && p.ID < cheapest {
+					cheapest, lowest = p.ID, price
+				}
+			}
+			e.ctx = withGate(base, gate)
+			e.cp.WithOverlays(e.evaluate(specs...))
+			claim := e.claim("1", "1Gi")
+			created, err := e.cp.Create(e.ctx, claim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.record(claim, created)
+			want[cheapest]++
+			if got := created.Labels[corev1.LabelInstanceTypeStable]; got != cheapest {
+				t.Fatalf("the NodeClaim says %s, want %s", got, cheapest)
+			}
+			if nodes[created.Status.ProviderID] {
+				t.Fatalf("%s was given out twice", created.Status.ProviderID)
+			}
+			nodes[created.Status.ProviderID] = true
+			if got := e.poolSizes(); !maps.Equal(got, want) {
+				t.Fatalf("pools are %v, want %v", got, want)
+			}
+		}
+	})
 }

@@ -133,15 +133,15 @@ def report(now, changed, out=sys.stdout):
     name = PREFIX + "node_pool_node_wait_duration_seconds"
     waits = total(changed, name + "_count")
     if waits:
-        p(f"  {int(waits)} pool(s) listed a node: mean {seconds(round(total(changed, name + '_sum') / waits, 1))}"
-          f" after creation, half within {seconds(quantile(changed, name, 0.5))},"
+        p(f"  {int(waits)} NodeClaim(s) got a node: mean {seconds(round(total(changed, name + '_sum') / waits, 1))}"
+          f" after asking, half within {seconds(quantile(changed, name, 0.5))},"
           f" all within {seconds(quantile(changed, name, 1.0))}")
     else:
-        p("  no pool listed a node")
+        p("  no NodeClaim got a node")
     pools = ", ".join(f"{labels['status']}: {int(v)}" for labels, v in series(now, PREFIX + "node_pools"))
     p(f"  managed pools now: {pools or 'not yet counted'}")
-    p(f"  oldest pool not yet active: {seconds(total(now, PREFIX + 'node_pool_oldest_pending_seconds'))}")
-    p(f"  longest refusal to delete a pool: {seconds(total(now, PREFIX + 'node_pool_oldest_refused_deletion_seconds'))}")
+    p(f"  longest that a pool or node is not active: {seconds(total(now, PREFIX + 'node_pool_oldest_pending_seconds'))}")
+    p(f"  longest refusal to delete a pool or node: {seconds(total(now, PREFIX + 'node_pool_oldest_refused_deletion_seconds'))}")
     collected = int(total(changed, PREFIX + "node_pools_garbage_collected_total"))
     p(f"  garbage collected: {collected}")
 

@@ -15,7 +15,7 @@ VKE ships the Kubernetes [cluster autoscaler](https://github.com/kubernetes/auto
 | Price | Not considered | The cheapest plan that fits |
 | Scale-down | Removes underused nodes from a pool | Also replaces nodes with cheaper ones and packs pods onto fewer nodes |
 | Replacing old or changed nodes | No | Yes: expiry and drift |
-| What it manages | Pools you created | Pools it creates itself, one per node |
+| What it manages | Pools you created | Pools it creates itself, one for each kind of node in use |
 | Maturity on Vultr | Supported by Vultr | Community project in early development |
 
 They can run in the same cluster, because Karpenter creates its pools with autoscaling off and the cluster autoscaler only touches pools that have it on. The live test cluster ran both. Whether the two ever interfere in practice is still [to be confirmed](https://github.com/kyleroot/karpenter-provider-vultr/issues/15).
@@ -33,7 +33,7 @@ All of these share Karpenter's core: NodePools, scheduling, consolidation and dr
 | [Linode](https://github.com/linode/karpenter-provider-linode) | LKE node pools | No | No | The closest relative of this project: a managed Kubernetes service that only takes workers through pools |
 | [Oracle](https://docs.oracle.com/en-us/iaas/Content/ContEng/Tasks/conteng-kpo.htm) | Compute instances joined to OKE | See its docs | Yes | Publishes a Kubernetes version table per release |
 | [Cluster API](https://github.com/kubernetes-sigs/karpenter-provider-cluster-api) | Cluster API machines | Depends | Depends | Works through whatever infrastructure Cluster API manages |
-| **Vultr (this project)** | VKE node pools, one node each | No | No | |
+| **Vultr (this project)** | Nodes of VKE node pools, shared by nodes of the same kind | No | No | |
 
 ### What is simpler on Vultr
 
@@ -49,13 +49,14 @@ Vultr's model is small, and the provider is correspondingly small.
 - **The kubelet is VKE's.** Its settings cannot be changed, only described to Karpenter.
 - **Nodes arrive in minutes, not seconds.** A node pool takes longer to produce a node than a bare instance would.
 - **Hourly billing** makes aggressive consolidation expensive.
-- **One node pool per node** means a cluster with many Karpenter nodes has many pools. The limit on pools per cluster is not published; sixty were accepted in testing.
+- **A node pool for each kind of node in use.** The limit on pools per cluster is not published; sixty were accepted in testing. Neither is a limit on nodes in a pool.
+- **Nodes carry a taint for a moment, about once a minute, while their pool grows**, because VKE applies the pool's taints again to all its nodes. Running pods are not affected; new ones may wait a moment.
 
 ### Why node pools and not instances
 
 VKE documents no way to join a plain Vultr instance to a VKE cluster, so node pools are the only supported way to add a worker. Managing instances directly would mean running Kubernetes yourself, without VKE, which is a different project.
 
-Giving each node its own pool is what lets Karpenter choose a plan per node. The alternative, sharing one pool per plan among NodeClaims, needs logic to decide which NodeClaim owns which node of a pool and to guard concurrent resizes. That path stays open: the pool strategy sits behind an interface and is recorded on each pool.
+A pool has one plan, so Karpenter's choice of a plan is a choice of a pool. The provider scales up the pool of that plan, and creates one only when there is none it can use. The simpler way, a new pool for every node, was this provider's until 2026-12-26. It needs no logic to decide which node belongs to which NodeClaim, but a cluster then has as many pools as nodes. [Architecture](architecture.md#shared-node-pools) says how pools are shared.
 
 ## Other work on Karpenter for Vultr
 

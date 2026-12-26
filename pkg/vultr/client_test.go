@@ -238,8 +238,8 @@ func TestOnlyInvalidPlanResponsesAreUnavailablePlans(t *testing.T) {
 			t.Fatalf("IsPlanUnavailable(%d, %q) = %v, want %v", status, body, got, want)
 		}
 		wantPending := status == 403 && strings.Contains(body, "Cannot close Node Pool until ")
-		if got := vultr.IsPoolNotActive(err); got != wantPending {
-			t.Fatalf("IsPoolNotActive(%d, %q) = %v, want %v", status, body, got, wantPending)
+		if got := vultr.IsNotActive(err); got != wantPending {
+			t.Fatalf("IsNotActive(%d, %q) = %v, want %v", status, body, got, wantPending)
 		}
 	})
 }

@@ -120,7 +120,9 @@ var _ = BeforeEach(func() {
 	api.SetPlans(plans)
 	instanceTypes = instancetype.NewProvider(api, instancetype.Options{Region: region})
 	Expect(instanceTypes.RefreshPlans(ctx)).To(Succeed())
-	vkePools = vke.NewProvider(api, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond})
+	vkePools = vke.NewProvider(api, vke.NewCluster(env.Client), clock.RealClock{}, vke.Options{
+		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
+	})
 	cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
 	cluster = state.NewCluster(env.Clock, env.Client, cloudProvider)
 	prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), cloudProvider, cluster, env.Clock,
@@ -236,8 +238,7 @@ var _ = Describe("Provisioning", func() {
 		created := api.Pools()[0]
 		Expect(created.NodeQuantity).To(Equal(1))
 		Expect(created.AutoScaler).To(BeFalse())
-		Expect(created.Labels).To(HaveKeyWithValue(vke.LabelManaged, "true"))
-		Expect(created.Labels).To(HaveKeyWithValue(vke.LabelNodePool, nodePool.Name))
+		Expect(created.Labels).To(HaveKeyWithValue(vke.LabelManaged, vke.ManagedShared))
 
 		Expect(node.Spec.ProviderID).To(Equal("vultr://" + created.Nodes[0].ID))
 		Expect(node.Labels).To(HaveKeyWithValue(corev1.LabelInstanceTypeStable, "vc2-2c-4gb"))
@@ -250,8 +251,26 @@ var _ = Describe("Provisioning", func() {
 		nodeClaims := &karpv1.NodeClaimList{}
 		Expect(env.Client.List(ctx, nodeClaims)).To(Succeed())
 		Expect(nodeClaims.Items).To(HaveLen(1))
-		Expect(created.Labels).To(HaveKeyWithValue(vke.LabelNodeClaimUID, string(nodeClaims.Items[0].UID)))
+		Expect(nodeClaims.Items[0].Status.ProviderID).To(Equal(node.Spec.ProviderID))
 		Expect(nodeClaims.Items[0].Annotations).To(HaveKeyWithValue(v1alpha1.AnnotationNodeClassHash, nodeClass.Hash()))
+	})
+
+	It("grows the node pool of a plan for the next node of that plan, and creates one for another plan", func() {
+		first, second := pod("1500m", "1Gi", nil), pod("1500m", "1Gi", nil)
+		for _, p := range []*corev1.Pod{first, second} {
+			ExpectApplied(ctx, env.Client, p)
+			ExpectProvisioned(ctx, env.Client, cluster, cloudProvider, prov, p)
+		}
+		Expect(ExpectScheduled(ctx, env.Client, first).Name).ToNot(Equal(ExpectScheduled(ctx, env.Client, second).Name))
+		Expect(poolPlans()).To(Equal([]string{"vc2-2c-4gb"}))
+		Expect(api.Pools()[0].NodeQuantity).To(Equal(2))
+		Expect(api.Calls(fake.OpCreateNodePool)).To(Equal(1))
+
+		third := pod("6", "8Gi", nil)
+		ExpectApplied(ctx, env.Client, third)
+		ExpectProvisioned(ctx, env.Client, cluster, cloudProvider, prov, third)
+		ExpectScheduled(ctx, env.Client, third)
+		Expect(poolPlans()).To(ConsistOf("vc2-2c-4gb", "vc2-8c-32gb"))
 	})
 
 	It("launches a bigger plan for a bigger pod", func() {

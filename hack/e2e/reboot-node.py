@@ -56,7 +56,7 @@ def main():
         sys.exit("VULTR_API_KEY must be set")
 
     node = get_node(args.node)
-    if node["metadata"].get("labels", {}).get(MANAGED) != "true":
+    if node["metadata"].get("labels", {}).get(MANAGED) not in ("shared", "true"):
         sys.exit(f"{args.node} is not a node Karpenter manages; not rebooting it")
     iid = instance_id(node.get("spec", {}).get("providerID", ""))
     if iid is None:

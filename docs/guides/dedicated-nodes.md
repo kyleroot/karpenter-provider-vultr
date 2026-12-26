@@ -71,7 +71,7 @@ DaemonSets need the toleration too if they are to run on these nodes.
 
 ## What VKE does with taints
 
-The provider puts the NodePool's `taints` on the VKE node pool. On 2026-12-22 (v1.36.8, `ewr`) VKE was seen to apply them to the node **again**, 13 to 40 seconds after it had joined. So do not remove one from a node by hand, or have an agent remove it: VKE may put it back. Change the NodePool instead, and Karpenter replaces its nodes.
+The provider puts the NodePool's `taints` on the VKE node pool. On 2026-12-22 (v1.36.8, `ewr`) VKE was seen to apply them to the node **again**, 13 to 40 seconds after it had joined; and on 2026-12-26, to every node of a pool about once a minute while the pool was growing. So do not remove one from a node by hand, or have an agent remove it: VKE may put it back. Change the NodePool instead, and Karpenter replaces its nodes.
 
 ## Startup taints
 

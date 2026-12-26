@@ -33,6 +33,7 @@ import (
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
 	nodetaints "github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/node"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
@@ -117,12 +118,12 @@ var _ = Describe("Registration on VKE", func() {
 
 	It("puts the NodeClaim's taints and the unregistered taint on the pool, and no startup taint", func() {
 		_, pool, node := launchClaim()
-		Expect(fake.PoolTaints(pool)).To(ConsistOf(dedicated, karpv1.UnregisteredNoExecuteTaint))
+		Expect(fake.PoolTaints(pool)).To(ConsistOf(dedicated, vke.UnregisteredTaint))
 		// The API server adds its own not-ready taint to a new Node, so
 		// look for the pool's taints rather than for an exact list.
 		joined := stored(node).Spec.Taints
 		Expect(hasTaint(joined, dedicated)).To(BeTrue())
-		Expect(hasTaint(joined, karpv1.UnregisteredNoExecuteTaint)).To(BeTrue())
+		Expect(hasTaint(joined, vke.UnregisteredTaint)).To(BeTrue())
 		Expect(hasTaint(joined, starting)).To(BeFalse())
 	})
 
@@ -135,13 +136,19 @@ var _ = Describe("Registration on VKE", func() {
 		Expect(node.Labels).To(HaveKeyWithValue(karpv1.NodeRegisteredLabelKey, "true"))
 		Expect(hasTaint(node.Spec.Taints, starting)).To(BeTrue(), "startup taint missing from %v", node.Spec.Taints)
 		Expect(hasTaint(node.Spec.Taints, dedicated)).To(BeTrue())
-		Expect(hasTaint(node.Spec.Taints, karpv1.UnregisteredNoExecuteTaint)).To(BeFalse())
+
+		// Only then does the provider let pods on.
+		Expect(hasTaint(node.Spec.Taints, vke.UnregisteredTaint)).To(BeTrue())
+		ExpectObjectReconciled(ctx, env.Client, repair, node)
+		node = stored(node)
+		Expect(hasTaint(node.Spec.Taints, vke.UnregisteredTaint)).To(BeFalse())
+		Expect(hasTaint(node.Spec.Taints, starting)).To(BeTrue())
 	})
 
 	It("leaves the unregistered taint alone until core has registered the node", func() {
 		_, _, node := launchClaim()
 		ExpectObjectReconciled(ctx, env.Client, repair, node)
-		Expect(hasTaint(stored(node).Spec.Taints, karpv1.UnregisteredNoExecuteTaint)).To(BeTrue())
+		Expect(hasTaint(stored(node).Spec.Taints, vke.UnregisteredTaint)).To(BeTrue())
 	})
 
 	It("initializes a node although VKE puts the pool's taints back after registration", func() {
@@ -158,13 +165,13 @@ var _ = Describe("Registration on VKE", func() {
 		Expect(fake.ReapplyPoolTaints(node, pool)).To(BeTrue())
 		Expect(env.Client.Update(ctx, node)).To(Succeed())
 		node = stored(node)
-		Expect(hasTaint(node.Spec.Taints, karpv1.UnregisteredNoExecuteTaint)).To(BeTrue())
+		Expect(hasTaint(node.Spec.Taints, vke.UnregisteredTaint)).To(BeTrue())
 		Expect(hasTaint(node.Spec.Taints, starting)).To(BeFalse(), "a startup taint came back with the pool's taints")
 
 		// Core does not look at the unregistered taint again once a node
 		// is registered: on its own it leaves the taint there for good.
 		nc = reconcileClaim(nc)
-		Expect(hasTaint(stored(node).Spec.Taints, karpv1.UnregisteredNoExecuteTaint)).To(BeTrue())
+		Expect(hasTaint(stored(node).Spec.Taints, vke.UnregisteredTaint)).To(BeTrue())
 
 		// The provider's controller lifts it, and only it.
 		ExpectObjectReconciled(ctx, env.Client, repair, node)

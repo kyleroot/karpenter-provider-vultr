@@ -12,6 +12,7 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -33,6 +34,8 @@ vke_version = load("vke_version", "vke-version.py")
 pools = load("pools", "e2e/pools.py")
 metrics = load("metrics", "e2e/metrics.py")
 reboot = load("reboot_node", "e2e/reboot-node.py")
+sys.path.insert(0, str(HACK / "e2e"))
+alter = load("alter_pool", "e2e/alter-pool.py")
 orphan = load("orphan_pool", "e2e/orphan-pool.py")
 record = load("record", "e2e/record.py")
 image = load("image_exists", "e2e/image-exists.py")
@@ -49,6 +52,8 @@ class FakeVultr:
         # {cluster id: {"label": ..., "pools": {pool id: {"status": ..., "nodes": n}}}}
         self.clusters = clusters
         self.calls = []
+        self.vpcs = {}  # {id: description}
+        self.refused_vpcs = set()
 
     def _pools(self, cid):
         return [{"id": pid, "label": pid, "plan": "vc2-2c-4gb", "status": p["status"],
@@ -58,6 +63,12 @@ class FakeVultr:
     def call(self, method, path):
         self.calls.append((method, path))
         parts = path.split("?")[0].strip("/").split("/")
+        if parts == ["vpcs"] and method == "GET":
+            return 200, {"vpcs": [{"id": i, "description": d} for i, d in self.vpcs.items()]}
+        if parts[0] == "vpcs" and method == "DELETE":
+            if parts[1] in self.refused_vpcs:
+                return 409, {"error": "in use"}
+            return (204, {}) if self.vpcs.pop(parts[1], None) is not None else (404, {"error": "not found"})
         if parts[:2] != ["kubernetes", "clusters"]:
             return 404, {"error": "not found"}
         if len(parts) == 2 and method == "GET":
@@ -215,6 +226,72 @@ class CleanupRun(unittest.TestCase):
                 cleanup.Vultr("fake").list("/x", "x")
 
 
+def cluster_id(n):
+    return f"{n:08x}-0000-4000-8000-{n:012x}"
+
+
+class ClusterNetwork(unittest.TestCase):
+    """--network-of removes the network of the one cluster that was torn
+    down, and never another."""
+
+    run_main = CleanupRun.run_main
+
+    def test_the_network_goes_after_its_cluster(self):
+        mine, other = cluster_id(1), cluster_id(2)
+        vultr = FakeVultr({mine: {"label": "karpenter-test-e2e", "pools": {}}, other: {"label": "production", "pools": {}}})
+        vultr.vpcs = {"net-1": "VKE-Network-" + mine, "net-2": "VKE-Network-" + other, "net-3": "office"}
+        status, text, _ = self.run_main(vultr, "--delete", "--network-of", mine)
+        self.assertEqual(status, 0, text)
+        self.assertEqual(set(vultr.vpcs), {"net-2", "net-3"})
+        order = [c for c in vultr.calls if c[0] == "DELETE"]
+        self.assertEqual(order, [("DELETE", f"/kubernetes/clusters/{mine}/delete-with-linked-resources"), ("DELETE", "/vpcs/net-1")])
+
+    def test_the_network_of_a_cluster_that_cannot_be_deleted_stays(self):
+        stuck = cluster_id(1)
+        for label in ("karpenter-test-e2e", "another-name"):
+            vultr = FakeVultr({stuck: {"label": label, "pools": {"p": {"status": "pending", "nodes": 0}}}})
+            vultr.vpcs = {"net-1": "VKE-Network-" + stuck}
+            self.run_main(vultr, "--delete", "--network-of", stuck, "--wait", "60")
+            self.assertEqual(vultr.vpcs, {"net-1": "VKE-Network-" + stuck})
+            self.assertNotIn(("DELETE", "/vpcs/net-1"), vultr.calls)
+
+    def test_a_network_that_vultr_keeps_is_named(self):
+        vultr = FakeVultr({})
+        vultr.vpcs, vultr.refused_vpcs = {"net-1": "VKE-Network-" + cluster_id(1)}, {"net-1"}
+        status, text, _ = self.run_main(vultr, "--delete", "--network-of", cluster_id(1), "--wait", "60")
+        self.assertEqual(status, 1)
+        self.assertIn("VKE-Network-" + cluster_id(1), text)
+        self.assertIn("HTTP 409: in use", text)
+
+    def test_only_a_whole_id_is_accepted(self):
+        for bad in ("", "VKE", cluster_id(1)[:-1], cluster_id(1) + "0", ".*", cluster_id(1).replace("0", "?")):
+            vultr = FakeVultr({})
+            vultr.vpcs = {"net-1": "VKE-Network-" + bad}
+            status, _, _ = self.run_main(vultr, "--delete", "--network-of", bad)
+            self.assertEqual(status, 2)
+            self.assertEqual(vultr.calls, [])
+
+    def test_property_only_the_exact_network_of_a_gone_cluster_goes(self):
+        rng = random.Random(52)
+        for _ in range(300):
+            ids = [cluster_id(n) for n in range(4)]
+            there = {i: {"label": rng.choice(["karpenter-test-e2e", "production"]),
+                         "pools": {"p": {"status": rng.choice(["active", "pending"]), "nodes": 1}}} for i in ids if rng.random() < 0.6}
+            target = rng.choice(ids)
+            names = ["VKE-Network-" + i for i in ids] + ["VKE-Network-" + target + "-2", "vke-network-" + target, "x VKE-Network-" + target, target, ""]
+            vultr = FakeVultr(there)
+            vultr.vpcs = before = {f"net-{k}": rng.choice(names) for k in range(6)}
+            before = dict(before)
+            delete = rng.random() < 0.8
+            self.run_main(vultr, *(["--delete"] if delete else []), "--network-of", target, "--wait", "45")
+            gone = {v for k, v in before.items() if k not in vultr.vpcs}
+            if not delete or target in vultr.clusters:
+                self.assertEqual(vultr.vpcs, before)
+            else:
+                self.assertLessEqual(gone, {"VKE-Network-" + target})
+                self.assertNotIn("VKE-Network-" + target, vultr.vpcs.values())
+
+
 class CleanupAccount(unittest.TestCase):
     def test_blocked_cluster_loses_its_active_pools_and_keeps_the_pending_one(self):
         # What the account looked like on 2026-12-22.
@@ -307,20 +384,88 @@ class VKEVersion(unittest.TestCase):
 
 
 class Pools(unittest.TestCase):
-    def test_describe_marks_what_is_in_the_way_and_skips_unmanaged_pools(self):
-        managed = {"karpenter.ksroot.com/managed": "true", "karpenter.ksroot.com/nodeclaim": "nc-1",
-                   "karpenter.ksroot.com/nodepool": "e2e-a"}
-        lines = pools.describe([
-            {"id": "a", "status": "active", "plan": "vc2-2c-4gb", "nodes": [{}], "labels": managed},
-            {"id": "b", "status": "pending", "plan": "vc2-2c-4gb", "nodes": [], "labels": managed},
-            {"id": "system", "status": "active", "plan": "vc2-2c-4gb", "nodes": [{}], "labels": {}},
-        ])
-        self.assertEqual(len(lines), 2)
-        self.assertNotIn("not active", lines[0])
-        self.assertIn("not active", lines[1])
-        self.assertIn("nodeclaim=nc-1", lines[1])
-        self.assertEqual(pools.describe([]), ["no Karpenter-managed node pools"])
+    SHARED = {"karpenter.ksroot.com/managed": "shared", "karpenter.ksroot.com/pool-key": "k"}
+    OWNERS = {"n1": ("e2e-a", "nc-1"), "n2": ("e2e-b", "nc-2")}
 
+    @classmethod
+    def pool(cls, pid, *nodes, labels=None, **more):
+        return {"id": pid, "status": "active", "plan": "vc2-2c-4gb", "node_quantity": len(nodes),
+                "nodes": [{"id": n, "status": "active"} for n in nodes], "labels": cls.SHARED if labels is None else labels, **more}
+
+    def test_describe_marks_what_is_in_the_way_and_skips_unmanaged_pools(self):
+        found = [self.pool("a", "n1", "n3"), self.pool("b", status="pending", labels={"karpenter.ksroot.com/managed": "true"}),
+                 self.pool("system", "n9", labels={})]
+        lines = pools.describe(found, self.OWNERS)
+        self.assertEqual(len(lines), 4)
+        self.assertNotIn("not active", lines[0])
+        self.assertIn("nodepool=e2e-a nodeclaim=nc-1", lines[1])
+        self.assertIn("no nodeclaim", lines[2])
+        self.assertIn("not active", lines[3])
+        self.assertIn("(not known)", pools.describe(found, None)[1])
+        self.assertEqual(pools.describe([], {}), ["no Karpenter-managed node pools"])
+
+    def test_the_nodeclaims_say_whose_a_node_is(self):
+        answer = {"items": [
+            {"metadata": {"name": "nc-1", "labels": {"karpenter.sh/nodepool": "e2e-a"}}, "status": {"providerID": "vultr://n1"}},
+            {"metadata": {"name": "launching", "labels": {"karpenter.sh/nodepool": "e2e-a"}}}]}
+        with mock.patch.object(pools.subprocess, "run", return_value=mock.Mock(stdout=json.dumps(answer))):
+            self.assertEqual(pools.claims(), {"n1": ("e2e-a", "nc-1")})
+
+    def run_main(self, found, owners, *args):
+        """Run the script against a list of listings, the last one repeated."""
+        out, clock, left = io.StringIO(), FakeTime(), list(found)
+
+        def ask(cluster, key):
+            got = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(got, Exception):
+                raise got
+            return got
+        with mock.patch.object(pools, "pools", ask), mock.patch.object(pools, "claims", lambda: owners), mock.patch.object(pools, "time", clock), \
+                mock.patch.dict(os.environ, {"VULTR_API_KEY": "fake", "VKE_CLUSTER_ID": "c"}), mock.patch("sys.argv", ["pools.py", *args]), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return pools.main(), out.getvalue(), clock.now
+
+    def test_nodes_are_counted_by_nodepool_in_shared_pools(self):
+        both = [self.pool("a", "n1", "n2", tag="t")]
+        for args, want in (
+            (("--nodepool", "e2e-a", "--expect", "1"), 0),
+            (("--nodepool", "e2e-a", "--expect", "1", "--in-pools", "1"), 0),
+            (("--nodepool", "e2e-a", "--expect", "1", "--in-pools", "2"), 1),
+            (("--nodepool", "e2e-a", "--expect", "1", "--tag", "t"), 0),
+            (("--nodepool", "e2e-a", "--expect", "1", "--tag", "other"), 1),
+            (("--nodepool", "e2e-c", "--expect", "0"), 0),
+            (("--nodepool", "e2e-a", "--expect", "0", "--wait", "0"), 1),
+        ):
+            self.assertEqual(self.run_main([both], self.OWNERS, *args)[0], want, args)
+
+    def test_a_node_nobody_has_is_waited_for(self):
+        left, clean = [self.pool("a", "n1", "n3")], [self.pool("a", "n1")]
+        args = ("--nodepool", "e2e-a", "--expect", "1")
+        status, _, took = self.run_main([left, OSError("no answer"), left, clean], self.OWNERS, *args)
+        self.assertEqual((status, took), (0, 45))
+        status, text, _ = self.run_main([left], self.OWNERS, *args)
+        self.assertEqual(status, 1)
+        self.assertIn("node n3 of node pool a", text)
+        # Looking once, it is only named, unless nothing is expected.
+        status, text, _ = self.run_main([left], self.OWNERS, *args, "--wait", "0")
+        self.assertEqual(status, 0)
+        self.assertIn("node n3", text)
+        self.assertEqual(self.run_main([left], self.OWNERS, "--nodepool", "e2e-c", "--expect", "0", "--wait", "0")[0], 1)
+        # So is a pool with no node.
+        self.assertEqual(self.run_main([[self.pool("a", "n1"), self.pool("b")]], self.OWNERS, *args)[0], 1)
+
+    def test_the_orphan_pool_is_counted_by_its_key_and_disturbs_nobody(self):
+        found = [dict(orphan.body(), id="o", status="active", nodes=[{"id": "n8"}]), self.pool("a", "n1")]
+        self.assertEqual(self.run_main([found], self.OWNERS, "--nodepool", "e2e-a", "--expect", "1")[0], 0)
+        self.assertEqual(self.run_main([found], self.OWNERS, "--pool-key", orphan.KEY, "--expect", "1")[0], 0)
+        self.assertEqual(self.run_main([found[1:]], self.OWNERS, "--pool-key", orphan.KEY, "--expect", "0")[0], 0)
+
+    def test_only_a_pool_of_the_nodepool_alone_is_altered(self):
+        alone, shared = self.pool("a", "n1"), self.pool("a", "n1", "n2")
+        self.assertEqual(alter.pick([alone, self.pool("b", "n2")], self.OWNERS, "e2e-a")["id"], "a")
+        for found in ([shared], [], [self.pool("a", "n1", "n3")], [self.pool("a", "n1", labels={})]):
+            with self.assertRaises(SystemExit):
+                alter.pick(found, self.OWNERS, "e2e-a")
 
     def wait_active(self, answers, wait=900):
         """Run the wait against a list of answers, the last one repeated."""
@@ -371,7 +516,7 @@ class Shell(unittest.TestCase):
     # `apply` or `destroy` run until it is interrupted.
     TERRAFORM = """echo "terraform $*" >>"$CALLS"
 case " $* " in
-  *" output "*) echo cluster-1; exit 0 ;;
+  *" output "*) echo "${CLUSTER_ID-cluster-1}"; exit 0 ;;
   *" state list "*) echo "${OLD_CLUSTER:-}"; exit 0 ;;
   *" $HANG "*) trap 'echo interrupted >>"$CALLS"; exit 1' INT; while :; do sleep 0.1; done ;;
   *" destroy "*) rm -f "$KUBECONFIG"; exit "${DESTROY_STATUS:-0}" ;;
@@ -579,6 +724,20 @@ exit 0
         self.assertIn("cleanup --prefix karpenter-test-x --delete --wait 600\n", calls)
         self.assertFalse((self.state / "kubeconfig.keep").exists())
 
+    def test_down_has_the_clusters_own_network_removed(self):
+        cluster = cluster_id(7)
+        self.cluster_exists()
+        # The first try fails after Terraform has forgotten the cluster.
+        _, _, calls = self.run_script("down.sh", CLUSTER_ID=cluster, CLEANUP_STATUS="1")
+        self.assertIn(f"cleanup --prefix karpenter-test-x --network-of {cluster} --delete --wait 600\n", calls)
+        status, _, calls = self.run_script("down.sh", CLUSTER_ID="", CLEANUP_STATUS="0")
+        self.assertEqual(status, 0)
+        self.assertIn(f"--network-of {cluster} ", calls)
+        # Once nothing is left, the id is forgotten.
+        _, text, calls = self.run_script("down.sh", CLUSTER_ID="", CLEANUP_STATUS="0")
+        self.assertIn("cleanup --prefix karpenter-test-x --delete --wait 600\n", calls)
+        self.assertIn("The cluster's id is not known", text)
+
     def test_down_names_a_nodeclaim_that_does_not_go_and_exits_with_an_error(self):
         self.cluster_exists()
         status, text, calls = self.run_script("down.sh", CLAIM="nc-1", E2E_DRAIN_LIMIT="0", DESTROY_STATUS="1")
@@ -625,21 +784,21 @@ class RebootNode(unittest.TestCase):
 
 class OrphanPool(unittest.TestCase):
     def test_the_pool_looks_like_one_of_the_providers_and_takes_no_pods(self):
-        pool = orphan.body("uid-1")
+        pool = orphan.body()
         self.assertEqual((pool["node_quantity"], pool["min_nodes"], pool["max_nodes"], pool["auto_scaler"]), (1, 1, 1, False))
-        self.assertEqual(pool["labels"]["karpenter.ksroot.com/managed"], "true")
-        self.assertEqual(pool["labels"]["karpenter.ksroot.com/nodeclaim-uid"], "uid-1")
+        self.assertEqual(pool["labels"]["karpenter.ksroot.com/managed"], "shared")
+        self.assertEqual(pool["labels"]["karpenter.ksroot.com/pool-key"], pools.ORPHAN_KEY)
         self.assertEqual(pool["taints"][0]["effect"], "NoSchedule")
         # What the provider's own garbage collection looks for.
-        self.assertEqual(pools.describe([dict(pool, id="p", status="pending", nodes=[])])[0].split()[0], "p")
+        self.assertEqual(pools.managed([pool]), [pool])
 
     def test_delete_only_ever_picks_the_tests_own_pools(self):
         managed = "karpenter.ksroot.com/managed"
-        nodepool = "karpenter.ksroot.com/nodepool"
+        key = "karpenter.ksroot.com/pool-key"
         self.assertEqual(orphan.mine([
-            {"id": "ours", "labels": {managed: "true", nodepool: "e2e-orphan"}},
-            {"id": "another-test", "labels": {managed: "true", nodepool: "e2e-baseline"}},
-            {"id": "unmanaged-lookalike", "labels": {nodepool: "e2e-orphan"}},
+            {"id": "ours", "labels": {managed: "shared", key: "e2e-orphan"}},
+            {"id": "another-test", "labels": {managed: "shared", key: "0123456789abcdef"}},
+            {"id": "unmanaged-lookalike", "labels": {key: "e2e-orphan"}},
             {"id": "system", "labels": None},
         ]), ["ours"])
 
@@ -939,6 +1098,19 @@ class SurveyRun(unittest.TestCase):
 
     def status(self):
         return {n: line["status"] for n, line in survey_run.Results(self.file).last().items()}
+
+    def test_what_vultr_has_is_traced_to_the_surveys_nodepools(self):
+        pool = Pools.pool
+        ours = survey_run.PREFIX
+        owners = {"n1": (ours + "p1", "nc-1"), "n2": ("e2e-baseline", "nc-2")}
+        self.assertEqual(survey_run.on_vultr([
+            pool("a", "n1", plan="p1"),
+            pool("b", "n2", plan="p2"),            # another test's
+            pool("c", "n3", plan="p3"),            # launched, and no NodeClaim says so
+            pool("d", plan="p4"),                  # no node yet, or none any more
+            pool("system", "n9", plan="p5", labels={}),
+        ], owners), {ours + "p1", ours + "p3", ours + "p4"})
+        self.assertEqual(survey_run.on_vultr([], owners), set())
 
     def test_every_plan_is_launched_once_and_removed(self):
         world = SurveyWorld(self.plans(7))

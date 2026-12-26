@@ -12,6 +12,7 @@ This is a community project. It is not affiliated with or endorsed by Vultr.
 
 - On 2026-11-30 it launched, consolidated and removed nodes on a real VKE cluster (Kubernetes v1.36), with the controller run from a workstation.
 - On 2026-12-22 the live test suite had its first run, on VKE v1.36.8: nine of thirteen scenarios passed. The run found two faults in the provider, both fixed, and four in the scenarios; the suite has [not yet been run to the end](https://github.com/kyleroot/karpenter-provider-vultr/issues/20) since.
+- Since 2026-12-26 nodes of the same kind share a node pool. What VKE does when a pool is resized was checked on a real cluster that day; the provider's use of it has been tested only against a fake Vultr API.
 - There is no public container image or release yet, and the Helm chart has not been installed on a real cluster.
 - The `VultrNodeClass` API is `v1alpha1` and may change.
 
@@ -19,12 +20,12 @@ Open work is in the [issues](https://github.com/kyleroot/karpenter-provider-vult
 
 ## How it works
 
-VKE accepts workers only through node pools, and a pool has one plan. The provider gives each node Karpenter asks for its own pool:
+VKE accepts workers only through node pools, and a pool has one plan. The provider scales up the pool of the plan a node needs, and creates a pool only when there is none it can use:
 
 1. Karpenter finds pods that fit nowhere and decides what node would hold them.
-2. The provider picks the cheapest Vultr plan in stock that fits, and creates a VKE node pool with one node of that plan.
+2. The provider picks the cheapest Vultr plan in stock that fits, and adds a node to its VKE node pool of that plan, or creates the pool.
 3. VKE boots the node and joins it to the cluster.
-4. When Karpenter no longer needs the node, the provider deletes the pool.
+4. When Karpenter no longer needs the node, the provider deletes that node, and the pool with its last node.
 
 Pools you create yourself are never touched: Karpenter only manages pools carrying its own label.
 
@@ -88,7 +89,7 @@ Karpenter's own concepts (NodePools, scheduling, disruption) are documented at [
 - [linode/karpenter-provider-linode](https://github.com/linode/karpenter-provider-linode): LKE, also through node pools.
 - [Karpenter Provider for OCI](https://docs.oracle.com/en-us/iaas/Content/ContEng/Tasks/conteng-kpo.htm): Oracle's OKE.
 - [kubernetes-sigs/karpenter-provider-cluster-api](https://github.com/kubernetes-sigs/karpenter-provider-cluster-api): Cluster API.
-- [no-inspi/karpenter-scaleway](https://github.com/no-inspi/karpenter-scaleway) and [nikmmd/karpenter-doks](https://github.com/nikmmd/karpenter-doks): Scaleway and DigitalOcean, which also create a node pool per node.
+- [no-inspi/karpenter-scaleway](https://github.com/no-inspi/karpenter-scaleway) and [nikmmd/karpenter-doks](https://github.com/nikmmd/karpenter-doks): Scaleway and DigitalOcean, which create a node pool per node.
 - [exoscale/karpenter-provider-exoscale](https://github.com/exoscale/karpenter-provider-exoscale): Exoscale.
 - [crob1140/karpenter-provider-vultr](https://github.com/crob1140/karpenter-provider-vultr): an earlier, independent provider for self-managed clusters on Vultr.
 

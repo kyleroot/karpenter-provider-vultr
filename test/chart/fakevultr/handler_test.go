@@ -90,7 +90,8 @@ func TestUnknownRequestsFailLoudly(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/v2/instances"},
 		{"GET", "/v2/kubernetes/clusters"},
-		{"PATCH", "/v2/kubernetes/clusters/cluster-1/node-pools/pool-1"},
+		{"PUT", "/v2/kubernetes/clusters/cluster-1/node-pools/pool-1"},
+		{"POST", "/v2/kubernetes/clusters/cluster-1/node-pools/pool-1/nodes/node-1/recycle"},
 		{"GET", "/plans"},
 		{"GET", "/v2/plans?type=vc2"},
 	} {
@@ -125,7 +126,7 @@ func TestErrorsKeepTheirMeaning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.DeleteNodePool(ctx, fake.ClusterID, pool.ID); !vultr.IsPoolNotActive(err) {
+	if err := client.DeleteNodePool(ctx, fake.ClusterID, pool.ID); !vultr.IsNotActive(err) {
 		t.Errorf("deleting a pending pool: %v", err)
 	}
 }
@@ -142,7 +143,7 @@ func TestPropertyTheServerIsTransparent(t *testing.T) {
 		served.SetPlans(plans)
 		direct.SetPlans(plans)
 		same := func(what string, a, b any, errA, errB error) {
-			if (errA == nil) != (errB == nil) || vultr.IsNotFound(errA) != vultr.IsNotFound(errB) || vultr.IsPoolNotActive(errA) != vultr.IsPoolNotActive(errB) {
+			if (errA == nil) != (errB == nil) || vultr.IsNotFound(errA) != vultr.IsNotFound(errB) || vultr.IsNotActive(errA) != vultr.IsNotActive(errB) {
 				rt.Fatalf("%s: %v through the server, %v directly", what, errA, errB)
 			}
 			if errA == nil && !reflect.DeepEqual(a, b) {
@@ -168,6 +169,22 @@ func TestPropertyTheServerIsTransparent(t *testing.T) {
 				a, errA := client.GetNodePool(ctx, fake.ClusterID, id)
 				b, errB := direct.GetNodePool(ctx, fake.ClusterID, id)
 				same("get", a, b, errA, errB)
+			},
+			"resize": func(rt *rapid.T) {
+				id, quantity := ids.Draw(rt, "id"), rapid.IntRange(1, 4).Draw(rt, "quantity")
+				a, errA := client.ResizeNodePool(ctx, fake.ClusterID, id, quantity)
+				b, errB := direct.ResizeNodePool(ctx, fake.ClusterID, id, quantity)
+				same("resize", a, b, errA, errB)
+			},
+			"delete a node": func(rt *rapid.T) {
+				nodes := []string{"none"}
+				for _, p := range direct.Pools() {
+					for _, n := range p.Nodes {
+						nodes = append(nodes, n.ID)
+					}
+				}
+				id, node := ids.Draw(rt, "id"), rapid.SampledFrom(nodes).Draw(rt, "node")
+				same("delete node", nil, nil, client.DeleteNode(ctx, fake.ClusterID, id, node), direct.DeleteNode(ctx, fake.ClusterID, id, node))
 			},
 			"delete": func(rt *rapid.T) {
 				id := ids.Draw(rt, "id")

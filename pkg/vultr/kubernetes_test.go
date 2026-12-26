@@ -75,9 +75,6 @@ func TestNodePoolCalls(t *testing.T) {
 	if err != nil || len(pools) != 2 || pools[0].Labels["a"] != "b" || pools[0].Nodes[0].ID != "n1" {
 		t.Errorf("ListNodePools = %+v, %v", pools, err)
 	}
-	if len(pools) == 2 && (pools[1].CreatedAt().IsZero() || !pools[0].CreatedAt().IsZero()) {
-		t.Errorf("CreatedAt: %v and %v", pools[0].CreatedAt(), pools[1].CreatedAt())
-	}
 	pool, err := c.GetNodePool(ctx, "c1", "p1")
 	if err != nil || !pool.AutoScaler || len(pool.Taints) != 1 || pool.Taints[0].Effect != "NoSchedule" {
 		t.Errorf("GetNodePool = %+v, %v", pool, err)
@@ -162,5 +159,75 @@ func TestDeleteIsRepeatedAfterAServerError(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Errorf("sent the delete %d times, want twice", calls.Load())
+	}
+}
+
+// A resize sends the size the pool is to have and no other setting, so it
+// can change nothing else. That size is absolute, so it is safe to repeat.
+func TestResizeSendsOnlyTheQuantity(t *testing.T) {
+	var bodies []string
+	c := newTestClient(t, "k", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/kubernetes/clusters/c1/node-pools/p1" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		body, _ := io.ReadAll(r.Body)
+		if bodies = append(bodies, string(body)); len(bodies) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		fmt.Fprint(w, `{"node_pool":{"id":"p1","node_quantity":3,"nodes":[{"id":"n1"},{"id":"n2"},{"id":"n3"}]}}`)
+	})
+	pool, err := c.ResizeNodePool(context.Background(), "c1", "p1", 3)
+	if err != nil || pool.NodeQuantity != 3 || len(pool.Nodes) != 3 {
+		t.Fatalf("ResizeNodePool = %+v, %v", pool, err)
+	}
+	if want := `{"node_quantity":3}`; len(bodies) != 2 || bodies[0] != want || bodies[1] != want {
+		t.Errorf("request bodies = %q, want %q twice", bodies, want)
+	}
+}
+
+func TestResizeRefusesAnEmptyPool(t *testing.T) {
+	c := newTestClient(t, "k", func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("sent %s %s", r.Method, r.URL.Path)
+	})
+	for _, quantity := range []int{0, -1} {
+		if _, err := c.ResizeNodePool(context.Background(), "c1", "p1", quantity); err == nil {
+			t.Errorf("resizing to %d nodes should fail", quantity)
+		}
+	}
+}
+
+func TestDeleteNode(t *testing.T) {
+	c := newTestClient(t, "k", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "DELETE /kubernetes/clusters/c1/node-pools/p1/nodes/n1":
+			w.WriteHeader(http.StatusNoContent)
+		case "DELETE /kubernetes/clusters/c1/node-pools/p1/nodes/gone":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})
+	if err := c.DeleteNode(context.Background(), "c1", "p1", "n1"); err != nil {
+		t.Errorf("DeleteNode = %v", err)
+	}
+	if err := c.DeleteNode(context.Background(), "c1", "p1", "gone"); !vultr.IsNotFound(err) {
+		t.Errorf("DeleteNode of a missing node = %v, want a not-found error", err)
+	}
+}
+
+// What VKE answered to deleting something it was still setting up, on
+// 2026-11-30, 2026-12-22 and 2026-12-26, and answers that are none of these.
+func TestNotActiveIsRecognised(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"error":"VKE request error: Cannot close Node Pool until it is active.","status":403}`:         true,
+		`{"error":"VKE request error: Cannot close Node Pool until all nodes are active.","status":403}`: true,
+		`{"error":"VKE request error: Cannot close node until it is active.","status":403}`:              true,
+		`{"error":"Forbidden","status":403}`:                                                             false,
+	} {
+		if got := vultr.IsNotActive(&vultr.APIError{StatusCode: http.StatusForbidden, Body: body}); got != want {
+			t.Errorf("IsNotActive for %s = %v, want %v", body, got, want)
+		}
 	}
 }

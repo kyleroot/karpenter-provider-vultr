@@ -63,11 +63,11 @@ Building against `main` on 2026-12-04 (91 commits past v1.15.2): **the controlle
 | `Create` chooses a plan by the overlaid prices and resources when the `NodeOverlay` gate is on | Matches since 2026-12-26: it applies core's `InstanceTypeStore`, as the decorator does for `GetInstanceTypes` (`pkg/cloudprovider/overlay.go`) |
 | `Delete` safe to repeat, `NodeClaimNotFoundError` once gone | Matches |
 | `Get` returns `NodeClaimNotFoundError` for a missing instance | Matches |
-| `List` must include every live instance, or its NodeClaim is collected | Lists every owned pool that has a node. A pool with no node yet is left out, which is safe: garbage collection only acts on registered NodeClaims |
+| `List` must include every live instance, or its NodeClaim is collected | Lists every node of every owned pool. A node that VKE does not list yet is left out, which is safe: garbage collection only acts on registered NodeClaims |
 | `GetInstanceTypes` includes types with no available offerings | Matches (unavailable offerings are marked, not dropped) |
 | Offerings carry capacity-type and zone requirements | Matches |
 | Every instance type defines each well-known label | Defines all but `kubernetes.io/windows-build` and `karpenter.sh/nodepool`, the same as kwok; scheduling allows undefined well-known labels |
-| Nodes join with the `karpenter.sh/unregistered` taint | Matches: the pool is created with the NodeClaim's taints and the unregistered taint. VKE puts pool taints back on the node after it joins, so the provider's node controller lifts the unregistered taint again from a registered node |
+| Nodes join with the `karpenter.sh/unregistered` taint | Differs since 2026-12-26: the pool has `karpenter.ksroot.com/unregistered:NoSchedule` instead, which the provider's node controller lifts after registration. VKE applies a pool's taints to all its nodes again while the pool grows, and core's taint, which is `NoExecute`, would evict their pods. Core accepts a node without its taint, and reports it with the event `UnregisteredTaintMissing`. Check on each upgrade that it still does, and that `scheduling.KnownEphemeralTaints`, to which the provider adds its taint, is still there |
 | Something on the node removes startup taints | Left to the user's DaemonSets, as in core |
 | NodeClass reports `Ready`; `GetSupportedNodeClasses` lists it | Matches |
 | `RepairPolicies` has a default policy when node repair is on | Returns none, so the `NodeRepair` feature gate must stay off (documented) |

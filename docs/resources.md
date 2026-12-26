@@ -13,7 +13,7 @@ Karpenter is configured with three kinds of object. Two come from Karpenter itse
 | `VultrNodeClass` | `karpenter.ksroot.com/v1alpha1` | You | Vultr-specific settings for the nodes of the NodePools that reference it |
 | `NodeClaim` | `karpenter.sh/v1` | Karpenter | One per node Karpenter has asked for |
 
-Behind each NodeClaim there is one VKE node pool, described [below](#the-node-pools-karpenter-creates).
+Behind each NodeClaim there is one node of a VKE node pool. The pools are described [below](#the-node-pools-karpenter-creates).
 
 ## VultrNodeClass
 
@@ -120,7 +120,7 @@ spec:
 - **`capacity-type In [on-demand]` is required.** Karpenter's consolidation narrows a replacement node to spot whenever the NodePool allows both spot and on-demand, and a NodePool with no capacity-type requirement allows both. Vultr has no spot, so every replacement would fail. The provider puts a `CapacityTypeNotRestricted` warning event on a NodePool that allows spot.
 - **Set `limits`.** They are the cap on what Karpenter can spend.
 - **Keep `consolidateAfter` generous.** Vultr bills by the hour, and a node takes minutes to join.
-- **Taints** in the template are put on the node pool, and so are on the node from the moment it registers. **Startup taints** are added by Karpenter when it registers the node, before any pod can be scheduled there. They are kept off the node pool because VKE applies a pool's taints to its node again after it has joined, which would bring a startup taint back after it had been removed.
+- **Taints** in the template are put on the node pool, and so are on the node from the moment it registers. NodePools with different taints therefore do not share node pools. **Startup taints** are added by Karpenter when it registers the node, before any pod can be scheduled there. They are kept off the node pool because VKE applies a pool's taints to its node again after it has joined, which would bring a startup taint back after it had been removed.
 
 ## NodeOverlay
 
@@ -192,19 +192,21 @@ Give GPU nodes a NodePool of their own, with the taint `nvidia.com/gpu`, so that
 
 ## The node pools Karpenter creates
 
-Each NodeClaim has one VKE node pool, named after the NodeClaim, holding one node. Karpenter recognises its pools by these pool labels, which VKE also copies onto the node:
+A node pool holds all the nodes of one kind: those with the same plan, taints and VultrNodeClass settings, whichever NodePool they are for. When Karpenter needs a node, the provider scales up the pool of that kind, and creates one only if there is none that can grow. Each NodeClaim has one node of a pool. A pool goes with its last node. [Architecture](architecture.md#shared-node-pools) has more.
+
+Karpenter recognises its pools by these pool labels, which VKE also copies onto the nodes:
 
 | Pool label | Value |
 |---|---|
-| `karpenter.ksroot.com/managed` | `true` |
-| `karpenter.ksroot.com/nodeclaim` | The NodeClaim's name |
-| `karpenter.ksroot.com/nodeclaim-uid` | The NodeClaim's UID |
-| `karpenter.ksroot.com/nodepool` | The NodePool's name |
-| `karpenter.ksroot.com/pool-strategy` | `per-claim` |
-| `karpenter.ksroot.com/vultrnodeclass-hash` | A hash of the VultrNodeClass settings the node was launched with, used to detect drift |
+| `karpenter.ksroot.com/managed` | `shared` |
+| `karpenter.ksroot.com/pool-strategy` | `shared` |
+| `karpenter.ksroot.com/pool-key` | A hash of what the nodes have in common: plan, taints, and the NodeClass's settings |
+| `karpenter.ksroot.com/vultrnodeclass-hash` | A hash of the VultrNodeClass settings the nodes were launched with, used to detect drift |
 
-Karpenter only ever changes or deletes pools with the `managed` label. Pools you create yourself are left alone.
+Pools made before 2026-12-26 held one node each. They have `managed` = `true`, `pool-strategy` = `per-claim`, and the labels `nodeclaim`, `nodeclaim-uid` and `nodepool`. Karpenter keeps them until their node goes, and adds no nodes to them.
 
-Do not edit Karpenter's pools. Resizing one, switching its autoscaler on or changing its plan makes Karpenter treat the node as drifted and replace it. Removing the labels makes Karpenter lose track of the pool, which then bills until you delete it.
+Karpenter only ever changes or deletes pools with the `managed` label. Pools you create yourself are left alone, and are never scaled up for a pod, even if they have the right plan.
 
-A managed pool whose NodeClaim no longer exists is deleted after about two minutes.
+Do not edit Karpenter's pools. If you raise the size of one, the extra node is deleted again after some minutes. If you lower it, you cannot say which node goes, and it may be one in use (what VKE does then has not been tested). If you switch a pool's autoscaler on or change its plan, Karpenter treats **all** its nodes as drifted and replaces them. Removing the labels makes Karpenter lose track of the pool, which then bills until you delete it.
+
+A node whose NodeClaim no longer exists is deleted after about two minutes, or up to half an hour if a launch is waiting for a node of its kind.

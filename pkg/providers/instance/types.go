@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -56,7 +55,8 @@ type Instance struct {
 	// Plan is the Vultr plan the instance runs on.
 	Plan string
 	// NodeClaimName and NodeClaimUID identify the NodeClaim the instance
-	// was launched for.
+	// was launched for. They and NodePoolName are empty where a backend
+	// does not know: Get and List may leave them out.
 	NodeClaimName string
 	NodeClaimUID  string
 	// NodePoolName is the Karpenter NodePool the NodeClaim belongs to.
@@ -64,12 +64,11 @@ type Instance struct {
 	// NodeClassHash is the VultrNodeClass hash recorded when the backing
 	// pool was created, if known.
 	NodeClassHash string
-	CreatedAt     time.Time
 	// Deleting reports that the instance is on its way out.
 	Deleting bool
 	// Altered describes how the backing pool no longer has the shape the
-	// provider gave it, for example because someone resized it by hand. It
-	// is empty when the pool is as created.
+	// provider gave it, for example because someone turned its autoscaler
+	// on. It is empty when the pool is as the provider wants it.
 	Altered string
 }
 

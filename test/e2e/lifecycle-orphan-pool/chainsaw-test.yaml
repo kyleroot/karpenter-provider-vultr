@@ -16,7 +16,7 @@ spec:
         - script:
             content: ../../../hack/e2e/orphan-pool.py create
         - script:
-            content: ../../../hack/e2e/pools.py --nodepool e2e-orphan --expect 1 --wait 60
+            content: ../../../hack/e2e/pools.py --pool-key e2e-orphan --expect 1 --wait 60
       cleanup:
         - script:
             content: ../../../hack/e2e/orphan-pool.py delete
@@ -25,4 +25,4 @@ spec:
     - name: garbage collection removes it
       try:
         - script:
-            content: ../../../hack/e2e/pools.py --nodepool e2e-orphan --expect 0 --wait 840
+            content: ../../../hack/e2e/pools.py --pool-key e2e-orphan --expect 0 --wait 840

@@ -69,13 +69,13 @@ func TestPoolStatusIsBounded(t *testing.T) {
 
 // Property: for any set of pools, the gauges by status add up to the number
 // of pools and have no series beyond the fixed statuses, and the oldest
-// pending age is the greatest age among the pools that are not active.
+// pending age is the longest that any pool, active or not, has had something pending.
 func TestSetNodePools(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		pools := rapid.SliceOfN(rapid.Custom(func(t *rapid.T) metrics.PoolAge {
 			return metrics.PoolAge{
-				Status: rapid.OneOf(rapid.SampledFrom([]string{"active", "pending", "deleting"}), rapid.String()).Draw(t, "status"),
-				Age:    time.Duration(rapid.IntRange(0, 100000).Draw(t, "seconds")) * time.Second,
+				Status:  rapid.OneOf(rapid.SampledFrom([]string{"active", "pending", "deleting"}), rapid.String()).Draw(t, "status"),
+				Pending: time.Duration(rapid.IntRange(0, 100000).Draw(t, "seconds")) * time.Second,
 			}
 		}), 0, 20).Draw(t, "pools")
 
@@ -95,9 +95,7 @@ func TestSetNodePools(t *testing.T) {
 		}
 		var want time.Duration
 		for _, pool := range pools {
-			if pool.Status != "active" && pool.Age > want {
-				want = pool.Age
-			}
+			want = max(want, pool.Pending)
 		}
 		if got := metricstest.Value(t, "karpenter_vultr_node_pool_oldest_pending_seconds", nil); got != want.Seconds() {
 			t.Fatalf("oldest pending = %v s, want %v s", got, want.Seconds())

@@ -125,4 +125,20 @@ fi
 # Whatever happened above, make sure nothing with the test label is left. If
 # the cluster cannot be deleted, this deletes its active node pools, so that
 # nothing bills, and says what is in the way.
-exec "$root/hack/cleanup-account.py" --prefix "$label" --delete --wait "$cleanup_limit"
+#
+# The private network VKE made for the cluster is only known by the cluster's
+# id, which Terraform forgets with the cluster. It is kept in a file until
+# nothing is left, so that a second run can still find the network.
+if [ -n "$cluster_id" ]; then
+  echo "$cluster_id" >"$state/cluster-id"
+elif [ -s "$state/cluster-id" ]; then
+  cluster_id=$(cat "$state/cluster-id")
+fi
+network=()
+if [[ $cluster_id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
+  network=(--network-of "$cluster_id")
+else
+  echo "The cluster's id is not known, so a network that VKE made for it would stay: look for VKE-Network- in the account."
+fi
+"$root/hack/cleanup-account.py" --prefix "$label" ${network[@]+"${network[@]}"} --delete --wait "$cleanup_limit" || exit
+rm -f "$state/cluster-id"

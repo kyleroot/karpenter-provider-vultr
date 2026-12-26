@@ -137,7 +137,7 @@ tests:
         eval_time: 31m
         exp_alerts:
           - exp_annotations:
-              summary: A node pool has not become active 30 minutes after it was created.
+              summary: A node pool, or a node of one, has been pending for 30 minutes.
       - {alertname: VultrNodePoolStuckPending, eval_time: 61m}
 
   - name: an active pool that VKE refuses to delete for more than half an hour
@@ -155,7 +155,7 @@ tests:
         eval_time: 31m
         exp_alerts:
           - exp_annotations:
-              summary: Vultr has been refusing to delete a node pool for more than 30 minutes.
+              summary: Vultr has been refusing to delete a node pool, or a node of one, for more than 30 minutes.
       - {alertname: VultrNodePoolStuckPending, eval_time: 31m}
       - {alertname: VultrNodePoolDeletionRefused, eval_time: 61m}
 

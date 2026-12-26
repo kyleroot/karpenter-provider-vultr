@@ -58,20 +58,20 @@ All of them begin `karpenter_vultr_`. Their labels take values from small fixed 
 | `karpenter_vultr_api_request_duration_seconds` | histogram | `operation` | How long each attempt took. Waiting for the client's own rate limit, or before a retry, is not included. |
 | `karpenter_vultr_api_retries_total` | counter | `operation` | Requests sent again after a rate-limit response (429), a server error or a transport error. |
 
-`operation` is one of `list_plans`, `list_available_plans`, `get_cluster`, `list_node_pools`, `get_node_pool`, `create_node_pool`, `delete_node_pool`.
+`operation` is one of `list_plans`, `list_available_plans`, `get_cluster`, `list_node_pools`, `get_node_pool`, `create_node_pool`, `resize_node_pool`, `delete_node_pool`, `delete_node`.
 
-Two statuses are part of normal running and are not faults: a 404 on `get_node_pool` or `delete_node_pool` for a pool that is already gone, and a 403 on `delete_node_pool` for a pool that VKE is still setting up. A 403 that lasts is reported by the pool metrics and events below (see [Architecture](architecture.md)).
+Two statuses are part of normal running and are not faults: a 404 on `get_node_pool`, `delete_node_pool` or `delete_node` for what is already gone, and a 403 on `delete_node_pool` or `delete_node` for what VKE is still setting up. A 403 that lasts is reported by the pool metrics and events below (see [Architecture](architecture.md)).
 
 ### Node pools and nodes
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `karpenter_vultr_node_pool_node_wait_duration_seconds` | histogram | | Time from a node pool's creation, as VKE dates it, until the pool listed its node and the instance was handed to Karpenter. The node joining the cluster comes later, and is in core's metrics. |
+| `karpenter_vultr_node_pool_node_wait_duration_seconds` | histogram | | Time from when Karpenter first asked for a node until a pool listed one and it was handed to Karpenter, whether the pool was grown or created for it. The node joining the cluster comes later, and is in core's metrics. |
 | `karpenter_vultr_node_pools` | gauge | `status` | Node pools the provider manages, by status: `active`, `pending` or `other`. Refreshed once a minute by garbage collection. |
-| `karpenter_vultr_node_pool_oldest_pending_seconds` | gauge | | Age of the oldest managed pool that is not yet active; zero when there is none. Refreshed once a minute. |
-| `karpenter_vultr_node_pool_oldest_refused_deletion_seconds` | gauge | | Longest time for which VKE has been refusing to delete a managed pool that Karpenter wants gone; zero when it refuses none. It counts pools of any status, so a pool that is stuck `pending` and being deleted shows here too. Some minutes are normal while a node is being set up. Refreshed once a minute; the time starts again when the controller restarts. |
-| `karpenter_vultr_node_pools_garbage_collected_total` | counter | | Managed pools deleted because their NodeClaim was gone. |
-| `karpenter_vultr_node_unregistered_taints_removed_total` | counter | | Times the provider removed Karpenter's `unregistered` taint from a registered node after VKE put it back (see [Architecture](architecture.md)). |
+| `karpenter_vultr_node_pool_oldest_pending_seconds` | gauge | | Longest time for which a managed pool, or a node of one, has been seen not active; zero when there is none. Refreshed once a minute; the time starts again when the controller restarts. |
+| `karpenter_vultr_node_pool_oldest_refused_deletion_seconds` | gauge | | Longest time for which VKE has been refusing to delete a managed pool, or a node of one, that Karpenter wants gone; zero when it refuses none. It counts pools of any status, so a pool that is stuck `pending` and being deleted shows here too. Some minutes are normal while a node is being set up. Refreshed once a minute; the time starts again when the controller restarts. |
+| `karpenter_vultr_node_pools_garbage_collected_total` | counter | | Nodes of managed pools, or whole pools, deleted because no NodeClaim needed them. |
+| `karpenter_vultr_node_unregistered_taints_removed_total` | counter | | Times the provider removed the `unregistered` taint from a registered node: once when the node was registered, and each time VKE put the taint back (see [Architecture](architecture.md)). While a pool grows, that is about once a minute for each of its nodes. |
 
 ### Plan catalogue
 
@@ -90,7 +90,7 @@ A few of [Karpenter's own](https://karpenter.sh/docs/reference/metrics/) say mos
 | Metric | Why |
 |---|---|
 | `karpenter_cloudprovider_errors_total` | Calls into this provider that failed, by method and kind of error. Insufficient capacity shows here. |
-| `karpenter_cloudprovider_duration_seconds` | How long each provider method took. `Create` includes the wait for the pool to list its node, up to twenty seconds. |
+| `karpenter_cloudprovider_duration_seconds` | How long each provider method took. `Create` includes a second in which launches gather, and the wait for a pool to list the node, up to twenty seconds. |
 | `karpenter_nodeclaims_created_total`, `karpenter_nodeclaims_terminated_total`, `karpenter_nodeclaims_disrupted_total` | Nodes launched, removed and replaced, with reasons. |
 
 ## Example alerts
@@ -117,11 +117,11 @@ groups:
       - alert: VultrNodePoolStuckPending
         expr: max(karpenter_vultr_node_pool_oldest_pending_seconds) > 1800
         annotations:
-          summary: A node pool has not become active 30 minutes after it was created.
+          summary: A node pool, or a node of one, has been pending for 30 minutes.
       - alert: VultrNodePoolDeletionRefused
         expr: max(karpenter_vultr_node_pool_oldest_refused_deletion_seconds) > 1800
         annotations:
-          summary: Vultr has been refusing to delete a node pool for more than 30 minutes.
+          summary: Vultr has been refusing to delete a node pool, or a node of one, for more than 30 minutes.
       - alert: VultrCatalogueStale
         expr: time() - max(karpenter_vultr_catalogue_last_refresh_timestamp_seconds{kind="plans"}) > 3 * 3600
         annotations:
@@ -132,7 +132,7 @@ The 20 minutes over which the first three rules look back are deliberate. When c
 
 None of these alerts fires when the controller is not running or its metrics are not collected. Watch for that separately, for example with the `up` series of the scrape job.
 
-The half hour in `VultrNodePoolStuckPending` is a guess from one case: on 2026-12-22 a pool of plan `vc2-2c-2gb` was active within a minute of being created, and another of the same plan stayed pending for 25 minutes and never became active. The provider's own warning event uses the same half hour. A pool in that state cannot be removed by Karpenter: see [Operations](operations.md#cleaning-up-by-hand).
+The half hour in `VultrNodePoolStuckPending` is a guess from one case: on 2026-12-22 a pool of plan `vc2-2c-2gb` was active within a minute of being created, and another of the same plan stayed pending for 25 minutes and never became active. The provider's own warning event uses the same half hour. On 2026-12-26 a node added to a pool was active within ten seconds. A pool in that state cannot be removed by Karpenter: see [Operations](operations.md#cleaning-up-by-hand).
 
 `VultrNodePoolDeletionRefused` uses that half hour too. VKE refuses to delete a pool while its node is being set up, so a shorter time would fire in normal running. Whether VKE can refuse for longer once a pool is active has not been observed. A pool that is stuck pending and is being deleted sets off both alerts, and a restart of the controller starts the half hour again. [Operations](operations.md#cleaning-up-by-hand) says what to do.
 
@@ -143,11 +143,11 @@ The provider also reports through Kubernetes events and conditions:
 | Where | Reason | Meaning |
 |---|---|---|
 | Event on a NodePool | `CapacityTypeNotRestricted` | The NodePool allows spot capacity, which Vultr does not have. See [Resources](resources.md#nodepool). |
-| Event on a NodeClaim | `NodePoolStuckPending` | The NodeClaim's VKE node pool has been pending for half an hour and cannot be deleted while it is. See [Operations](operations.md#cleaning-up-by-hand). |
-| Event on a NodeClaim | `NodePoolDeletionRefused` | The NodeClaim is being deleted, and VKE has refused for half an hour to delete its node pool although the pool is not pending. The message has VKE's last answer. Repeated every quarter of an hour while it lasts. See [Operations](operations.md#cleaning-up-by-hand). |
+| Event on a NodeClaim | `NodePoolStuckPending` | The NodeClaim's node, or its VKE node pool, has been pending for half an hour and cannot be deleted while it is. See [Operations](operations.md#cleaning-up-by-hand). |
+| Event on a NodeClaim | `NodePoolDeletionRefused` | The NodeClaim is being deleted, and VKE has refused for half an hour to delete its node or node pool although it is not pending. The message has VKE's last answer. Repeated every quarter of an hour while it lasts. See [Operations](operations.md#cleaning-up-by-hand). |
 | Event on a VultrNodeClass | `WaitingOnNodeClaimTermination` | The NodeClass is being deleted and waits for the NodeClaims that use it. |
 | `Ready` condition on a VultrNodeClass | `InvalidSpec`, `ClusterUnreachable` | See [Troubleshooting](operations.md#troubleshooting). |
 
 ## During a live test run
 
-[`hack/e2e/metrics.py`](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/hack/e2e/metrics.py) saves the metrics page before and after a run and reports the difference: requests to the Vultr API by operation and status, retries, how long pools took to list a node, and how often a taint had to be removed again. [The suite's README](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/README.md) says how it is used.
+[`hack/e2e/metrics.py`](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/hack/e2e/metrics.py) saves the metrics page before and after a run and reports the difference: requests to the Vultr API by operation and status, retries, how long launches waited for a node, and how often a taint had to be removed. [The suite's README](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/README.md) says how it is used.

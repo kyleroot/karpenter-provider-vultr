@@ -6,7 +6,7 @@ metadata:
     all: "true"
     category: consolidation
 spec:
-  description: "Two pods that refuse to share a node get two nodes; when one pod goes, its node and node pool go too."
+  description: "Two pods that refuse to share a node get two nodes in one VKE node pool; when one pod goes, its node goes too and the other stays."
   steps:
     - name: create the NodePool
       try:
@@ -19,12 +19,12 @@ spec:
         - assert:
             file: assert-two-ready.yaml
         - script:
-            content: ../../../hack/e2e/pools.py --nodepool e2e-empty --expect 2
+            content: ../../../hack/e2e/pools.py --nodepool e2e-empty --expect 2 --in-pools 1
     - name: one pod fewer, one node fewer
       try:
         - script:
             content: kubectl -n default scale deployment e2e-empty --replicas=1
         - script:
-            content: ../../../hack/e2e/pools.py --nodepool e2e-empty --expect 1 --wait 840
+            content: ../../../hack/e2e/pools.py --nodepool e2e-empty --expect 1 --in-pools 1 --wait 840
         - assert:
             file: assert-one-ready.yaml

@@ -143,7 +143,7 @@ var _ = Describe("NodePool template drift", func() {
 	})
 })
 
-// The provider keeps no state of its own. A controller that stops after
+// The provider keeps no state that matters. A controller that stops after
 // asking VKE for a pool, and starts again knowing nothing, has to find that
 // pool and not launch a second node.
 var _ = Describe("Controller restart", func() {
@@ -153,7 +153,9 @@ var _ = Describe("Controller restart", func() {
 	restarted := func() reconcile.Reconciler {
 		types := instancetype.NewProvider(api, instancetype.Options{Region: region})
 		Expect(types.RefreshPlans(ctx)).To(Succeed())
-		pools := vke.NewProvider(api, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond})
+		pools := vke.NewProvider(api, vke.NewCluster(env.Client), clock.RealClock{}, vke.Options{
+			ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
+		})
 		cp := cloudprovider.New(env.Client, types, pools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
 		return reconcile.AsReconciler(env.Client, nodeclaimlifecycle.NewController(env.Clock, env.Client, cp, recorder, cluster, nodepoolhealth.NewState(), nil))
 	}

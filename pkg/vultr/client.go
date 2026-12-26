@@ -63,8 +63,9 @@ func (e *APIError) Is(target error) bool {
 	switch target {
 	case ErrPlanUnavailable:
 		return e.StatusCode == http.StatusUnprocessableEntity && strings.Contains(e.Body, invalidPlanMessage)
-	case ErrPoolNotActive:
-		return e.StatusCode == http.StatusForbidden && strings.Contains(e.Body, poolNotActiveMessage)
+	case ErrNotActive:
+		return e.StatusCode == http.StatusForbidden &&
+			(strings.Contains(e.Body, poolNotActiveMessage) || strings.Contains(e.Body, nodeNotActiveMessage))
 	}
 	return false
 }
@@ -212,6 +213,31 @@ func (c *Client) CreateNodePool(ctx context.Context, clusterID string, req NodeP
 		return nil, fmt.Errorf("vultr api: creating node pool: empty response")
 	}
 	return out.NodePool, nil
+}
+
+func (c *Client) ResizeNodePool(ctx context.Context, clusterID, poolID string, quantity int) (*NodePool, error) {
+	if quantity < 1 {
+		return nil, fmt.Errorf("vultr api: resizing node pool %s: %d nodes asked for, want at least 1", poolID, quantity)
+	}
+	// Only the quantity is sent. The API leaves every setting that is not
+	// in the request as it is.
+	body := struct {
+		NodeQuantity int `json:"node_quantity"`
+	}{quantity}
+	var out struct {
+		NodePool *NodePool `json:"node_pool"`
+	}
+	if err := c.do(ctx, metrics.OpResizeNodePool, http.MethodPatch, poolPath(clusterID, poolID), nil, body, decodeInto(&out)); err != nil {
+		return nil, err
+	}
+	if out.NodePool == nil {
+		return nil, fmt.Errorf("vultr api: resizing node pool %s: empty response", poolID)
+	}
+	return out.NodePool, nil
+}
+
+func (c *Client) DeleteNode(ctx context.Context, clusterID, poolID, nodeID string) error {
+	return c.do(ctx, metrics.OpDeleteNode, http.MethodDelete, poolPath(clusterID, poolID)+"/nodes/"+url.PathEscape(nodeID), nil, nil, nil)
 }
 
 func (c *Client) DeleteNodePool(ctx context.Context, clusterID, poolID string) error {

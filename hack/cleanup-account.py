@@ -15,6 +15,12 @@ Two scopes:
                 set and equals the email of the account the key belongs to,
                 so that it cannot empty the wrong account by mistake.
 
+With --network-of CLUSTER_ID, either scope also has the private network that
+VKE made for that one cluster. It stayed behind when a cluster was destroyed
+on 2026-12-26. It is known by its description, which must be exactly
+"VKE-Network-" and the cluster's id, and is left alone as long as the account
+lists the cluster.
+
 The API key is read from the VULTR_API_KEY environment variable.
 
 A cluster that holds a node pool which is not yet active cannot be deleted
@@ -31,6 +37,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -98,9 +105,13 @@ KINDS = [
 ]
 
 
-def find(vultr, prefix, everything):
+CLUSTER_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def find(vultr, prefix, everything, network_of=None):
     found = []
-    for cluster in vultr.list("/kubernetes/clusters", "vke_clusters"):
+    clusters = vultr.list("/kubernetes/clusters", "vke_clusters")
+    for cluster in clusters:
         if everything or cluster.get("label", "").startswith(prefix):
             pools = len(cluster.get("node_pools") or [])
             found.append(("cluster", cluster["id"], f"{cluster.get('label')} in {cluster.get('region')}, {pools} node pool(s)",
@@ -109,6 +120,10 @@ def find(vultr, prefix, everything):
         for what, path, key, delete, name in KINDS:
             for r in vultr.list(path, key):
                 found.append((what, r["id"], name(r), delete.format(id=r["id"])))
+    elif network_of and all(cluster["id"] != network_of for cluster in clusters):
+        for r in vultr.list("/vpcs", "vpcs"):
+            if r.get("description") == "VKE-Network-" + network_of:
+                found.append(("VPC", r["id"], f"{r['description']}, the network of a cluster that is gone", f"/vpcs/{r['id']}"))
     return found
 
 
@@ -202,9 +217,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--prefix", default="karpenter-test", help="cluster label prefix in scope (default: karpenter-test)")
     parser.add_argument("--everything", action="store_true", help="also every instance, load balancer, volume and VPC; test-only accounts")
+    parser.add_argument("--network-of", metavar="CLUSTER_ID", help="also the private network VKE made for this cluster, once the cluster is gone")
     parser.add_argument("--delete", action="store_true", help="delete what is found; without it, only list")
     parser.add_argument("--wait", type=int, default=600, help="seconds to keep retrying until the account is clean (default: 600)")
     args = parser.parse_args()
+    if args.network_of is not None and not CLUSTER_ID.fullmatch(args.network_of):
+        parser.error(f"--network-of needs a cluster's id, not {args.network_of!r}")
 
     key = os.environ.get("VULTR_API_KEY", "").strip()
     if not key:
@@ -224,7 +242,7 @@ def main():
             return 2
 
     try:
-        found = find(vultr, args.prefix, args.everything)
+        found = find(vultr, args.prefix, args.everything, args.network_of)
     except APIError as err:
         sys.exit(f"What is on the account is NOT KNOWN: {err}")
     if not found:
@@ -254,7 +272,7 @@ def main():
                 refused.update(unblock(vultr, rid))
         time.sleep(15)
         try:
-            found = find(vultr, args.prefix, args.everything)
+            found = find(vultr, args.prefix, args.everything, args.network_of)
         except APIError as err:
             unknown = err  # keep the last list, and ask again
         if not found:
