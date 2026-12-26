@@ -15,13 +15,16 @@ limitations under the License.
 */
 
 // Package vke launches instances on Vultr Kubernetes Engine. VKE accepts
-// workers only through node pools, so each NodeClaim gets a node pool of its
-// own holding exactly one node.
+// workers only through node pools. NodeClaims that need the same kind of node
+// share a pool: an existing pool is grown first, and a new one is created
+// only when there is none that can grow.
+//
+// vke.go holds the provider and its reads, pool.go what makes pools alike,
+// launch.go how a NodeClaim gets a node, and remove.go how nodes and pools go.
 package vke
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -29,35 +32,38 @@ import (
 	"time"
 
 	"k8s.io/utils/clock"
-	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
-	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
-// Labels the provider puts on the node pools it creates. They are how it
-// recognises its own pools; VKE also copies them onto the pools' nodes.
 const (
-	LabelManaged       = apis.Group + "/managed"
-	LabelNodeClaim     = apis.Group + "/nodeclaim"
-	LabelNodeClaimUID  = apis.Group + "/nodeclaim-uid"
-	LabelNodePool      = apis.Group + "/nodepool"
-	LabelPoolStrategy  = apis.Group + "/pool-strategy"
-	LabelNodeClassHash = apis.Group + "/vultrnodeclass-hash"
-
-	// StrategyPerClaim marks a pool that serves a single NodeClaim.
-	StrategyPerClaim = "per-claim"
-
 	// statusDeleting was never seen on the live API, where a delete is
 	// synchronous and the pool is gone when the call returns. The handling
 	// stays as a guard in case a slow delete ever shows the pool again.
 	statusDeleting = "deleting"
-	// StatusPending is the status of a pool VKE is still setting up. VKE
-	// refuses to delete a pool in this status.
+	// StatusPending is the status of a pool or node VKE is still setting
+	// up. VKE refuses to delete a pool in this status.
 	StatusPending = "pending"
-	maxPoolLabel  = 40
+	statusActive  = "active"
+)
+
+const (
+	// StuckNodeAfter is how long a node may stay pending before its pool
+	// is no longer grown. Nodes were seen active within a minute, and one
+	// that never became active was still pending after 25 minutes (both on
+	// 2026-12-22). It is also how long core gives a node to register.
+	StuckNodeAfter = 15 * time.Minute
+	// missingNodeAfter is how long a pool may list fewer nodes than its
+	// size before the missing ones are given up on. It is less than the
+	// five minutes core gives a launch, so that a launch can still go
+	// elsewhere. Nodes were listed at once when observed (2026-12-26).
+	missingNodeAfter = 4 * time.Minute
+	// settleTime is how long the reported size of a pool may trail a node's
+	// deletion before the size is taken not to have changed.
+	settleTime = 2 * time.Minute
+	// refusedGrowth is how long a pool that VKE refused to grow is left.
+	refusedGrowth = 10 * time.Minute
 )
 
 // Options configures the VKE provider.
@@ -67,10 +73,14 @@ type Options struct {
 	// PoolQuota is the most node pools the cluster may hold, counting
 	// pools the provider does not own. Zero disables the check.
 	PoolQuota int
-	// NodeWait is how long Create waits for a new pool to list its node
-	// before returning ErrPending. NodePoll is the interval between looks.
+	// NodeWait is how long Create waits for a node to be listed before
+	// returning ErrPending. NodePoll is the interval between looks.
 	NodeWait time.Duration
 	NodePoll time.Duration
+	// Gather is how long a launch waits for others of the same kind before
+	// anything is changed, so that the launches Karpenter makes together
+	// become one resize or one new pool.
+	Gather time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -80,112 +90,156 @@ func (o Options) withDefaults() Options {
 	if o.NodePoll <= 0 {
 		o.NodePoll = 2 * time.Second
 	}
+	if o.Gather <= 0 {
+		o.Gather = time.Second
+	}
 	return o
 }
 
-// Provider implements instance.Provider on VKE node pools. Nothing it does
-// depends on state of its own: everything it acts on it reads back from the
-// API, so a restarted controller picks up exactly where the last one stopped.
-type Provider struct {
-	api   vultr.API
-	opts  Options
-	clock clock.Clock
+// Cluster is what the provider has to know from Kubernetes: which nodes are
+// taken. It must answer from the API server and not from a cache, since a
+// node that wrongly looks free would be given away twice or deleted.
+type Cluster interface {
+	Snapshot(ctx context.Context) (Snapshot, error)
+}
 
-	// refusals holds VKE's last answer about each pool it refused to
-	// delete because the pool or a node of it is not active, by pool id.
-	// It is only for reporting, and is lost in a restart.
-	mu       sync.Mutex
+// Snapshot is the state of the cluster's NodeClaims and Nodes.
+type Snapshot struct {
+	Claims []Claim
+	// Registered holds the instance ids of the Nodes that Karpenter has
+	// registered. Such a node has been in use, so it is never handed to
+	// another NodeClaim.
+	Registered map[string]bool
+}
+
+// Claim is a NodeClaim. InstanceID is empty until it has an instance.
+type Claim struct {
+	Name, UID, NodePool, InstanceID string
+	Deleting                        bool
+}
+
+// Provider implements instance.Provider on VKE node pools.
+//
+// Which node belongs to which NodeClaim is read from the NodeClaims, and how
+// many nodes there are from VKE. What the provider remembers beside that only
+// covers the seconds until those two have caught up, or makes it more
+// careful: a restarted controller may delete and launch a node too many, but
+// never gives one node to two NodeClaims or deletes one that is in use.
+type Provider struct {
+	api     vultr.API
+	cluster Cluster
+	opts    Options
+	clock   clock.Clock
+
+	// creating is held while a pool is created, so that the quota holds.
+	creating sync.Mutex
+
+	// mu guards everything below, and is never held during a request.
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+	// launches are the NodeClaims being launched, by uid, each until the
+	// NodeClaim records its instance or is gone.
+	launches map[string]*launch
+	// memory is what is remembered of each pool, by pool id.
+	memory map[string]*poolMemory
+	// pendingSince is when each node or pool was first seen not active, by
+	// id. VKE's own dates are not used for this: its pool listing gave them
+	// five hours early on 2026-12-26.
+	pendingSince map[string]time.Time
+	// unlisted is when VKE answered the creation of a pool with another
+	// one, by the key of the pool that is still to be listed.
+	unlisted map[string]time.Time
+	// refusals holds VKE's last answer about each pool or node it refused
+	// to delete because it is not active, by id. It is only for reporting.
 	refusals map[string]string
 }
 
 var _ instance.Provider = (*Provider)(nil)
 
-func NewProvider(api vultr.API, clk clock.Clock, opts Options) *Provider {
-	return &Provider{api: api, opts: opts.withDefaults(), clock: clk, refusals: map[string]string{}}
-}
-
-// Owned reports whether the provider created the pool.
-func Owned(pool vultr.NodePool) bool {
-	return pool.Labels[LabelManaged] == "true"
-}
-
-func (p *Provider) Create(ctx context.Context, req instance.CreateRequest) (*instance.Instance, error) {
-	if req.NodeClaimUID == "" {
-		return nil, fmt.Errorf("creating instance for nodeclaim %q: the nodeclaim has no uid", req.NodeClaimName)
+func NewProvider(api vultr.API, cluster Cluster, clk clock.Clock, opts Options) *Provider {
+	return &Provider{
+		api: api, cluster: cluster, opts: opts.withDefaults(), clock: clk,
+		locks: map[string]*sync.Mutex{}, launches: map[string]*launch{}, memory: map[string]*poolMemory{},
+		pendingSince: map[string]time.Time{}, refusals: map[string]string{}, unlisted: map[string]time.Time{},
 	}
+}
+
+// lock returns once the caller alone may change pools of the given key.
+func (p *Provider) lock(key string) (unlock func()) {
+	p.mu.Lock()
+	l, ok := p.locks[key]
+	if !ok {
+		l = &sync.Mutex{}
+		p.locks[key] = l
+	}
+	p.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+// view is VKE's pools and the cluster's NodeClaims, read together.
+type view struct {
+	pools []vultr.NodePool
+	Snapshot
+	// holder is the NodeClaim that has each node, by instance id: from the
+	// NodeClaims, and from launches whose NodeClaim does not say so yet.
+	holder map[string]Claim
+}
+
+// look reads the pools and then the cluster. In that order, a node that is in
+// the listing and was given to a NodeClaim before is known to be taken.
+func (p *Provider) look(ctx context.Context) (*view, error) {
 	pools, err := p.api.ListNodePools(ctx, p.opts.ClusterID)
 	if err != nil {
 		return nil, fmt.Errorf("listing node pools: %w", err)
 	}
-
-	// A pool for this NodeClaim may exist already, from a call whose
-	// result was lost. Reuse it rather than launch a second node.
-	var pool *vultr.NodePool
-	for i := range pools {
-		if Owned(pools[i]) && pools[i].Labels[LabelNodeClaimUID] == req.NodeClaimUID && pools[i].Status != statusDeleting {
-			pool = &pools[i]
-			break
-		}
-	}
-	if pool == nil {
-		if p.opts.PoolQuota > 0 && len(pools) >= p.opts.PoolQuota {
-			return nil, fmt.Errorf("cluster has %d node pools of an allowed %d: %w", len(pools), p.opts.PoolQuota, instance.ErrQuotaExceeded)
-		}
-		pool, err = p.api.CreateNodePool(ctx, p.opts.ClusterID, poolRequest(req))
-		if err != nil {
-			if vultr.IsPlanUnavailable(err) {
-				return nil, fmt.Errorf("%w: %w", instance.ErrInsufficientCapacity, err)
-			}
-			return nil, fmt.Errorf("creating node pool: %w", err)
-		}
-	}
-
-	pool, err = p.awaitNode(ctx, pool)
+	snapshot, err := p.cluster.Snapshot(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing nodeclaims and nodes: %w", err)
 	}
-	if created := pool.CreatedAt(); !created.IsZero() {
-		if wait := p.clock.Since(created); wait >= 0 {
-			metrics.NodePoolNodeWait.Observe(wait.Seconds())
+	v := &view{pools: pools, Snapshot: snapshot, holder: map[string]Claim{}}
+	exists := map[string]Claim{}
+	for _, c := range snapshot.Claims {
+		exists[c.UID] = c
+		if c.InstanceID != "" {
+			v.holder[c.InstanceID] = c
 		}
 	}
-	return toInstance(*pool), nil
-}
-
-// awaitNode waits, up to the configured time, for the pool to list its node.
-func (p *Provider) awaitNode(ctx context.Context, pool *vultr.NodePool) (*vultr.NodePool, error) {
-	deadline := p.clock.Now().Add(p.opts.NodeWait)
-	for len(pool.Nodes) == 0 {
-		if !p.clock.Now().Before(deadline) {
-			return nil, fmt.Errorf("node pool %s has no node yet: %w", pool.ID, instance.ErrPending)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for uid, l := range p.launches {
+		c, ok := exists[uid]
+		// Done, no longer wanted, or gone.
+		over := c.InstanceID != "" || c.Deleting && l.nodeID == "" || !ok
+		if over && l.active == 0 {
+			delete(p.launches, uid)
+			continue
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-p.clock.After(p.opts.NodePoll):
+		if l.nodeID != "" && c.InstanceID == "" {
+			holder := l.claim
+			holder.InstanceID, holder.Deleting = l.nodeID, c.Deleting
+			v.holder[l.nodeID] = holder
 		}
-		fresh, err := p.api.GetNodePool(ctx, p.opts.ClusterID, pool.ID)
-		if err != nil {
-			return nil, fmt.Errorf("getting node pool %s: %w", pool.ID, err)
-		}
-		pool = fresh
 	}
-	return pool, nil
+	p.remember(pools)
+	return v, nil
 }
 
 func (p *Provider) Get(ctx context.Context, instanceID string) (*instance.Instance, error) {
-	pools, err := p.api.ListNodePools(ctx, p.opts.ClusterID)
+	instances, err := p.List(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("listing node pools: %w", err)
+		return nil, err
 	}
-	for _, pool := range pools {
-		if Owned(pool) && hasNode(pool, instanceID) {
-			return toInstance(pool), nil
+	for _, inst := range instances {
+		if inst.ID == instanceID {
+			return inst, nil
 		}
 	}
 	return nil, fmt.Errorf("instance %s: %w", instanceID, instance.ErrNotFound)
 }
 
+// List returns the nodes of the owned pools. Which NodeClaim has a node of a
+// shared pool is in the NodeClaims, not in VKE, so it is left out here.
 func (p *Provider) List(ctx context.Context) ([]*instance.Instance, error) {
 	pools, err := p.api.ListNodePools(ctx, p.opts.ClusterID)
 	if err != nil {
@@ -193,137 +247,36 @@ func (p *Provider) List(ctx context.Context) ([]*instance.Instance, error) {
 	}
 	var out []*instance.Instance
 	for _, pool := range pools {
-		if Owned(pool) && len(pool.Nodes) > 0 {
-			out = append(out, toInstance(pool))
-		}
-	}
-	return out, nil
-}
-
-func (p *Provider) Delete(ctx context.Context, nodeClaimUID, instanceID string) error {
-	pools, err := p.api.ListNodePools(ctx, p.opts.ClusterID)
-	if err != nil {
-		return fmt.Errorf("listing node pools: %w", err)
-	}
-	found := false
-	for _, pool := range pools {
-		// Never touch a pool the provider did not create, even if it
-		// happens to hold the instance.
 		if !Owned(pool) {
 			continue
 		}
-		byUID := nodeClaimUID != "" && pool.Labels[LabelNodeClaimUID] == nodeClaimUID
-		byID := instanceID != "" && hasNode(pool, instanceID)
-		if !byUID && !byID {
-			continue
-		}
-		found = true
-		if pool.Status == statusDeleting {
-			continue
-		}
-		// A pool VKE refuses to delete yet stays until a later call: the
-		// caller keeps calling until the pool is reported gone. Garbage
-		// collection reports a refusal that lasts.
-		if err := p.deletePool(ctx, pool.ID); errors.Is(err, ErrPoolPending) {
-			log.FromContext(ctx).V(1).Info("node pool cannot be deleted yet; trying again later", "node-pool", pool.ID, "status", pool.Status)
-		} else if err != nil {
-			return err
+		for _, node := range pool.Nodes {
+			out = append(out, toInstance(pool, node, Claim{}))
 		}
 	}
-	if !found {
-		return fmt.Errorf("nodeclaim uid %q, instance %q: %w", nodeClaimUID, instanceID, instance.ErrNotFound)
-	}
-	return nil
-}
-
-// OrphanCandidate is an owned pool, for garbage collection.
-type OrphanCandidate struct {
-	PoolID       string
-	NodeClaimUID string
-	CreatedAt    time.Time
-	Deleting     bool
-	// Status is the pool's status as the API reports it.
-	Status string
-	// Refusal is VKE's answer to the last attempt to delete the pool, if it
-	// refused because the pool or a node of it is not active; else empty.
-	Refusal string
-}
-
-// OwnedPools returns every pool the provider created, with or without a
-// node, so that pools whose NodeClaim is gone can be found and removed.
-func (p *Provider) OwnedPools(ctx context.Context) ([]OrphanCandidate, error) {
-	pools, err := p.api.ListNodePools(ctx, p.opts.ClusterID)
-	if err != nil {
-		return nil, fmt.Errorf("listing node pools: %w", err)
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	listed := map[string]string{}
-	var out []OrphanCandidate
-	for _, pool := range pools {
-		if refusal, ok := p.refusals[pool.ID]; ok {
-			listed[pool.ID] = refusal
-		}
-		if Owned(pool) {
-			out = append(out, OrphanCandidate{
-				PoolID:       pool.ID,
-				NodeClaimUID: pool.Labels[LabelNodeClaimUID],
-				CreatedAt:    pool.CreatedAt(),
-				Deleting:     pool.Status == statusDeleting,
-				Status:       pool.Status,
-				Refusal:      p.refusals[pool.ID],
-			})
-		}
-	}
-	p.refusals = listed // forgets the pools that are gone
 	return out, nil
 }
 
-// DeletePool deletes an owned pool by id. It refuses pools the provider did
-// not create, and returns ErrPoolPending for a pool VKE does not let go yet.
-func (p *Provider) DeletePool(ctx context.Context, poolID string) error {
-	pool, err := p.api.GetNodePool(ctx, p.opts.ClusterID, poolID)
-	if vultr.IsNotFound(err) {
-		return nil
+// toInstance describes a node and the NodeClaim that has it, if any.
+func toInstance(pool vultr.NodePool, node vultr.Node, holder Claim) *instance.Instance {
+	inst := &instance.Instance{
+		ID:            node.ID,
+		PoolID:        pool.ID,
+		Plan:          pool.Plan,
+		NodeClaimName: holder.Name,
+		NodeClaimUID:  holder.UID,
+		NodePoolName:  holder.NodePool,
+		NodeClassHash: pool.Labels[LabelNodeClassHash],
+		CreatedAt:     pool.CreatedAt(),
+		Deleting:      pool.Status == statusDeleting,
+		Altered:       altered(pool),
 	}
-	if err != nil {
-		return fmt.Errorf("getting node pool %s: %w", poolID, err)
+	if !Shared(pool) {
+		inst.NodeClaimName = pool.Labels[LabelNodeClaim]
+		inst.NodeClaimUID = pool.Labels[LabelNodeClaimUID]
+		inst.NodePoolName = pool.Labels[LabelNodePool]
 	}
-	if !Owned(*pool) {
-		return fmt.Errorf("refusing to delete node pool %s: it is not managed by Karpenter", poolID)
-	}
-	return p.deletePool(ctx, poolID)
-}
-
-// ErrPoolPending reports that VKE refuses to delete a pool for now, because
-// the pool or a node of it is not active.
-var ErrPoolPending = errors.New("node pool is not fully active and cannot be deleted yet")
-
-// deletePool asks VKE to delete a pool. A pool that is already gone is not
-// an error. One that VKE is still setting up yields ErrPoolPending: it has
-// to be deleted again later.
-func (p *Provider) deletePool(ctx context.Context, poolID string) error {
-	err := p.api.DeleteNodePool(ctx, p.opts.ClusterID, poolID)
-	switch {
-	case err == nil, vultr.IsNotFound(err):
-		p.setRefusal(poolID, "")
-		return nil
-	case vultr.IsPoolNotActive(err):
-		p.setRefusal(poolID, answer(err))
-		return fmt.Errorf("node pool %s: %w", poolID, ErrPoolPending)
-	}
-	return fmt.Errorf("deleting node pool %s: %w", poolID, err)
-}
-
-// setRefusal records why VKE refused to delete a pool; "" forgets it.
-func (p *Provider) setRefusal(poolID, refusal string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if refusal == "" {
-		delete(p.refusals, poolID)
-		return
-	}
-	p.refusals[poolID] = refusal
+	return inst
 }
 
 // maxAnswer is how many characters of an API answer are kept: enough for
@@ -342,84 +295,4 @@ func answer(err error) string {
 		runes = append(runes[:maxAnswer-1], '…')
 	}
 	return string(runes)
-}
-
-func poolRequest(req instance.CreateRequest) vultr.NodePoolCreate {
-	out := vultr.NodePoolCreate{
-		NodeQuantity: 1,
-		MinNodes:     1,
-		MaxNodes:     1,
-		AutoScaler:   false,
-		Label:        poolLabel(req.NodeClaimName),
-		Plan:         req.Plan,
-		Tag:          req.Tag,
-		VPCOnly:      req.VPCOnly,
-		Labels: map[string]string{
-			LabelManaged:      "true",
-			LabelNodeClaim:    req.NodeClaimName,
-			LabelNodeClaimUID: req.NodeClaimUID,
-			LabelNodePool:     req.NodePoolName,
-			LabelPoolStrategy: StrategyPerClaim,
-		},
-	}
-	if req.NodeClassHash != "" {
-		out.Labels[LabelNodeClassHash] = req.NodeClassHash
-	}
-	if req.UserData != "" {
-		out.UserData = base64.StdEncoding.EncodeToString([]byte(req.UserData))
-	}
-	for _, t := range req.Taints {
-		out.Taints = append(out.Taints, vultr.Taint{Key: t.Key, Value: t.Value, Effect: string(t.Effect)})
-	}
-	return out
-}
-
-// poolLabel is the pool's display name, which VKE also uses as the prefix
-// of its nodes' names. Pools are recognised by their labels, never by this.
-func poolLabel(nodeClaimName string) string {
-	if len(nodeClaimName) > maxPoolLabel {
-		return nodeClaimName[:maxPoolLabel]
-	}
-	return nodeClaimName
-}
-
-func hasNode(pool vultr.NodePool, instanceID string) bool {
-	for _, n := range pool.Nodes {
-		if n.ID == instanceID {
-			return true
-		}
-	}
-	return false
-}
-
-func toInstance(pool vultr.NodePool) *instance.Instance {
-	inst := &instance.Instance{
-		PoolID:        pool.ID,
-		Plan:          pool.Plan,
-		NodeClaimName: pool.Labels[LabelNodeClaim],
-		NodeClaimUID:  pool.Labels[LabelNodeClaimUID],
-		NodePoolName:  pool.Labels[LabelNodePool],
-		NodeClassHash: pool.Labels[LabelNodeClassHash],
-		CreatedAt:     pool.CreatedAt(),
-		Deleting:      pool.Status == statusDeleting,
-		Altered:       altered(pool),
-	}
-	if len(pool.Nodes) > 0 {
-		inst.ID = pool.Nodes[0].ID
-	}
-	return inst
-}
-
-// altered says how a per-claim pool differs from the shape it was created
-// with, or "" if it does not.
-func altered(pool vultr.NodePool) string {
-	switch {
-	case pool.NodeQuantity != 1:
-		return fmt.Sprintf("node pool has %d nodes, want 1", pool.NodeQuantity)
-	case pool.AutoScaler:
-		return "node pool has the VKE autoscaler turned on"
-	case len(pool.Nodes) > 1:
-		return fmt.Sprintf("node pool lists %d nodes, want 1", len(pool.Nodes))
-	}
-	return ""
 }

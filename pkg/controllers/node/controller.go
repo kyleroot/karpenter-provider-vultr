@@ -36,15 +36,20 @@ import (
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 )
 
-// Controller lifts Karpenter's unregistered taint from a node that is
-// already registered.
+// Controller lifts the unregistered taint from nodes that Karpenter has
+// registered.
 //
-// The taint is on the node pool so that the node joins with it, and Karpenter
-// removes it from the Node on registration. VKE applies a pool's taints to
-// its node once more some time after the node joins (about 40 seconds, seen
-// live on 2026-12-22), which can be after Karpenter removed the taint.
-// Karpenter does not look again once a node is registered, so without this
-// the node would keep the taint, never be initialized, and never take a pod.
+// The taint is on the node pool so that a node joins with it and takes no pod
+// before Karpenter has taken it on. Karpenter knows nothing of the provider's
+// taint (vke.UnregisteredTaint), so it is this controller that removes it, on
+// registration. VKE applies a pool's taints to its nodes again: some time
+// after a node joins (up to 40 seconds, seen live on 2026-12-22), and to every
+// node of the pool about once a minute while the pool grows (2026-12-26). So
+// the taint is removed each time it is seen; a node that kept it would take
+// no pod.
+//
+// The pools of earlier versions carry Karpenter's own taint instead, which
+// Karpenter removes only once. It is lifted here as well.
 type Controller struct {
 	kubeClient client.Client
 }
@@ -73,7 +78,7 @@ func (c *Controller) Reconcile(ctx context.Context, node *corev1.Node) (reconcil
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
 	metrics.UnregisteredTaintsRemoved.Inc()
-	log.FromContext(ctx).Info("removed the unregistered taint that VKE put back on a registered node")
+	log.FromContext(ctx).V(1).Info("removed the unregistered taint from a registered node")
 	return reconcile.Result{}, nil
 }
 
@@ -83,18 +88,18 @@ func NeedsRepair(node *corev1.Node) bool {
 	if !node.DeletionTimestamp.IsZero() {
 		return false
 	}
-	if node.Labels[vke.LabelManaged] != "true" || node.Labels[karpv1.NodeRegisteredLabelKey] != "true" {
+	if !vke.OwnedValue(node.Labels[vke.LabelManaged]) || node.Labels[karpv1.NodeRegisteredLabelKey] != "true" {
 		return false
 	}
 	return len(WithoutUnregistered(node.Spec.Taints)) != len(node.Spec.Taints)
 }
 
-// WithoutUnregistered returns taints without Karpenter's unregistered taint,
-// in the same order.
+// WithoutUnregistered returns taints without the provider's unregistered taint
+// and Karpenter's, in the same order.
 func WithoutUnregistered(taints []corev1.Taint) []corev1.Taint {
 	out := make([]corev1.Taint, 0, len(taints))
 	for _, taint := range taints {
-		if !taint.MatchTaint(&karpv1.UnregisteredNoExecuteTaint) {
+		if !taint.MatchTaint(&vke.UnregisteredTaint) && !taint.MatchTaint(&karpv1.UnregisteredNoExecuteTaint) {
 			out = append(out, taint)
 		}
 	}

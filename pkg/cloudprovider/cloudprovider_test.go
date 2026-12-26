@@ -91,7 +91,9 @@ func newEnv(fatalf func(string, ...any), plans []vultr.Plan) *env {
 		fatalf("refreshing plans: %v", err)
 	}
 	fakeClock := clocktesting.NewFakeClock(time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC))
-	instances := vke.NewProvider(api, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond})
+	instances := vke.NewProvider(api, vke.NewCluster(kube), clock.RealClock{}, vke.Options{
+		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
+	})
 	unavailable := cache.NewUnavailableOfferings(fakeClock, cache.UnavailableOfferingsTTL)
 	return &env{
 		ctx: ctx, api: api, kube: kube, clock: fakeClock, types: types, nodeClass: nodeClass, failTestFn: fatalf,
@@ -105,7 +107,8 @@ func (e *env) nodePool() *karpv1.NodePool {
 	return np
 }
 
-// claim returns a NodeClaim asking for the given CPU and memory.
+// claim returns a NodeClaim asking for the given CPU and memory, as it is in
+// the cluster before it is launched.
 func (e *env) claim(cpu, memory string, reqs ...karpv1.NodeSelectorRequirementWithMinValues) *karpv1.NodeClaim {
 	e.nextClaim++
 	nc := &karpv1.NodeClaim{ObjectMeta: metav1.ObjectMeta{
@@ -119,7 +122,19 @@ func (e *env) claim(cpu, memory string, reqs ...karpv1.NodeSelectorRequirementWi
 		corev1.ResourceCPU:    resource.MustParse(cpu),
 		corev1.ResourceMemory: resource.MustParse(memory),
 	}
+	if err := e.kube.Create(e.ctx, nc); err != nil {
+		e.failTestFn("creating the NodeClaim: %v", err)
+	}
 	return nc
+}
+
+// record stores in the cluster what Create returned, as core does.
+func (e *env) record(claim, created *karpv1.NodeClaim) {
+	claim.Status.ProviderID = created.Status.ProviderID
+	claim.Annotations, claim.Labels = created.Annotations, created.Labels
+	if err := e.kube.Update(e.ctx, claim); err != nil {
+		e.failTestFn("updating the NodeClaim: %v", err)
+	}
 }
 
 func instanceTypeIn(names ...string) karpv1.NodeSelectorRequirementWithMinValues {
@@ -159,8 +174,8 @@ func TestCreateLaunchesTheCheapestPlanThatFits(t *testing.T) {
 	if got.Status.Capacity.Cpu().Value() != 4 || got.Status.Allocatable.Cpu().MilliValue() >= 4000 {
 		t.Errorf("capacity %v, allocatable %v", got.Status.Capacity, got.Status.Allocatable)
 	}
-	if pools[0].Labels[vke.LabelNodePool] != "default" || pools[0].Labels[vke.LabelNodeClaim] != got.Name {
-		t.Errorf("pool labels = %v", pools[0].Labels)
+	if !vke.Shared(pools[0]) || pools[0].Labels[vke.LabelNodePool] != "" || pools[0].Labels[vke.LabelNodeClaim] != "" {
+		t.Errorf("pool labels = %v, want a shared pool that names no NodePool and no NodeClaim", pools[0].Labels)
 	}
 }
 
@@ -193,7 +208,7 @@ func TestCreatePassesNodeClassSettingsAndTaints(t *testing.T) {
 	}
 	want := []vultr.Taint{
 		{Key: "dedicated", Value: "db", Effect: "NoSchedule"},
-		{Key: karpv1.UnregisteredTaintKey, Effect: "NoExecute"},
+		{Key: vke.UnregisteredTaint.Key, Effect: "NoSchedule"},
 	}
 	if !slices.Equal(pool.Taints, want) {
 		t.Errorf("taints = %+v, want %+v", pool.Taints, want)
@@ -207,7 +222,7 @@ func TestCreatePassesNodeClassSettingsAndTaints(t *testing.T) {
 func TestPoolCarriesRegistrationTaints(t *testing.T) {
 	genTaint := rapid.Custom(func(t *rapid.T) corev1.Taint {
 		return corev1.Taint{
-			Key:    rapid.SampledFrom([]string{"a", "b", "example.com/c", karpv1.UnregisteredTaintKey}).Draw(t, "key"),
+			Key:    rapid.SampledFrom([]string{"a", "b", "example.com/c", vke.UnregisteredTaint.Key}).Draw(t, "key"),
 			Value:  rapid.SampledFrom([]string{"", "x"}).Draw(t, "value"),
 			Effect: rapid.SampledFrom([]corev1.TaintEffect{corev1.TaintEffectNoSchedule, corev1.TaintEffectNoExecute, corev1.TaintEffectPreferNoSchedule}).Draw(t, "effect"),
 		}
@@ -225,7 +240,7 @@ func TestPoolCarriesRegistrationTaints(t *testing.T) {
 		for _, taint := range e.api.Pools()[0].Taints {
 			got[keyEffect{taint.Key, taint.Effect}]++
 		}
-		want := map[keyEffect]bool{{karpv1.UnregisteredTaintKey, "NoExecute"}: true}
+		want := map[keyEffect]bool{{vke.UnregisteredTaint.Key, "NoSchedule"}: true}
 		for _, taint := range claim.Spec.Taints {
 			want[keyEffect{taint.Key, string(taint.Effect)}] = true
 		}
@@ -402,10 +417,10 @@ func TestDeleteGetAndList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim.Status.ProviderID = created.Status.ProviderID
+	e.record(claim, created)
 
 	got, err := e.cp.Get(e.ctx, created.Status.ProviderID)
-	if err != nil || got.Status.ProviderID != created.Status.ProviderID || got.Labels[corev1.LabelInstanceTypeStable] != "vc2-2c-4gb" || got.Name != claim.Name {
+	if err != nil || got.Status.ProviderID != created.Status.ProviderID || got.Labels[corev1.LabelInstanceTypeStable] != "vc2-2c-4gb" {
 		t.Fatalf("Get = %+v, %v", got, err)
 	}
 	listed, err := e.cp.List(e.ctx)
@@ -443,9 +458,7 @@ func TestDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim.Status.ProviderID = created.Status.ProviderID
-	claim.Annotations = created.Annotations
-	claim.Labels = created.Labels
+	e.record(claim, created)
 
 	expect := func(want corecloudprovider.DriftReason, why string) {
 		t.Helper()
@@ -465,8 +478,10 @@ func TestDrift(t *testing.T) {
 
 	poolID := e.api.Pools()[0].ID
 	e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.NodeQuantity = 3 })
-	expect(cloudprovider.NodePoolAlteredDrift, "pool resized by hand")
-	e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.NodeQuantity = 1 })
+	expect("", "pool grown")
+	e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.NodeQuantity, p.AutoScaler = 1, true })
+	expect(cloudprovider.NodePoolAlteredDrift, "autoscaler turned on by hand")
+	e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.AutoScaler = false })
 	expect("", "pool restored")
 
 	origPlan := e.api.Pools()[0].Plan
@@ -511,8 +526,7 @@ func TestCreateRetryPreservesOriginalNodeClassHash(t *testing.T) {
 	if got.Annotations[v1alpha1.AnnotationNodeClassHash] != oldHash {
 		t.Fatalf("NodeClassHash = %q, want original %q", got.Annotations[v1alpha1.AnnotationNodeClassHash], oldHash)
 	}
-	claim.Status.ProviderID = got.Status.ProviderID
-	claim.Annotations = got.Annotations
+	e.record(claim, got)
 	reason, err := e.cp.IsDrifted(e.ctx, claim)
 	if err != nil || reason != cloudprovider.NodeClassDrift {
 		t.Fatalf("IsDrifted = %q, %v; want %q", reason, err, cloudprovider.NodeClassDrift)
@@ -529,9 +543,7 @@ func TestDriftOnAlteredPlanProperty(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		claim.Status.ProviderID = created.Status.ProviderID
-		claim.Annotations = created.Annotations
-		claim.Labels = created.Labels
+		e.record(claim, created)
 		origPlan := created.Labels[corev1.LabelInstanceTypeStable]
 		actualPlan := rapid.SampledFrom([]string{origPlan, "vc2-4c-8gb", "vhp-2c-4gb-amd", "other-plan"}).Draw(t, "actualPlan")
 

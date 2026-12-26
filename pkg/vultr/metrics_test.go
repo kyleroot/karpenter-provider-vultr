@@ -106,6 +106,8 @@ func TestEachOperationHasItsOwnLabel(t *testing.T) {
 		metrics.OpListNodePools:      {"200", func() error { _, err := c.ListNodePools(ctx, "c"); return err }},
 		metrics.OpGetNodePool:        {"200", func() error { _, err := c.GetNodePool(ctx, "c", "p"); return err }},
 		metrics.OpCreateNodePool:     {"201", func() error { _, err := c.CreateNodePool(ctx, "c", vultr.NodePoolCreate{}); return err }},
+		metrics.OpResizeNodePool:     {"200", func() error { _, err := c.ResizeNodePool(ctx, "c", "p", 2); return err }},
+		metrics.OpDeleteNode:         {"204", func() error { return c.DeleteNode(ctx, "c", "p", "n") }},
 		metrics.OpDeleteNodePool:     {"204", func() error { return c.DeleteNodePool(ctx, "c", "p") }},
 	}
 	if len(calls) != len(metrics.Operations) {

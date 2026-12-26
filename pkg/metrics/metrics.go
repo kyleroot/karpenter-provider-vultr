@@ -48,13 +48,15 @@ const (
 	OpListNodePools      = "list_node_pools"
 	OpGetNodePool        = "get_node_pool"
 	OpCreateNodePool     = "create_node_pool"
+	OpResizeNodePool     = "resize_node_pool"
 	OpDeleteNodePool     = "delete_node_pool"
+	OpDeleteNode         = "delete_node"
 )
 
 // Operations lists every value of the operation label.
 var Operations = []string{
 	OpListPlans, OpListAvailablePlans, OpGetCluster, OpListNodePools,
-	OpGetNodePool, OpCreateNodePool, OpDeleteNodePool,
+	OpGetNodePool, OpCreateNodePool, OpResizeNodePool, OpDeleteNodePool, OpDeleteNode,
 }
 
 const (
@@ -99,7 +101,7 @@ var (
 
 	NodePoolNodeWait = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Namespace: Namespace, Subsystem: Subsystem, Name: "node_pool_node_wait_duration_seconds",
-		Help:    "Time from a node pool's creation, as VKE dates it, until the pool listed its node and the instance was handed to Karpenter.",
+		Help:    "Time from when Karpenter first asked for a node until a node pool listed one and it was handed to Karpenter.",
 		Buckets: []float64{1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600},
 	})
 
@@ -110,17 +112,17 @@ var (
 
 	OldestPendingNodePool = prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: Namespace, Subsystem: Subsystem, Name: "node_pool_oldest_pending_seconds",
-		Help: "Age of the oldest managed node pool that is not yet active, as of the last garbage collection pass. Zero when there is none.",
+		Help: "Longest time for which a managed node pool, or a node of one, has been seen not active, as of the last garbage collection pass. Zero when there is none.",
 	})
 
 	OldestRefusedNodePoolDeletion = prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: Namespace, Subsystem: Subsystem, Name: "node_pool_oldest_refused_deletion_seconds",
-		Help: "Longest time for which VKE has been refusing to delete a managed node pool, pending or active, as of the last garbage collection pass. Zero when it refuses none.",
+		Help: "Longest time for which VKE has been refusing to delete a managed node pool or a node of one, pending or active, as of the last garbage collection pass. Zero when it refuses none.",
 	})
 
 	NodePoolsGarbageCollected = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace: Namespace, Subsystem: Subsystem, Name: "node_pools_garbage_collected_total",
-		Help: "Managed node pools deleted because their NodeClaim was gone.",
+		Help: "Nodes of managed node pools, or whole pools, deleted because no NodeClaim needed them.",
 	})
 
 	CatalogueRefresh = prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -140,7 +142,7 @@ var (
 
 	UnregisteredTaintsRemoved = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace: Namespace, Subsystem: Subsystem, Name: "node_unregistered_taints_removed_total",
-		Help: "Times the provider removed Karpenter's unregistered taint from a registered node after VKE put it back.",
+		Help: "Times the provider removed the unregistered taint from a registered node: once when the node was registered, and each time VKE put the taint back.",
 	})
 )
 
@@ -184,8 +186,9 @@ func ObserveAPIRequest(operation string, statusCode int, took time.Duration) {
 // PoolAge is what SetNodePools needs to know about a managed pool.
 type PoolAge struct {
 	Status string
-	// Age is the time since the pool was created; zero if that is unknown.
-	Age time.Duration
+	// Pending is how long the pool or a node of it has been seen not
+	// active; zero if all of it is active.
+	Pending time.Duration
 }
 
 // SetNodePools sets the gauges that describe the managed pools.
@@ -195,9 +198,7 @@ func SetNodePools(pools []PoolAge) {
 	for _, pool := range pools {
 		status := PoolStatus(pool.Status)
 		counts[status]++
-		if status != PoolActive && pool.Age > oldest {
-			oldest = pool.Age
-		}
+		oldest = max(oldest, pool.Pending)
 	}
 	for _, status := range PoolStatuses {
 		NodePools.WithLabelValues(status).Set(float64(counts[status]))

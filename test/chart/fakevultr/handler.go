@@ -91,6 +91,22 @@ func NewHandler(api vultr.API, apiKey string, logger *log.Logger) http.Handler {
 		p, err := api.CreateNodePool(r.Context(), r.PathValue("cluster"), req)
 		return http.StatusCreated, map[string]any{"node_pool": p}, err
 	})
+	// Only the size can be changed: the controller sends nothing else.
+	handle("PATCH "+cluster+"/node-pools/{pool}", func(r *http.Request) (int, any, error) {
+		var req struct {
+			NodeQuantity int `json:"node_quantity"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxBody))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil {
+			return http.StatusBadRequest, map[string]any{"error": err.Error(), "status": http.StatusBadRequest}, nil
+		}
+		p, err := api.ResizeNodePool(r.Context(), r.PathValue("cluster"), r.PathValue("pool"), req.NodeQuantity)
+		return http.StatusAccepted, map[string]any{"node_pool": p}, err
+	})
+	handle("DELETE "+cluster+"/node-pools/{pool}/nodes/{node}", func(r *http.Request) (int, any, error) {
+		return http.StatusNoContent, nil, api.DeleteNode(r.Context(), r.PathValue("cluster"), r.PathValue("pool"), r.PathValue("node"))
+	})
 	handle("DELETE "+cluster+"/node-pools/{pool}", func(r *http.Request) (int, any, error) {
 		return http.StatusNoContent, nil, api.DeleteNodePool(r.Context(), r.PathValue("cluster"), r.PathValue("pool"))
 	})

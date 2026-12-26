@@ -37,6 +37,15 @@ type API interface {
 	// its nodes yet. It is not retried after an ambiguous failure, because
 	// a retry could create a second pool.
 	CreateNodePool(ctx context.Context, clusterID string, req NodePoolCreate) (*NodePool, error)
+	// ResizeNodePool sets how many nodes a pool has and returns the pool,
+	// which then lists the nodes added. The quantity is the pool's whole
+	// size, not a change to it, so sending it again adds nothing. It is only
+	// for growing: which node VKE takes when the number goes down is not
+	// known. DeleteNode takes a chosen one.
+	ResizeNodePool(ctx context.Context, clusterID, poolID string, quantity int) (*NodePool, error)
+	// DeleteNode deletes one node of a pool and its instance; IsNotFound
+	// reports one that is already gone.
+	DeleteNode(ctx context.Context, clusterID, poolID, nodeID string) error
 	// DeleteNodePool deletes a node pool and its nodes; IsNotFound reports
 	// a pool that is already gone.
 	DeleteNodePool(ctx context.Context, clusterID, poolID string) error

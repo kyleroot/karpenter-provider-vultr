@@ -38,7 +38,6 @@ import (
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
-	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
 
@@ -216,7 +215,10 @@ var _ = Describe("Guides", func() {
 		provision(pods...)
 		Expect(scheduled(pods)).To(Equal(3))
 		Expect(api.Pools()).To(HaveLen(1))
-		Expect(api.Pools()[0].Labels).To(HaveKeyWithValue(vke.LabelNodePool, np.Name))
+		Expect(api.Pools()[0].Nodes).To(HaveLen(1))
+		claims := ExpectNodeClaims(ctx, env.Client)
+		Expect(claims).To(HaveLen(1))
+		Expect(claims[0].Labels).To(HaveKeyWithValue(karpv1.NodePoolLabelKey, np.Name))
 	})
 
 	It("cost bounds: stops at the limits, and launches no node above the size allowed", func() {

@@ -35,7 +35,8 @@ import (
 )
 
 var (
-	unregistered = karpv1.UnregisteredNoExecuteTaint
+	unregistered = vke.UnregisteredTaint
+	coreTaint    = karpv1.UnregisteredNoExecuteTaint
 	dedicated    = corev1.Taint{Key: "dedicated", Value: "db", Effect: corev1.TaintEffectNoSchedule}
 	notReady     = corev1.Taint{Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoExecute}
 )
@@ -66,21 +67,28 @@ func reconcile(fatalf func(string, ...any), n *corev1.Node) []corev1.Taint {
 	return stored.Spec.Taints
 }
 
-var registeredAndManaged = map[string]string{vke.LabelManaged: "true", karpv1.NodeRegisteredLabelKey: "true"}
+var registeredAndManaged = map[string]string{vke.LabelManaged: vke.ManagedShared, karpv1.NodeRegisteredLabelKey: "true"}
 
 // What happened live on 2026-12-22: Karpenter registered the node and lifted
 // the taint, then VKE applied the pool's taints again.
 func TestLiftsTheTaintVKEPutBack(t *testing.T) {
-	got := reconcile(t.Fatalf, newNode(registeredAndManaged, dedicated, unregistered, notReady))
-	if want := []corev1.Taint{dedicated, notReady}; !slices.Equal(got, want) {
-		t.Errorf("taints = %+v, want %+v", got, want)
+	for taint, managed := range map[corev1.Taint]string{
+		unregistered: vke.ManagedShared,
+		// On the pools of earlier versions.
+		coreTaint: vke.ManagedPerClaim,
+	} {
+		labels := map[string]string{vke.LabelManaged: managed, karpv1.NodeRegisteredLabelKey: "true"}
+		got := reconcile(t.Fatalf, newNode(labels, dedicated, taint, notReady))
+		if want := []corev1.Taint{dedicated, notReady}; !slices.Equal(got, want) {
+			t.Errorf("taints = %+v, want %+v", got, want)
+		}
 	}
 }
 
 func TestLeavesOtherNodesAlone(t *testing.T) {
 	for name, labels := range map[string]map[string]string{
 		// Karpenter has not taken the node on yet: the taint is doing its job.
-		"not yet registered": {vke.LabelManaged: "true"},
+		"not yet registered": {vke.LabelManaged: vke.ManagedShared},
 		// Not one of this provider's nodes.
 		"not managed":         {karpv1.NodeRegisteredLabelKey: "true"},
 		"managed label false": {vke.LabelManaged: "false", karpv1.NodeRegisteredLabelKey: "true"},
@@ -108,14 +116,14 @@ func TestLeavesANodeBeingDeletedAlone(t *testing.T) {
 func TestRemovesOnlyTheUnregisteredTaint(t *testing.T) {
 	genTaint := rapid.Custom(func(t *rapid.T) corev1.Taint {
 		return corev1.Taint{
-			Key:    rapid.SampledFrom([]string{"a", "example.com/b", corev1.TaintNodeNotReady, karpv1.UnregisteredTaintKey, karpv1.DisruptedTaintKey}).Draw(t, "key"),
+			Key:    rapid.SampledFrom([]string{"a", "example.com/b", corev1.TaintNodeNotReady, vke.UnregisteredTaint.Key, karpv1.UnregisteredTaintKey, karpv1.DisruptedTaintKey}).Draw(t, "key"),
 			Value:  rapid.SampledFrom([]string{"", "x"}).Draw(t, "value"),
 			Effect: rapid.SampledFrom([]corev1.TaintEffect{corev1.TaintEffectNoSchedule, corev1.TaintEffectNoExecute}).Draw(t, "effect"),
 		}
 	})
 	rapid.Check(t, func(t *rapid.T) {
 		labels := map[string]string{}
-		if v := rapid.SampledFrom([]string{"", "true", "false"}).Draw(t, "managed"); v != "" {
+		if v := rapid.SampledFrom([]string{"", "true", "shared", "false"}).Draw(t, "managed"); v != "" {
 			labels[vke.LabelManaged] = v
 		}
 		if v := rapid.SampledFrom([]string{"", "true"}).Draw(t, "registered"); v != "" {
@@ -123,12 +131,13 @@ func TestRemovesOnlyTheUnregisteredTaint(t *testing.T) {
 		}
 		// The API server refuses two taints with one key and effect.
 		taints := rapid.SliceOfNDistinct(genTaint, 0, 5, func(t corev1.Taint) string { return t.Key + "/" + string(t.Effect) }).Draw(t, "taints")
-		ours := labels[vke.LabelManaged] == "true" && labels[karpv1.NodeRegisteredLabelKey] == "true"
+		ours := (labels[vke.LabelManaged] == "true" || labels[vke.LabelManaged] == "shared") && labels[karpv1.NodeRegisteredLabelKey] == "true"
 
 		want := taints
 		if ours {
 			want = slices.DeleteFunc(slices.Clone(taints), func(taint corev1.Taint) bool {
-				return taint.Key == karpv1.UnregisteredTaintKey && taint.Effect == corev1.TaintEffectNoExecute
+				return taint.Key == karpv1.UnregisteredTaintKey && taint.Effect == corev1.TaintEffectNoExecute ||
+					taint.Key == vke.UnregisteredTaint.Key && taint.Effect == corev1.TaintEffectNoSchedule
 			})
 		}
 		n := newNode(labels, taints...)

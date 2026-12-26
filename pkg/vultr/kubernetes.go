@@ -101,20 +101,24 @@ var ErrPlanUnavailable = errors.New("plan is not available in the region")
 
 const invalidPlanMessage = "Invalid NodePool plan"
 
-// ErrPoolNotActive reports that a pool could not be deleted because it is
-// still being set up. The API answers 403 "Cannot close Node Pool until it
-// is active" until the pool's status turns from pending to active, which
-// took one to five minutes when observed (2026-11-30). Deleting again later
-// works. A pool that is active while a node of it is not gets the same
-// answer worded "until all nodes are active" (2026-12-22).
-var ErrPoolNotActive = errors.New("node pool is not active yet")
+// ErrNotActive reports that a pool or a node could not be deleted because it
+// is still being set up. For a pool the API answers 403 "Cannot close Node
+// Pool until it is active" until the pool's status turns from pending to
+// active, which took one to five minutes when observed (2026-11-30). A pool
+// that is active while a node of it is not gets the same answer worded "until
+// all nodes are active" (2026-12-22), and a node that is pending "Cannot close
+// node until it is active" (2026-12-26). Deleting again later works.
+var ErrNotActive = errors.New("not active yet")
 
-// poolNotActiveMessage is the part the two wordings share.
-const poolNotActiveMessage = "Cannot close Node Pool until "
+const (
+	// poolNotActiveMessage is the part the two wordings share.
+	poolNotActiveMessage = "Cannot close Node Pool until "
+	nodeNotActiveMessage = "Cannot close node until "
+)
 
-// IsPoolNotActive reports whether err means the pool is too new to delete.
-func IsPoolNotActive(err error) bool {
-	return errors.Is(err, ErrPoolNotActive)
+// IsNotActive reports whether err means the pool or node is too new to delete.
+func IsNotActive(err error) bool {
+	return errors.Is(err, ErrNotActive)
 }
 
 // IsPlanUnavailable reports whether err means the plan is out of stock.

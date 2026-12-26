@@ -21,15 +21,18 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/clock"
+	clocktesting "k8s.io/utils/clock/testing"
 	"pgregory.net/rapid"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
@@ -41,301 +44,249 @@ import (
 
 var errInjected = errors.New("injected failure")
 
-// newProvider returns a provider that does not wait for nodes: a pool
-// without a node yields ErrPending at once.
-func newProvider(api *fake.API, quota int) *vke.Provider {
-	return vke.NewProvider(api, clock.RealClock{}, vke.Options{
-		ClusterID: fake.ClusterID,
-		PoolQuota: quota,
-		NodeWait:  time.Nanosecond,
-		NodePoll:  time.Nanosecond,
+// cluster is the Kubernetes side: the NodeClaims and the registered nodes.
+type cluster struct {
+	mu         sync.Mutex
+	claims     map[string]vke.Claim
+	registered map[string]bool
+	err        error
+}
+
+func newCluster() *cluster {
+	return &cluster{claims: map[string]vke.Claim{}, registered: map[string]bool{}}
+}
+
+func (c *cluster) Snapshot(context.Context) (vke.Snapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return vke.Snapshot{Claims: slices.Collect(maps.Values(c.claims)), Registered: maps.Clone(c.registered)}, c.err
+}
+
+func (c *cluster) set(claim vke.Claim) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.claims[claim.UID] = claim
+}
+
+func (c *cluster) remove(uid string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.claims, uid)
+}
+
+// testClock is a fake clock on which waiting takes no real time.
+type testClock struct {
+	*clocktesting.FakeClock
+	// waited is called after every wait.
+	waited func()
+}
+
+func newClock() *testClock {
+	return &testClock{FakeClock: clocktesting.NewFakeClock(time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)), waited: func() {}}
+}
+
+func (c *testClock) After(d time.Duration) <-chan time.Time {
+	c.Step(d)
+	c.waited()
+	ch := make(chan time.Time, 1)
+	ch <- c.Now()
+	return ch
+}
+
+// fixture is a provider with both sides it talks to.
+type fixture struct {
+	ctx     context.Context
+	api     *fake.API
+	cluster *cluster
+	clock   *testClock
+	quota   int
+	p       *vke.Provider
+}
+
+func newFixture() *fixture {
+	f := &fixture{ctx: context.Background(), api: fake.NewAPI(), cluster: newCluster(), clock: newClock()}
+	f.restart()
+	return f
+}
+
+// restart replaces the provider by one that remembers nothing. It waits for
+// nothing: what has no node at once is ErrPending.
+func (f *fixture) restart() {
+	f.p = vke.NewProvider(f.api, f.cluster, f.clock, vke.Options{
+		ClusterID: fake.ClusterID, PoolQuota: f.quota, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
 	})
 }
 
+const plan = "vc2-2c-4gb"
+
 func request(uid string) instance.CreateRequest {
-	return instance.CreateRequest{NodeClaimName: "claim-" + uid, NodeClaimUID: uid, NodePoolName: "default", Plan: "vc2-2c-4gb"}
+	return instance.CreateRequest{NodeClaimName: "claim-" + uid, NodeClaimUID: uid, NodePoolName: "default", Plan: plan}
 }
 
-type claim struct {
-	plan string
-	// nodeID is the id the last successful Create returned, "" if none or
-	// if the node has been replaced since.
-	nodeID  string
-	deleted bool
+// launch makes a NodeClaim, if there is none, and calls Create once. As core
+// does, it records the instance on the NodeClaim.
+func (f *fixture) launch(req instance.CreateRequest) (*instance.Instance, error) {
+	claim, ok := f.cluster.claims[req.NodeClaimUID]
+	if !ok {
+		claim = vke.Claim{Name: req.NodeClaimName, UID: req.NodeClaimUID, NodePool: req.NodePoolName}
+		f.cluster.set(claim)
+	}
+	inst, err := f.p.Create(f.ctx, req)
+	if err == nil {
+		claim.InstanceID = inst.ID
+		f.cluster.set(claim)
+	}
+	return inst, err
 }
 
-// State machine: NodeClaims are created, retried and deleted at random
-// while API calls fail before or after taking effect, nodes take time to
-// appear, pools take time to go, VKE replaces nodes, the controller restarts
-// between every call, and pools the provider does not own come and go.
-func TestPoolsStayOneToOneWithClaims(t *testing.T) {
+func (f *fixture) mustLaunch(t rapid.TB, uid string) *instance.Instance {
+	t.Helper()
+	inst, err := f.launch(request(uid))
+	if err != nil {
+		t.Fatalf("launching %s: %v", uid, err)
+	}
+	return inst
+}
+
+// finish deletes a NodeClaim as core does: Delete is called until it says
+// that nothing is left, and then the NodeClaim goes.
+func (f *fixture) finish(t rapid.TB, uid string) {
+	t.Helper()
+	claim := f.cluster.claims[uid]
+	claim.Deleting = true
+	f.cluster.set(claim)
+	for range 20 {
+		err := f.p.Delete(f.ctx, uid, claim.InstanceID)
+		if errors.Is(err, instance.ErrNotFound) {
+			f.cluster.remove(uid)
+			return
+		}
+		if err != nil {
+			t.Fatalf("Delete of %s: %v", uid, err)
+		}
+		f.api.Tick()
+	}
+	t.Fatalf("Delete of %s did not converge", uid)
+}
+
+// collect removes every machine that nobody has and that need not be kept.
+func (f *fixture) collect(t rapid.TB) {
+	t.Helper()
+	machines, err := f.p.Machines(f.ctx)
+	if err != nil {
+		t.Fatalf("Machines: %v", err)
+	}
+	for _, m := range machines {
+		if _, exists := f.cluster.claims[m.NodeClaimUID]; exists || m.Keep || m.Deleting {
+			continue
+		}
+		if _, err := f.p.Collect(f.ctx, m); err != nil && !errors.Is(err, vke.ErrPending) {
+			t.Fatalf("Collect(%+v): %v", m, err)
+		}
+	}
+}
+
+func (f *fixture) sizes() []int {
+	var out []int
+	for _, pool := range f.api.Pools() {
+		out = append(out, pool.NodeQuantity)
+	}
+	return out
+}
+
+func (f *fixture) wantSizes(t rapid.TB, want ...int) {
+	t.Helper()
+	if got := f.sizes(); !slices.Equal(got, want) {
+		t.Fatalf("node pools have sizes %v, want %v", got, want)
+	}
+}
+
+// The core of the design: an existing pool of the right kind is scaled up,
+// and a new one is created only when there is none.
+func TestAnExistingPoolIsGrownBeforeOneIsCreated(t *testing.T) {
+	f := newFixture()
+	first := f.mustLaunch(t, "a")
+	second := f.mustLaunch(t, "b")
+	if first.PoolID != second.PoolID || first.ID == second.ID {
+		t.Fatalf("instances %+v and %+v, want two nodes of one pool", first, second)
+	}
+	f.wantSizes(t, 2)
+
+	// Another Karpenter NodePool shares it; another plan does not.
+	other := request("c")
+	other.NodePoolName = "other"
+	if inst, err := f.launch(other); err != nil || inst.PoolID != first.PoolID || inst.NodePoolName != "other" {
+		t.Fatalf("launch from another NodePool = %+v, %v", inst, err)
+	}
+	bigger := request("d")
+	bigger.Plan = "vhp-4c-8gb-amd"
+	if _, err := f.launch(bigger); err != nil {
+		t.Fatal(err)
+	}
+	f.wantSizes(t, 3, 1)
+}
+
+// Property: two launches share a pool exactly if they ask for the same plan,
+// NodeClass settings and taints, in whatever order the taints come.
+func TestPoolsAreSharedExactlyByEqualKinds(t *testing.T) {
+	gen := rapid.Custom(func(t *rapid.T) instance.CreateRequest {
+		req := instance.CreateRequest{
+			Plan:          rapid.SampledFrom([]string{"p", "q"}).Draw(t, "plan"),
+			Tag:           rapid.SampledFrom([]string{"", "t"}).Draw(t, "tag"),
+			UserData:      rapid.SampledFrom([]string{"", "t"}).Draw(t, "user data"),
+			VPCOnly:       rapid.Bool().Draw(t, "vpc only"),
+			NodeClassHash: rapid.SampledFrom([]string{"1", "2"}).Draw(t, "hash"),
+		}
+		for _, key := range []string{"a", "b", "c"} {
+			if rapid.Bool().Draw(t, "has "+key) {
+				req.Taints = append(req.Taints, corev1.Taint{Key: key, Value: rapid.SampledFrom([]string{"", "x"}).Draw(t, "value"), Effect: corev1.TaintEffectNoSchedule})
+			}
+		}
+		return req
+	})
+	same := func(a, b instance.CreateRequest) bool {
+		return a.Plan == b.Plan && a.Tag == b.Tag && a.UserData == b.UserData && a.VPCOnly == b.VPCOnly &&
+			a.NodeClassHash == b.NodeClassHash && slices.Equal(a.Taints, b.Taints)
+	}
 	rapid.Check(t, func(t *rapid.T) {
-		ctx := context.Background()
-		api := fake.NewAPI()
-		api.NodeDelay = rapid.IntRange(0, 2).Draw(t, "node delay")
-		api.ActiveDelay = rapid.IntRange(0, 2).Draw(t, "active delay")
-		api.DeleteDelay = rapid.IntRange(0, 2).Draw(t, "delete delay")
-		api.PoolCap = rapid.SampledFrom([]int{0, 3, 5}).Draw(t, "pool cap")
-		plans := []string{"vc2-2c-4gb", "vhp-4c-8gb-amd"}
-
-		claims := map[string]*claim{}
-		foreign := map[string]bool{}
-		outOfStock := map[string]bool{}
-		// Every call gets a new provider, as after a controller restart.
-		provider := func() *vke.Provider { return newProvider(api, api.PoolCap) }
-
-		ownedPools := func(uid string, includeDeleting bool) []vultr.NodePool {
-			var out []vultr.NodePool
-			for _, p := range api.Pools() {
-				if vke.Owned(p) && p.Labels[vke.LabelNodeClaimUID] == uid && (includeDeleting || p.Status != fake.StatusDeleting) {
-					out = append(out, p)
-				}
-			}
-			return out
+		f := newFixture()
+		a, b := gen.Draw(t, "a"), gen.Draw(t, "b")
+		if rapid.Bool().Draw(t, "equal") {
+			b = a
 		}
-		knownUIDs := func(pred func(*claim) bool) []string {
-			var out []string
-			for uid, c := range claims {
-				if pred(c) {
-					out = append(out, uid)
-				}
-			}
-			sort.Strings(out)
-			return out
+		equal := same(a, b)
+		b.Taints = rapid.Permutation(b.Taints).Draw(t, "order")
+		a.NodeClaimUID, b.NodeClaimUID = "a", "b"
+		first, err := f.launch(a)
+		if err != nil {
+			t.Fatal(err)
 		}
-
-		t.Repeat(map[string]func(*rapid.T){
-			"create": func(t *rapid.T) {
-				uid := rapid.SampledFrom([]string{"u0", "u1", "u2", "u3", "u4", "u5"}).Draw(t, "uid")
-				c, known := claims[uid]
-				if known && c.deleted {
-					t.Skip("Karpenter does not launch for a NodeClaim it is deleting")
-				}
-				if !known {
-					c = &claim{plan: rapid.SampledFrom(plans).Draw(t, "plan")}
-					claims[uid] = c
-				}
-				switch rapid.SampledFrom([]string{"none", "none", "list fails", "create fails", "create response lost"}).Draw(t, "fault") {
-				case "list fails":
-					api.FailNext(fake.OpListNodePools, fake.Before, errInjected)
-				case "create fails":
-					api.FailNext(fake.OpCreateNodePool, fake.Before, errInjected)
-				case "create response lost":
-					api.FailNext(fake.OpCreateNodePool, fake.After, errInjected)
-				}
-				existed := len(ownedPools(uid, false)) > 0
-				total := len(api.Pools())
-				req := request(uid)
-				req.Plan = c.plan
-				inst, err := provider().Create(ctx, req)
-				api.ClearFaults()
-
-				switch {
-				case err == nil:
-					pools := ownedPools(uid, false)
-					if len(pools) != 1 || len(pools[0].Nodes) != 1 {
-						t.Fatalf("Create succeeded but the API holds %d pools for %s", len(pools), uid)
-					}
-					if inst.ID == "" || inst.ID != pools[0].Nodes[0].ID || inst.PoolID != pools[0].ID {
-						t.Fatalf("Create returned instance %q in pool %q, API has node %q in pool %q", inst.ID, inst.PoolID, pools[0].Nodes[0].ID, pools[0].ID)
-					}
-					if inst.NodeClaimUID != uid || inst.Plan != c.plan {
-						t.Fatalf("Create returned an instance for uid %q plan %q, want %q %q", inst.NodeClaimUID, inst.Plan, uid, c.plan)
-					}
-					if c.nodeID != "" && c.nodeID != inst.ID {
-						t.Fatalf("Create returned a different node (%s) than before (%s) for %s", inst.ID, c.nodeID, uid)
-					}
-					c.nodeID = inst.ID
-				case errors.Is(err, errInjected):
-				case errors.Is(err, instance.ErrPending):
-					if api.NodeDelay == 0 {
-						t.Fatalf("ErrPending although nodes appear at once")
-					}
-				case errors.Is(err, instance.ErrQuotaExceeded):
-					if existed || api.PoolCap == 0 || total < api.PoolCap {
-						t.Fatalf("ErrQuotaExceeded with %d of %d pools (pool existed: %v)", total, api.PoolCap, existed)
-					}
-				case errors.Is(err, instance.ErrInsufficientCapacity):
-					if existed || !outOfStock[c.plan] {
-						t.Fatalf("ErrInsufficientCapacity for %s (out of stock: %v, pool existed: %v)", c.plan, outOfStock[c.plan], existed)
-					}
-				default:
-					t.Fatalf("Create: unexpected error: %v", err)
-				}
-			},
-			"delete": func(t *rapid.T) {
-				uids := knownUIDs(func(*claim) bool { return true })
-				if len(uids) == 0 {
-					t.Skip("no claims")
-				}
-				uid := rapid.SampledFrom(uids).Draw(t, "uid")
-				c := claims[uid]
-				c.deleted = true
-				switch rapid.SampledFrom([]string{"none", "none", "list fails", "delete fails", "delete response lost"}).Draw(t, "fault") {
-				case "list fails":
-					api.FailNext(fake.OpListNodePools, fake.Before, errInjected)
-				case "delete fails":
-					api.FailNext(fake.OpDeleteNodePool, fake.Before, errInjected)
-				case "delete response lost":
-					api.FailNext(fake.OpDeleteNodePool, fake.After, errInjected)
-				}
-				err := provider().Delete(ctx, uid, c.nodeID)
-				api.ClearFaults()
-				switch {
-				case err == nil, errors.Is(err, errInjected):
-				case errors.Is(err, instance.ErrNotFound):
-					if left := ownedPools(uid, true); len(left) != 0 {
-						t.Fatalf("Delete said not found but %d pools remain for %s", len(left), uid)
-					}
-				default:
-					t.Fatalf("Delete: unexpected error: %v", err)
-				}
-			},
-			"delete until gone": func(t *rapid.T) {
-				uids := knownUIDs(func(*claim) bool { return true })
-				if len(uids) == 0 {
-					t.Skip("no claims")
-				}
-				uid := rapid.SampledFrom(uids).Draw(t, "uid")
-				claims[uid].deleted = true
-				for i := 0; ; i++ {
-					err := provider().Delete(ctx, uid, claims[uid].nodeID)
-					if errors.Is(err, instance.ErrNotFound) {
-						break
-					}
-					if err != nil {
-						t.Fatalf("Delete without faults: %v", err)
-					}
-					if i > api.NodeDelay+api.ActiveDelay+api.DeleteDelay+2 {
-						t.Fatalf("Delete did not converge to not-found for %s", uid)
-					}
-					api.Tick()
-				}
-				if left := ownedPools(uid, true); len(left) != 0 {
-					t.Fatalf("%d pools remain for %s after Delete converged", len(left), uid)
-				}
-			},
-			"tick": func(*rapid.T) { api.Tick() },
-			"restock or sell out": func(t *rapid.T) {
-				plan := rapid.SampledFrom(plans).Draw(t, "plan")
-				outOfStock[plan] = rapid.Bool().Draw(t, "out of stock")
-				api.SetOutOfStock(plan, outOfStock[plan])
-			},
-			"add a pool Karpenter does not own": func(t *rapid.T) {
-				if api.PoolCap > 0 && len(api.Pools()) >= api.PoolCap {
-					t.Skip("cluster is full")
-				}
-				labels := map[string]string{}
-				if rapid.Bool().Draw(t, "lookalike") {
-					// Carries a NodeClaim's uid but not the managed mark.
-					labels[vke.LabelNodeClaimUID] = rapid.SampledFrom([]string{"u0", "u1", "u2"}).Draw(t, "uid")
-				}
-				pool, err := api.CreateNodePool(ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 2, Label: "system", Plan: "system-plan", Labels: labels})
-				if err != nil {
-					t.Fatalf("adding a foreign pool: %v", err)
-				}
-				foreign[pool.ID] = true
-			},
-			"VKE replaces a node": func(t *rapid.T) {
-				uids := knownUIDs(func(c *claim) bool { return !c.deleted })
-				if len(uids) == 0 {
-					t.Skip("no live claims")
-				}
-				uid := rapid.SampledFrom(uids).Draw(t, "uid")
-				for _, p := range ownedPools(uid, false) {
-					if api.ReplaceNode(p.ID) {
-						claims[uid].nodeID = ""
-					}
-				}
-			},
-			"": func(t *rapid.T) {
-				pools := api.Pools()
-				if api.PoolCap > 0 && len(pools) > api.PoolCap {
-					t.Fatalf("%d pools exceed the cap of %d", len(pools), api.PoolCap)
-				}
-				seenForeign := 0
-				live := map[string]int{}
-				withNode := map[string]string{}
-				for _, p := range pools {
-					if foreign[p.ID] {
-						seenForeign++
-						if p.Status == fake.StatusDeleting {
-							t.Fatalf("pool %s, which Karpenter does not own, is being deleted", p.ID)
-						}
-						for _, n := range p.Nodes {
-							if got, err := provider().Get(ctx, n.ID); !errors.Is(err, instance.ErrNotFound) {
-								t.Fatalf("Get found node %s of pool %s, which Karpenter does not own: %+v, %v", n.ID, p.ID, got, err)
-							}
-						}
-						continue
-					}
-					if !vke.Owned(p) {
-						t.Fatalf("pool %s is neither foreign nor owned", p.ID)
-					}
-					uid := p.Labels[vke.LabelNodeClaimUID]
-					if _, ok := claims[uid]; !ok {
-						t.Fatalf("pool %s exists for uid %q, which was never requested", p.ID, uid)
-					}
-					if p.NodeQuantity != 1 || p.MinNodes != 1 || p.MaxNodes != 1 || p.AutoScaler || p.Labels[vke.LabelPoolStrategy] != vke.StrategyPerClaim {
-						t.Fatalf("owned pool %s has the wrong shape: %+v", p.ID, p)
-					}
-					if p.Status != fake.StatusDeleting {
-						live[uid]++
-					}
-					if len(p.Nodes) > 0 {
-						withNode[p.Nodes[0].ID] = p.ID
-					}
-				}
-				if seenForeign != len(foreign) {
-					t.Fatalf("%d of %d pools Karpenter does not own are left", seenForeign, len(foreign))
-				}
-				for uid, n := range live {
-					if n > 1 {
-						t.Fatalf("%d live pools for NodeClaim %s, want at most 1", n, uid)
-					}
-				}
-
-				listed, err := provider().List(ctx)
-				if err != nil {
-					t.Fatalf("List: %v", err)
-				}
-				if len(listed) != len(withNode) {
-					t.Fatalf("List returned %d instances, the API has %d owned pools with a node", len(listed), len(withNode))
-				}
-				seen := map[string]bool{}
-				for _, inst := range listed {
-					if seen[inst.ID] {
-						t.Fatalf("List returned instance %s twice", inst.ID)
-					}
-					seen[inst.ID] = true
-					if withNode[inst.ID] != inst.PoolID {
-						t.Fatalf("List returned instance %s in pool %s, API says pool %q", inst.ID, inst.PoolID, withNode[inst.ID])
-					}
-					got, err := provider().Get(ctx, inst.ID)
-					if err != nil || got.PoolID != inst.PoolID {
-						t.Fatalf("Get(%s) = %+v, %v; List says pool %s", inst.ID, got, err, inst.PoolID)
-					}
-				}
-			},
-		})
+		second, err := f.launch(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shared := first.PoolID == second.PoolID; shared != equal {
+			t.Fatalf("shared a pool: %v; the same kind: %v\n%+v\n%+v", shared, equal, a, b)
+		}
 	})
 }
 
 func TestCreateSendsTheExpectedPool(t *testing.T) {
-	api := fake.NewAPI()
+	f := newFixture()
 	req := request("uid-1")
 	req.Tag = "team-a"
-	req.UserData = "#cloud-config\n"
+	req.NodeClassHash = "123"
 	req.Taints = []corev1.Taint{{Key: "dedicated", Value: "db", Effect: corev1.TaintEffectNoSchedule}}
-	inst, err := newProvider(api, 0).Create(context.Background(), req)
+	inst, err := f.launch(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := api.Pools()[0]
-	if inst.PoolID != pool.ID || inst.ID != pool.Nodes[0].ID || inst.NodeClaimName != "claim-uid-1" || inst.NodePoolName != "default" || inst.Altered != "" {
+	pool := f.api.Pools()[0]
+	if inst.PoolID != pool.ID || inst.ID != pool.Nodes[0].ID || inst.NodeClaimName != "claim-uid-1" || inst.NodeClaimUID != "uid-1" ||
+		inst.NodePoolName != "default" || inst.NodeClassHash != "123" || inst.Altered != "" {
 		t.Errorf("instance %+v does not match pool %+v", inst, pool)
 	}
-	if pool.Plan != "vc2-2c-4gb" || pool.Tag != "team-a" || pool.Label != "claim-uid-1" {
+	if pool.Plan != plan || pool.Tag != "team-a" || pool.AutoScaler || pool.NodeQuantity != 1 || !strings.HasPrefix(pool.Label, plan+"-") {
 		t.Errorf("pool = %+v", pool)
 	}
 	if len(pool.Taints) != 1 || pool.Taints[0] != (vultr.Taint{Key: "dedicated", Value: "db", Effect: "NoSchedule"}) {
@@ -344,6 +295,33 @@ func TestCreateSendsTheExpectedPool(t *testing.T) {
 	if got := instance.ProviderID(inst.ID); got != "vultr://"+pool.Nodes[0].ID {
 		t.Errorf("provider id = %q", got)
 	}
+	// An earlier version recognises its pools by "true", and deletes those
+	// whose NodeClaim it does not know. It must not take this for one.
+	if got := pool.Labels[vke.LabelManaged]; got != vke.ManagedShared || got == vke.ManagedPerClaim {
+		t.Errorf("managed label = %q", got)
+	}
+}
+
+// Property: a pool's display name fits VKE's limit and its label values are
+// ones Kubernetes accepts, whatever the plan is called.
+func TestPoolNamesAndLabelsAreValid(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		f := newFixture()
+		req := request("a")
+		req.Plan = rapid.StringMatching(`[a-z0-9][a-z0-9.-]{0,80}`).Draw(t, "plan")
+		if _, err := f.launch(req); err != nil {
+			t.Fatal(err)
+		}
+		pool := f.api.Pools()[0]
+		if len(pool.Label) == 0 || len(pool.Label) > 40 {
+			t.Fatalf("display name %q has %d characters", pool.Label, len(pool.Label))
+		}
+		for key, value := range pool.Labels {
+			if len(value) > 63 || value == "" {
+				t.Fatalf("label %s = %q", key, value)
+			}
+		}
+	})
 }
 
 type recordingAPI struct {
@@ -361,7 +339,7 @@ func TestUserDataIsBase64Encoded(t *testing.T) {
 	req := request("uid-1")
 	req.UserData = "#cloud-config\npackages: [htop]\n"
 	req.VPCOnly = true
-	p := vke.NewProvider(api, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID})
+	p := vke.NewProvider(api, newCluster(), newClock(), vke.Options{ClusterID: fake.ClusterID})
 	if _, err := p.Create(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -375,94 +353,203 @@ func TestUserDataIsBase64Encoded(t *testing.T) {
 }
 
 func TestCreateWaitsForTheNode(t *testing.T) {
+	f := newFixture()
+	f.api.NodeDelay = 3
+	f.clock.waited = f.api.Tick
+	p := vke.NewProvider(f.api, f.cluster, f.clock, vke.Options{ClusterID: fake.ClusterID})
+	inst, err := p.Create(f.ctx, request("uid-1"))
+	if err != nil || inst.ID == "" {
+		t.Fatalf("Create = %+v, %v", inst, err)
+	}
+	if got := f.api.Calls(fake.OpCreateNodePool); got != 1 {
+		t.Errorf("created %d pools, want 1", got)
+	}
+}
+
+// launchTogether launches NodeClaims at the same time, as core does with
+// those it has decided on in one go, on a real clock.
+func launchTogether(t *testing.T, api *fake.API, uids ...string) map[string]*instance.Instance {
+	t.Helper()
+	c := newCluster()
+	for _, uid := range uids {
+		c.set(vke.Claim{UID: uid})
+	}
+	p := vke.NewProvider(api, c, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, Gather: 100 * time.Millisecond, NodePoll: 10 * time.Millisecond, NodeWait: 10 * time.Second})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	out := map[string]*instance.Instance{}
+	for _, uid := range uids {
+		wg.Go(func() {
+			inst, err := p.Create(context.Background(), request(uid))
+			if err != nil {
+				t.Errorf("Create(%s): %v", uid, err)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			out[uid] = inst
+		})
+	}
+	wg.Wait()
+	nodes := map[string]bool{}
+	for _, inst := range out {
+		nodes[inst.ID] = true
+	}
+	if len(nodes) != len(uids) {
+		t.Fatalf("%d NodeClaims got %d different nodes", len(uids), len(nodes))
+	}
+	return out
+}
+
+// NodeClaims launched together get one new pool of the full size, or one
+// resize of the pool there is.
+func TestLaunchesMadeTogetherAreOneRequest(t *testing.T) {
+	uids := make([]string, 20)
+	for i := range uids {
+		uids[i] = fmt.Sprint("u", i)
+	}
 	api := fake.NewAPI()
-	api.NodeDelay = 1
-	p := vke.NewProvider(api, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, NodeWait: 5 * time.Second, NodePoll: 5 * time.Millisecond})
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		api.Tick()
-	}()
-	inst, err := p.Create(context.Background(), request("uid-1"))
-	if err != nil {
-		t.Fatal(err)
+	launchTogether(t, api, uids...)
+	if created, resized := api.Calls(fake.OpCreateNodePool), api.Calls(fake.OpResizeNodePool); created != 1 || resized != 0 {
+		t.Errorf("%d creates and %d resizes for a new pool, want 1 and 0", created, resized)
 	}
-	if inst.ID == "" {
-		t.Error("no instance id after waiting")
+
+	f := newFixture()
+	f.mustLaunch(t, "first")
+	registered := newCluster()
+	registered.registered[f.api.Pools()[0].Nodes[0].ID] = true
+	p := vke.NewProvider(f.api, registered, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, Gather: 100 * time.Millisecond})
+	var wg sync.WaitGroup
+	for _, uid := range uids {
+		registered.set(vke.Claim{UID: uid})
+		wg.Go(func() {
+			if _, err := p.Create(context.Background(), request(uid)); err != nil {
+				t.Errorf("Create(%s): %v", uid, err)
+			}
+		})
 	}
-	if api.Calls(fake.OpCreateNodePool) != 1 {
-		t.Errorf("created %d pools, want 1", api.Calls(fake.OpCreateNodePool))
+	wg.Wait()
+	if created, resized := f.api.Calls(fake.OpCreateNodePool), f.api.Calls(fake.OpResizeNodePool); created != 1 || resized != 1 {
+		t.Errorf("%d creates and %d resizes with a pool there, want 1 and 1", created, resized)
 	}
+	f.wantSizes(t, 21)
+}
+
+// Launches that come while a new pool is still being set up, and VKE does not
+// let it be resized yet, wait for it and do not get a pool of their own.
+func TestLateLaunchesWaitForAPendingPool(t *testing.T) {
+	f := newFixture()
+	f.api.ActiveDelay = 2
+	f.api.PendingRefusesChange = true
+	f.mustLaunch(t, "a")
+	for range 2 {
+		for _, uid := range []string{"b", "c"} {
+			if _, err := f.launch(request(uid)); !errors.Is(err, instance.ErrPending) {
+				t.Fatalf("launch while the pool is pending = %v, want ErrPending", err)
+			}
+		}
+		f.wantSizes(t, 1)
+		f.api.Tick()
+	}
+	f.mustLaunch(t, "b")
+	f.mustLaunch(t, "c")
+	f.wantSizes(t, 3)
+}
+
+// The answer of a full resize or create can be lost. The next attempt finds
+// what it did and asks for nothing more.
+func TestALostAnswerIsNotRepeated(t *testing.T) {
+	f := newFixture()
+	f.api.FailNext(fake.OpCreateNodePool, fake.After, errInjected)
+	if _, err := f.launch(request("a")); !errors.Is(err, errInjected) {
+		t.Fatalf("launch = %v", err)
+	}
+	f.mustLaunch(t, "a")
+	f.wantSizes(t, 1)
+	f.api.FailNext(fake.OpResizeNodePool, fake.After, errInjected)
+	if _, err := f.launch(request("b")); !errors.Is(err, errInjected) {
+		t.Fatalf("launch = %v", err)
+	}
+	f.mustLaunch(t, "b")
+	f.wantSizes(t, 2)
 }
 
 func TestOutOfStockIsInsufficientCapacity(t *testing.T) {
-	api := fake.NewAPI()
-	api.SetOutOfStock("vc2-2c-4gb", true)
-	_, err := newProvider(api, 0).Create(context.Background(), request("uid-1"))
-	if !errors.Is(err, instance.ErrInsufficientCapacity) {
+	f := newFixture()
+	f.api.SetOutOfStock(plan, true)
+	if _, err := f.launch(request("a")); !errors.Is(err, instance.ErrInsufficientCapacity) {
 		t.Fatalf("err = %v, want ErrInsufficientCapacity", err)
 	}
-	if len(api.Pools()) != 0 {
+	if len(f.api.Pools()) != 0 {
 		t.Error("a pool was created for an out-of-stock plan")
 	}
+	// The same when a pool of the plan is there and cannot grow.
+	f.api.SetOutOfStock(plan, false)
+	f.mustLaunch(t, "b")
+	f.api.SetOutOfStock(plan, true)
+	if _, err := f.launch(request("c")); !errors.Is(err, instance.ErrInsufficientCapacity) {
+		t.Fatalf("err = %v, want ErrInsufficientCapacity", err)
+	}
+	f.wantSizes(t, 1)
 }
 
 func TestQuotaCountsPoolsKarpenterDoesNotOwn(t *testing.T) {
-	api := fake.NewAPI()
-	ctx := context.Background()
+	f := newFixture()
+	f.quota = 3
+	f.restart()
 	for i := range 2 {
-		if _, err := api.CreateNodePool(ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: fmt.Sprint("system-", i), Plan: "vc2-2c-4gb"}); err != nil {
+		if _, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: fmt.Sprint("system-", i), Plan: plan}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	p := newProvider(api, 3)
-	if _, err := p.Create(ctx, request("uid-1")); err != nil {
-		t.Fatalf("third pool should fit: %v", err)
-	}
-	if _, err := p.Create(ctx, request("uid-2")); !errors.Is(err, instance.ErrQuotaExceeded) {
+	f.mustLaunch(t, "a") // the third pool fits
+	other := request("b")
+	other.Plan = "vhp-4c-8gb-amd"
+	if _, err := f.launch(other); !errors.Is(err, instance.ErrQuotaExceeded) {
 		t.Fatalf("err = %v, want ErrQuotaExceeded", err)
 	}
-	// A retry for a NodeClaim that already has its pool is not blocked.
-	if _, err := p.Create(ctx, request("uid-1")); err != nil {
-		t.Fatalf("retry for an existing pool: %v", err)
-	}
+	// Growing a pool needs no room for another.
+	f.mustLaunch(t, "c")
+	f.wantSizes(t, 1, 1, 2)
 }
 
 func TestAlteredPoolIsReported(t *testing.T) {
-	api := fake.NewAPI()
-	ctx := context.Background()
-	p := newProvider(api, 0)
-	inst, err := p.Create(ctx, request("uid-1"))
-	if err != nil {
-		t.Fatal(err)
+	f := newFixture()
+	inst := f.mustLaunch(t, "a")
+	altered := func() string {
+		got, err := f.p.Get(f.ctx, inst.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Altered
 	}
-	api.UpdatePool(inst.PoolID, func(pool *vultr.NodePool) { pool.AutoScaler = true })
-	got, err := p.Get(ctx, inst.ID)
-	if err != nil || got.Altered == "" {
-		t.Fatalf("Get = %+v, %v; want Altered set", got, err)
+	f.api.UpdatePool(inst.PoolID, func(pool *vultr.NodePool) { pool.NodeQuantity = 5 })
+	if got := altered(); got != "" {
+		t.Errorf("a pool of another size is reported as altered: %s", got)
 	}
+	f.api.UpdatePool(inst.PoolID, func(pool *vultr.NodePool) { pool.NodeQuantity, pool.AutoScaler = 1, true })
+	if altered() == "" {
+		t.Error("a pool with its autoscaler on is not reported as altered")
+	}
+	// VKE decides the size of such a pool, so the provider does not.
+	f.mustLaunch(t, "b")
+	f.wantSizes(t, 1, 1)
 }
 
-func TestDeletePoolRefusesPoolsItDoesNotOwn(t *testing.T) {
-	api := fake.NewAPI()
-	ctx := context.Background()
-	foreign, _ := api.CreateNodePool(ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: "system", Plan: "vc2-2c-4gb"})
-	p := newProvider(api, 0)
-	if err := p.DeletePool(ctx, foreign.ID); err == nil {
-		t.Fatal("DeletePool deleted a pool Karpenter does not own")
+func TestPoolsItDoesNotOwnAreLeftAlone(t *testing.T) {
+	f := newFixture()
+	foreign, _ := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: "system", Plan: plan})
+	if _, err := f.p.Collect(f.ctx, vke.Machine{PoolID: foreign.ID, NodeID: foreign.Nodes[0].ID}); err == nil {
+		t.Error("Collect accepted a node Karpenter does not own")
 	}
-	if len(api.Pools()) != 1 {
-		t.Fatal("the foreign pool is gone")
+	if deleted, err := f.p.Collect(f.ctx, vke.Machine{PoolID: "no-such-pool"}); err != nil || deleted {
+		t.Errorf("collecting from a missing pool = %v, %v", deleted, err)
 	}
-	if err := p.DeletePool(ctx, "no-such-pool"); err != nil {
-		t.Errorf("deleting a missing pool should succeed: %v", err)
-	}
-	// Delete by instance id must not reach into a foreign pool either.
-	if err := p.Delete(ctx, "", foreign.Nodes[0].ID); !errors.Is(err, instance.ErrNotFound) {
+	if err := f.p.Delete(f.ctx, "", foreign.Nodes[0].ID); !errors.Is(err, instance.ErrNotFound) {
 		t.Errorf("Delete by a foreign node id = %v, want ErrNotFound", err)
 	}
-	if len(api.Pools()) != 1 {
-		t.Fatal("the foreign pool is gone")
-	}
+	f.mustLaunch(t, "a")
+	f.wantSizes(t, 1, 1)
 }
 
 func TestParseProviderID(t *testing.T) {
@@ -480,90 +567,426 @@ func TestParseProviderID(t *testing.T) {
 	}
 }
 
+// Deleting a NodeClaim's node lowers its pool by that node and no other, and
+// the pool goes with the last one.
+func TestDeleteRemovesTheOneNode(t *testing.T) {
+	f := newFixture()
+	insts := []*instance.Instance{f.mustLaunch(t, "a"), f.mustLaunch(t, "b"), f.mustLaunch(t, "c")}
+	f.finish(t, "b")
+	f.wantSizes(t, 2)
+	left := f.api.Pools()[0].Nodes
+	if len(left) != 2 || left[0].ID != insts[0].ID || left[1].ID != insts[2].ID {
+		t.Fatalf("nodes left = %+v, want those of a and c", left)
+	}
+	f.finish(t, "a")
+	f.wantSizes(t, 1)
+	f.finish(t, "c")
+	f.wantSizes(t)
+	if f.api.Calls(fake.OpDeleteNode) != 2 || f.api.Calls(fake.OpDeleteNodePool) != 1 {
+		t.Errorf("%d nodes and %d pools deleted, want 2 and 1", f.api.Calls(fake.OpDeleteNode), f.api.Calls(fake.OpDeleteNodePool))
+	}
+}
+
+// A launch and the removal of the pool's only node overlap. A node being
+// drained is in use until it is gone, so a launch that comes first grows the
+// pool; one that comes when the pool has gone gets a new one.
+func TestLaunchAndRemovalOfTheLastNodeOverlap(t *testing.T) {
+	t.Run("launch first", func(t *testing.T) {
+		f := newFixture()
+		old := f.mustLaunch(t, "old")
+		claim := f.cluster.claims["old"]
+		claim.Deleting = true
+		f.cluster.set(claim)
+		inst := f.mustLaunch(t, "new")
+		if inst.ID == old.ID || inst.PoolID != old.PoolID {
+			t.Fatalf("new instance %+v beside %+v, want another node of the pool", inst, old)
+		}
+		f.finish(t, "old")
+		f.wantSizes(t, 1)
+		if got := f.api.Pools()[0].Nodes[0].ID; got != inst.ID {
+			t.Errorf("node %s is left, want the new %s", got, inst.ID)
+		}
+	})
+	t.Run("removal first", func(t *testing.T) {
+		f := newFixture()
+		f.api.DeleteDelay = 2
+		old := f.mustLaunch(t, "old")
+		if err := f.p.Delete(f.ctx, "old", old.ID); err != nil {
+			t.Fatal(err)
+		}
+		inst := f.mustLaunch(t, "new")
+		if inst.PoolID == old.PoolID {
+			t.Fatal("launched into a pool that is being deleted")
+		}
+		f.finish(t, "old")
+		f.wantSizes(t, 1)
+	})
+	// Asked for before the removal and not listed yet: the pool must stay.
+	t.Run("launch first, its node not listed yet", func(t *testing.T) {
+		f := newFixture()
+		f.mustLaunch(t, "old")
+		f.api.NodeDelay = 2
+		if _, err := f.launch(request("new")); !errors.Is(err, instance.ErrPending) {
+			t.Fatalf("launch = %v, want ErrPending", err)
+		}
+		if err := f.p.Delete(f.ctx, "old", f.cluster.claims["old"].InstanceID); err != nil {
+			t.Fatal(err)
+		}
+		f.wantSizes(t, 1)
+		f.finish(t, "old")
+		f.api.Tick()
+		f.api.Tick()
+		f.mustLaunch(t, "new")
+		f.wantSizes(t, 1)
+	})
+}
+
+// VKE may go on reporting the size a pool had before a node was deleted. A
+// launch at that moment must neither take the old size for a node on its way
+// and wait for ever, nor get a node too many.
+func TestLaunchWhileTheOldSizeIsStillReported(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restarted=%v", restarted), func(t *testing.T) {
+			f := newFixture()
+			f.mustLaunch(t, "a")
+			gone := f.mustLaunch(t, "b")
+			f.api.CountLag, f.api.NodeDeleteDelay = 2, 1
+			if err := f.p.Delete(f.ctx, "b", gone.ID); err != nil {
+				t.Fatal(err)
+			}
+			f.wantSizes(t, 2) // the old size
+			if restarted {
+				f.restart()
+				f.api.Tick() // the node itself has gone from the list
+			}
+			var inst *instance.Instance
+			var err error
+			for i := 0; inst == nil; i++ {
+				if i > 5 {
+					t.Fatal("the launch still waits")
+				}
+				if inst, err = f.launch(request("c")); err != nil && !errors.Is(err, instance.ErrPending) {
+					t.Fatal(err)
+				}
+				f.api.Tick()
+			}
+			if inst.ID == gone.ID {
+				t.Fatal("the launch got the node that was deleted")
+			}
+			for range 3 {
+				f.api.Tick()
+			}
+			f.wantSizes(t, 2)
+			if f.api.Shrunk != 0 {
+				t.Error("a resize lowered the size of a pool")
+			}
+		})
+	}
+}
+
+// If deleting a node did not lower the size, VKE would put another in its
+// place. The pool is then not grown any more, what uses it is left alone,
+// single nodes are not deleted over and over, and the pool goes in the end.
+func TestAPoolThatKeepsItsSize(t *testing.T) {
+	f := newFixture()
+	f.mustLaunch(t, "a")
+	f.mustLaunch(t, "b")
+	f.api.DeleteReplaces = true
+	f.finish(t, "b")
+	f.clock.Step(3 * time.Minute)
+	f.collect(t) // once more, in case somebody had resized the pool
+	f.clock.Step(3 * time.Minute)
+	deletes := f.api.Calls(fake.OpDeleteNode)
+	for range 3 {
+		f.collect(t)
+	}
+	if got := f.api.Calls(fake.OpDeleteNode); got != deletes {
+		t.Errorf("%d more nodes deleted, though VKE replaces each", got-deletes)
+	}
+	machines, _ := f.p.Machines(f.ctx)
+	if len(machines) != 2 || !machines[0].KeepsSize {
+		t.Fatalf("machines = %+v, want two that keep the pool's size", machines)
+	}
+	// The replacement is a node like any other; after that, a new pool.
+	f.mustLaunch(t, "c")
+	f.wantSizes(t, 2)
+	f.mustLaunch(t, "d")
+	f.wantSizes(t, 2, 1)
+
+	f.finish(t, "a")
+	f.finish(t, "c")
+	f.collect(t)
+	f.wantSizes(t, 1)
+}
+
+// A node that stays pending keeps VKE from deleting its pool, so no more
+// nodes are added to that pool.
+func TestAPoolWithAStuckNodeIsNotGrown(t *testing.T) {
+	f := newFixture()
+	healthy := f.mustLaunch(t, "a")
+	f.api.NeverActive = true
+	f.mustLaunch(t, "stuck")
+	f.api.NeverActive = false
+	f.mustLaunch(t, "b") // not known to be stuck yet
+	f.wantSizes(t, 3)
+	f.clock.Step(vke.StuckNodeAfter)
+	inst := f.mustLaunch(t, "c")
+	if inst.PoolID == healthy.PoolID {
+		t.Fatal("a pool with a stuck node was grown")
+	}
+	f.wantSizes(t, 3, 1)
+	// The healthy nodes can still go; the stuck one stays and is reported.
+	f.finish(t, "a")
+	f.wantSizes(t, 2, 1)
+	claim := f.cluster.claims["stuck"]
+	if err := f.p.Delete(f.ctx, "stuck", claim.InstanceID); err != nil {
+		t.Fatal(err)
+	}
+	if got := refusals(t, f.p)[claim.InstanceID]; !strings.Contains(got, "HTTP 403") {
+		t.Errorf("refusal = %q", got)
+	}
+}
+
+// Nodes that are never listed are given up on in time for the launch to go
+// elsewhere.
+func TestNodesThatAreNeverListed(t *testing.T) {
+	f := newFixture()
+	f.mustLaunch(t, "a")
+	f.api.NodeDelay = 1000
+	if _, err := f.launch(request("b")); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("launch = %v, want ErrPending", err)
+	}
+	f.wantSizes(t, 2)
+	f.api.NodeDelay = 0
+	f.clock.Step(3 * time.Minute)
+	if _, err := f.launch(request("b")); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("launch = %v, want ErrPending", err)
+	}
+	f.clock.Step(time.Minute)
+	f.mustLaunch(t, "b")
+	f.wantSizes(t, 2, 1)
+}
+
+func TestWhenVKERefusesToGrowAPool(t *testing.T) {
+	refuse := func(status int) error {
+		return &vultr.APIError{StatusCode: status, Body: `{"error":"no"}`}
+	}
+	f := newFixture()
+	f.mustLaunch(t, "a")
+	// It may work in a moment, and may even have worked: no new pool.
+	for _, err := range []error{errInjected, refuse(500), refuse(429), refuse(401)} {
+		f.api.FailNext(fake.OpResizeNodePool, fake.Before, err)
+		if _, got := f.launch(request("b")); !errors.Is(got, err) {
+			t.Fatalf("launch = %v, want %v", got, err)
+		}
+	}
+	f.wantSizes(t, 1)
+	// This pool cannot grow, for a reason of its own: another one.
+	f.api.FailNext(fake.OpResizeNodePool, fake.Before, refuse(400))
+	f.mustLaunch(t, "b")
+	f.mustLaunch(t, "c")
+	f.wantSizes(t, 1, 2)
+	f.finish(t, "b")
+	f.finish(t, "c")
+	f.clock.Step(10 * time.Minute)
+	f.mustLaunch(t, "d")
+	f.wantSizes(t, 2)
+}
+
+// The answer to a create may name another pool. That one is not touched, and
+// the new one is found in the listing.
+func TestCreateAnsweredWithAnotherPool(t *testing.T) {
+	f := newFixture()
+	foreign, _ := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: "system", Plan: plan})
+	f.api.WrongPool = true
+	inst, err := f.launch(request("a"))
+	for range 3 {
+		if errors.Is(err, instance.ErrPending) {
+			inst, err = f.launch(request("a"))
+		}
+	}
+	if err != nil || inst.PoolID == foreign.ID {
+		t.Fatalf("launch = %+v, %v", inst, err)
+	}
+	f.wantSizes(t, 1, 1)
+}
+
+// While VKE recycles a node, the pool lists its replacement beside it. That
+// one is not garbage and does not count as spare, so a launch grows the pool.
+// When the old node has gone, its NodeClaim goes too, and the node left over
+// serves the next launch.
+func TestARecycledNode(t *testing.T) {
+	f := newFixture()
+	old := f.mustLaunch(t, "a")
+	f.api.StartRecycle(old.PoolID, old.ID)
+	f.collect(t)
+	if nodes := f.api.Pools()[0].Nodes; len(nodes) != 2 {
+		t.Fatalf("nodes = %+v, want the old one and its replacement", nodes)
+	}
+	f.mustLaunch(t, "b")
+	f.wantSizes(t, 2)
+	f.collect(t)
+	if nodes := f.api.Pools()[0].Nodes; len(nodes) != 3 {
+		t.Fatalf("nodes = %+v, want the old one, its replacement and a new one", nodes)
+	}
+	f.api.FinishRecycle(old.PoolID, old.ID)
+	f.finish(t, "a") // core finds the instance gone
+	if _, err := f.launch(request("c")); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("launch = %v, want ErrPending until it is sure which node stays", err)
+	}
+	f.clock.Step(2 * time.Minute)
+	f.mustLaunch(t, "c")
+	f.wantSizes(t, 2)
+	if got := f.api.Calls(fake.OpResizeNodePool); got != 1 {
+		t.Errorf("%d resizes, want 1: the replacement serves the last launch", got)
+	}
+}
+
+// A node that has been in use is never handed on, even if its NodeClaim went
+// without its node: it may still run pods.
+func TestAUsedNodeIsNotHandedOn(t *testing.T) {
+	f := newFixture()
+	used := f.mustLaunch(t, "a")
+	f.cluster.registered[used.ID] = true
+	f.cluster.remove("a")
+	f.restart()
+	if inst := f.mustLaunch(t, "b"); inst.ID == used.ID {
+		t.Fatal("a used node was handed to another NodeClaim")
+	}
+	f.collect(t)
+	f.wantSizes(t, 1)
+	if f.api.Pools()[0].Nodes[0].ID == used.ID {
+		t.Error("the used node was kept and the new one deleted")
+	}
+}
+
+// A restarted controller knows nothing of the launches under way, and must
+// not ask for their nodes again.
+func TestRestartWhileANodeIsOnItsWay(t *testing.T) {
+	f := newFixture()
+	f.mustLaunch(t, "a")
+	f.api.NodeDelay = 1
+	if _, err := f.launch(request("b")); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("launch = %v, want ErrPending", err)
+	}
+	f.restart()
+	if _, err := f.launch(request("b")); !errors.Is(err, instance.ErrPending) {
+		t.Fatalf("launch = %v, want ErrPending", err)
+	}
+	f.api.Tick()
+	f.mustLaunch(t, "b")
+	f.wantSizes(t, 2)
+}
+
+// The node of a NodeClaim that went before it got the node is taken by the
+// next launch, or else collected.
+func TestASpareNodeIsReusedOrCollected(t *testing.T) {
+	f := newFixture()
+	f.mustLaunch(t, "a")
+	f.api.NodeDelay = 1
+	for _, uid := range []string{"b", "c"} {
+		if _, err := f.launch(request(uid)); !errors.Is(err, instance.ErrPending) {
+			t.Fatalf("launch = %v, want ErrPending", err)
+		}
+		f.cluster.remove(uid)
+	}
+	f.api.Tick()
+	f.mustLaunch(t, "d")
+	f.wantSizes(t, 2)
+	f.cluster.remove("d")
+	f.collect(t)
+	f.wantSizes(t, 1)
+}
+
+// legacyPool is a pool as earlier versions made one for each NodeClaim.
+func legacyPool(uid string) vultr.NodePoolCreate {
+	return vultr.NodePoolCreate{NodeQuantity: 1, MinNodes: 1, MaxNodes: 1, Label: "claim-" + uid, Plan: plan, Labels: map[string]string{
+		vke.LabelManaged: vke.ManagedPerClaim, vke.LabelPoolStrategy: vke.StrategyPerClaim,
+		vke.LabelNodeClaim: "claim-" + uid, vke.LabelNodeClaimUID: uid, vke.LabelNodePool: "default",
+	}}
+}
+
+// The pools of an earlier version keep serving their NodeClaim, are never
+// grown, and go with it.
+func TestPoolsOfEarlierVersions(t *testing.T) {
+	f := newFixture()
+	old, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, legacyPool("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst := f.mustLaunch(t, "a"); inst.PoolID != old.ID || inst.NodeClaimUID != "a" || inst.NodePoolName != "default" {
+		t.Fatalf("instance = %+v, want the one of the pool there is", inst)
+	}
+	if inst := f.mustLaunch(t, "b"); inst.PoolID == old.ID {
+		t.Fatal("a pool of an earlier version was grown")
+	}
+	f.collect(t)
+	f.wantSizes(t, 1, 1)
+	f.finish(t, "a")
+	f.wantSizes(t, 1)
+
+	if _, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, legacyPool("nobody")); err != nil {
+		t.Fatal(err)
+	}
+	f.collect(t)
+	f.wantSizes(t, 1)
+}
+
 // A pool that VKE is still setting up cannot be deleted. Delete must say so
 // without an error, leave the pool for the next attempt, and finish the job
 // once the pool is active.
 func TestDeleteWaitsForAPendingPool(t *testing.T) {
-	api := fake.NewAPI()
-	api.ActiveDelay = 2
-	ctx := context.Background()
-	p := newProvider(api, 0)
-	inst, err := p.Create(ctx, request("uid-1"))
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	f := newFixture()
+	f.api.ActiveDelay = 2
+	inst := f.mustLaunch(t, "uid-1")
 	for tick := range 2 {
-		if err := p.Delete(ctx, "uid-1", inst.ID); err != nil {
+		if err := f.p.Delete(f.ctx, "uid-1", inst.ID); err != nil {
 			t.Fatalf("Delete of a pending pool after %d ticks = %v, want nil", tick, err)
 		}
-		if len(api.Pools()) != 1 {
+		if len(f.api.Pools()) != 1 {
 			t.Fatalf("the pending pool was deleted after %d ticks", tick)
 		}
-		api.Tick()
+		f.api.Tick()
 	}
-	if err := p.Delete(ctx, "uid-1", inst.ID); err != nil {
+	if err := f.p.Delete(f.ctx, "uid-1", inst.ID); err != nil {
 		t.Fatalf("Delete of the active pool: %v", err)
 	}
-	if err := p.Delete(ctx, "uid-1", inst.ID); !errors.Is(err, instance.ErrNotFound) {
+	if err := f.p.Delete(f.ctx, "uid-1", inst.ID); !errors.Is(err, instance.ErrNotFound) {
 		t.Fatalf("Delete after the pool is gone = %v, want ErrNotFound", err)
 	}
 }
 
-// The wait for a pool's node is observed once, when Create hands the
-// instance over, and not while the pool is still without its node.
+// The wait for a node is observed once, when Create hands the instance over,
+// and not while the node is still to be listed.
 func TestNodeWaitIsObservedWhenTheNodeIsListed(t *testing.T) {
 	const name = "karpenter_vultr_node_pool_node_wait_duration_seconds"
-	api := fake.NewAPI()
-	api.NodeDelay = 1
-	p := newProvider(api, 0)
+	f := newFixture()
+	f.api.NodeDelay = 1
 	before := metricstest.Value(t, name, nil)
-	if _, err := p.Create(context.Background(), request("uid-1")); !errors.Is(err, instance.ErrPending) {
+	if _, err := f.launch(request("uid-1")); !errors.Is(err, instance.ErrPending) {
 		t.Fatalf("Create = %v, want ErrPending", err)
 	}
 	if got := metricstest.Value(t, name, nil) - before; got != 0 {
 		t.Errorf("observed %v waits before the node was listed", got)
 	}
-	api.Tick()
-	if _, err := p.Create(context.Background(), request("uid-1")); err != nil {
-		t.Fatal(err)
-	}
+	f.api.Tick()
+	f.mustLaunch(t, "uid-1")
+	f.mustLaunch(t, "uid-1")
 	if got := metricstest.Value(t, name, nil) - before; got != 1 {
 		t.Errorf("observed %v waits, want 1", got)
 	}
 }
 
-// A pool that never becomes active (seen live on 2026-12-22) can never be
-// deleted. Delete keeps reporting that removal is under way, however often
-// it is called, and the pool stays.
-func TestDeleteOfAPoolThatNeverBecomesActive(t *testing.T) {
-	api := fake.NewAPI()
-	api.NeverActive = true
-	p := newProvider(api, 0)
-	inst, err := p.Create(context.Background(), request("uid-1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 5 {
-		api.Tick()
-		if err := p.Delete(context.Background(), "uid-1", inst.ID); err != nil {
-			t.Fatalf("Delete = %v, want nil while the pool cannot be deleted", err)
-		}
-	}
-	if pools := api.Pools(); len(pools) != 1 || pools[0].Status != fake.StatusPending {
-		t.Errorf("pools = %+v, want the one pending pool", pools)
-	}
-}
-
-// refusals returns what OwnedPools says VKE answered, by pool id.
+// refusals returns what VKE answered about each node or pool, by id.
 func refusals(t interface{ Fatalf(string, ...any) }, p *vke.Provider) map[string]string {
-	owned, err := p.OwnedPools(context.Background())
+	machines, err := p.Machines(context.Background())
 	if err != nil {
-		t.Fatalf("OwnedPools: %v", err)
+		t.Fatalf("Machines: %v", err)
 	}
 	out := map[string]string{}
-	for _, pool := range owned {
-		if pool.Refusal != "" {
-			out[pool.PoolID] = pool.Refusal
+	for _, m := range machines {
+		if m.Refusal != "" {
+			out[m.PoolID], out[m.NodeID] = m.Refusal, m.Refusal
 		}
 	}
 	return out
@@ -573,46 +996,35 @@ func refusals(t interface{ Fatalf(string, ...any) }, p *vke.Provider) map[string
 // refusal is kept with VKE's words until the pool goes; other failures, and
 // a pool that is already gone, are not refusals.
 func TestRefusedDeletionIsRemembered(t *testing.T) {
-	ctx := context.Background()
-	api := fake.NewAPI()
-	p := newProvider(api, 0)
-	inst, err := p.Create(ctx, request("uid-1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	api.FailNext(fake.OpDeleteNodePool, fake.Before, errInjected)
-	if err := p.Delete(ctx, "uid-1", inst.ID); !errors.Is(err, errInjected) {
+	f := newFixture()
+	inst := f.mustLaunch(t, "uid-1")
+	f.api.FailNext(fake.OpDeleteNodePool, fake.Before, errInjected)
+	if err := f.p.Delete(f.ctx, "uid-1", inst.ID); !errors.Is(err, errInjected) {
 		t.Fatalf("Delete = %v, want the injected failure", err)
 	}
-	if got := refusals(t, p); len(got) != 0 {
+	if got := refusals(t, f.p); len(got) != 0 {
 		t.Errorf("a failed request was taken for a refusal: %v", got)
 	}
 
-	api.SetRefusesDelete(inst.PoolID, true)
-	if err := p.Delete(ctx, "uid-1", inst.ID); err != nil {
+	f.api.SetRefusesDelete(inst.PoolID, true)
+	if err := f.p.Delete(f.ctx, "uid-1", inst.ID); err != nil {
 		t.Fatalf("Delete = %v, want nil while VKE refuses", err)
 	}
-	if got := refusals(t, p)[inst.PoolID]; !strings.Contains(got, "HTTP 403") || !strings.Contains(got, "until all nodes are active") {
+	if got := refusals(t, f.p)[inst.PoolID]; !strings.Contains(got, "HTTP 403") || !strings.Contains(got, "until all nodes are active") {
 		t.Errorf("refusal = %q, want VKE's answer", got)
-	}
-	if err := p.DeletePool(ctx, inst.PoolID); !errors.Is(err, vke.ErrPoolPending) {
-		t.Errorf("DeletePool = %v, want ErrPoolPending", err)
 	}
 
 	// Accepted, but still listed for a while: no longer refused.
-	api.DeleteDelay = 1
-	api.SetRefusesDelete(inst.PoolID, false)
-	if err := p.Delete(ctx, "uid-1", inst.ID); err != nil {
+	f.api.DeleteDelay = 1
+	f.api.SetRefusesDelete(inst.PoolID, false)
+	if err := f.p.Delete(f.ctx, "uid-1", inst.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := refusals(t, p); len(got) != 0 {
+	if got := refusals(t, f.p); len(got) != 0 {
 		t.Errorf("the refusal outlived the delete: %v", got)
 	}
-	api.Tick()
-	if err := p.DeletePool(ctx, inst.PoolID); err != nil {
-		t.Errorf("DeletePool of a pool that is gone = %v", err)
-	}
-	if got := refusals(t, p); len(got) != 0 {
+	f.api.Tick()
+	if got := refusals(t, f.p); len(got) != 0 {
 		t.Errorf("a pool that is gone is reported as refused: %v", got)
 	}
 }
@@ -621,20 +1033,16 @@ func TestRefusedDeletionIsRemembered(t *testing.T) {
 // line of valid text, short enough for a Kubernetes event.
 func TestRefusalIsShortValidText(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		api := fake.NewAPI()
-		p := newProvider(api, 0)
-		inst, err := p.Create(context.Background(), request("uid-1"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		f := newFixture()
+		inst := f.mustLaunch(t, "uid-1")
 		tail := rapid.OneOf(rapid.String(), rapid.Map(rapid.SliceOf(rapid.Byte()), func(b []byte) string { return string(b) }),
 			rapid.Map(rapid.IntRange(0, 5000), func(n int) string { return strings.Repeat("é", n) })).Draw(t, "tail")
-		api.FailNext(fake.OpDeleteNodePool, fake.Before,
+		f.api.FailNext(fake.OpDeleteNodePool, fake.Before,
 			&vultr.APIError{StatusCode: http.StatusForbidden, Body: "Cannot close Node Pool until " + tail})
-		if err := p.DeletePool(context.Background(), inst.PoolID); !errors.Is(err, vke.ErrPoolPending) {
-			t.Fatalf("DeletePool = %v, want ErrPoolPending", err)
+		if err := f.p.Delete(f.ctx, "uid-1", inst.ID); err != nil {
+			t.Fatalf("Delete = %v, want nil", err)
 		}
-		got := refusals(t, p)[inst.PoolID]
+		got := refusals(t, f.p)[inst.PoolID]
 		if !strings.HasPrefix(got, "HTTP 403: Cannot close Node Pool until") {
 			t.Fatalf("refusal = %q", got)
 		}

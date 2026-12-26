@@ -42,14 +42,15 @@ func FuzzAPIErrorIs(f *testing.F) {
 	f.Add(422, `{"error":"Invalid NodePool plan"}`)
 	f.Add(403, `{"error":"Cannot close Node Pool until it is active"}`)
 	f.Add(403, `{"error":"VKE request error: Cannot close Node Pool until all nodes are active.","status":403}`)
+	f.Add(403, `{"error":"VKE request error: Cannot close node until it is active.","status":403}`)
 	f.Add(500, ``)
 	f.Fuzz(func(t *testing.T, status int, body string) {
 		err := &APIError{StatusCode: status, Body: body}
 		if err.Is(ErrPlanUnavailable) && status != http.StatusUnprocessableEntity {
 			t.Fatalf("ErrPlanUnavailable matched status %d", status)
 		}
-		if err.Is(ErrPoolNotActive) && status != http.StatusForbidden {
-			t.Fatalf("ErrPoolNotActive matched status %d", status)
+		if err.Is(ErrNotActive) && status != http.StatusForbidden {
+			t.Fatalf("ErrNotActive matched status %d", status)
 		}
 	})
 }

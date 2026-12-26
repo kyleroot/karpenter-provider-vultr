@@ -66,7 +66,7 @@ func main() {
 	if err := instanceTypes.RefreshAvailability(ctx); err != nil {
 		logger.Error(err, "loading plan availability; assuming every plan is in stock")
 	}
-	instances := vke.NewProvider(api, op.Clock, vke.Options{ClusterID: opts.ClusterID, PoolQuota: opts.PoolQuota})
+	instances := vke.NewProvider(api, vke.NewCluster(op.GetAPIReader()), op.Clock, vke.Options{ClusterID: opts.ClusterID, PoolQuota: opts.PoolQuota})
 	unavailable := cache.NewUnavailableOfferings(op.Clock, cache.UnavailableOfferingsTTL)
 
 	undecorated := cloudprovider.New(op.GetClient(), instanceTypes, instances, unavailable, cluster.Region).

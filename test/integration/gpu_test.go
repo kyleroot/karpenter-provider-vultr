@@ -47,7 +47,6 @@ import (
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
-	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instancetype"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
@@ -183,7 +182,7 @@ var _ = Describe("GPU plans", func() {
 			}
 		}
 		for _, p := range api.Pools() {
-			if p.Labels[vke.LabelNodePool] == "e2e-gpu" {
+			if p.Plan == "vcg-a16-6c-60g-16vram" {
 				Expect(poolTaintKeys(p)).To(ContainElement("nvidia.com/gpu"))
 			}
 		}
