@@ -14,7 +14,7 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 
 | Test | Category | Smoke | What it verifies |
 |---|---|---|---|
-| `baseline-scale-up-down` | baseline | yes | A pending pod gets a node with the expected labels; removing the pod removes the node and its VKE node pool |
+| `baseline-scale-up-down` | baseline | yes | A pending pod gets a node with the expected labels; removing the pod removes the node and its place in the VKE node pool |
 | `scheduling-node-selector` | scheduling | | A pod that selects a plan family gets that family, though a cheaper one is allowed |
 | `scheduling-taints-tolerations` | scheduling | | The NodePool's taint is on the node; a tolerating pod runs, another stays pending and launches nothing |
 | `scheduling-instance-size` | scheduling | | A 3-CPU pod gets a 4-vCPU plan |
@@ -23,22 +23,22 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `scheduling-vpc-only` | scheduling | | A `vpcOnly` VultrNodeClass launches a node that joins and has no public address; records the labels VKE gives it |
 | `scheduling-capacity-type-warning` | scheduling | | A NodePool without `capacity-type In [on-demand]` emits a `CapacityTypeNotRestricted` warning |
 | `storage-block-volume` | storage | | A pod with a Vultr block storage volume runs on a Karpenter node |
-| `consolidation-empty-node` | consolidation | | Two pods on two nodes; when one pod goes, its node and node pool go |
+| `consolidation-empty-node` | consolidation | | Two pods on two nodes of one node pool; when one pod goes, its node goes and the other stays |
 | `consolidation-replace-node` | consolidation | | When a workload shrinks, its node is replaced by a cheaper plan |
-| `drift-nodeclass` | drift | | Changing the VultrNodeClass replaces the node, and the new pool has the new setting |
+| `drift-nodeclass` | drift | | Changing the VultrNodeClass replaces the node, and the new node's pool has the new setting |
 | `drift-nodepool-template` | drift | | Changing a NodePool template label replaces the node |
 | `drift-pool-altered` | drift | | Altering a Karpenter-managed VKE node pool out of band triggers `NodePoolAltered` drift and replaces the node |
-| `lifecycle-rapid-delete-pending` | lifecycle | | Deleting a NodePool while its node's pool is still pending eventually deletes both the NodeClaim and the pool |
+| `lifecycle-rapid-delete-pending` | lifecycle | | Deleting a NodePool while its node is still pending eventually deletes both the NodeClaim and the node |
 | `lifecycle-nodeclass-finalizer` | lifecycle | | Deleting a VultrNodeClass waits until its NodeClaims are gone |
 | `lifecycle-node-reboot` | lifecycle | | Rebooting a node's instance does not leave Karpenter's unregistered taint on it; the node keeps its NodeClaim and its pod runs again |
 | `nodeclass-user-data` | nodeclass | | Cloud-init given in `userData` has run on the node: a pod reads a file it wrote |
 | `lifecycle-orphan-pool` | lifecycle | | A node pool with Karpenter's labels and no NodeClaim is deleted by garbage collection |
 | `storage-volume-survives-replacement` | storage | | A block storage volume follows its pod to the replacement node, with its data |
 | `scheduling-tight-fit` | scheduling | | A pod that leaves little room on its plan runs on the first node launched for it |
-| `lifecycle-expiry` | lifecycle | | A node older than `expireAfter` is replaced, and its node pool goes with it |
+| `lifecycle-expiry` | lifecycle | | A node older than `expireAfter` is replaced, and is gone from Vultr too |
 | `gpu-scale-up-down` | gpu | | Only through `hack/e2e/gpu.sh`: a pod that asks for a GPU gets a GPU node and sees the GPU, an ordinary pod does not, and the node goes with the pod |
 
-Eight were added on 2026-12-23, pass the linter and have not yet been run: `scheduling-vke-labels`, `scheduling-vpc-only`, `lifecycle-node-reboot`, `nodeclass-user-data`, `lifecycle-orphan-pool`, `storage-volume-survives-replacement`, `scheduling-tight-fit` and `lifecycle-expiry`.
+Eight were added on 2026-12-23, pass the linter and have not yet been run: `scheduling-vke-labels`, `scheduling-vpc-only`, `lifecycle-node-reboot`, `nodeclass-user-data`, `lifecycle-orphan-pool`, `storage-volume-survives-replacement`, `scheduling-tight-fit` and `lifecycle-expiry`. The suite was adapted to shared node pools on 2026-12-26 and has not yet been run since.
 
 Selectors, for `make e2e E2E_SELECTOR=...`:
 
@@ -81,7 +81,7 @@ E2E_GPU_MAX_COST=1 hack/e2e/gpu.sh
 
 ### What the run did on Vultr's side
 
-The controller counts its requests to the Vultr API, how long node pools take, and how often it has to remove a taint VKE put back (see [Monitoring](../../docs/monitoring.md)). `hack/e2e/metrics.py` saves those metrics and reports what changed over a run:
+The controller counts its requests to the Vultr API, how long launches wait for a node, and how often it has to remove a taint VKE put back (see [Monitoring](../../docs/monitoring.md)). `hack/e2e/metrics.py` saves those metrics and reports what changed over a run:
 
 ```sh
 kubectl -n karpenter port-forward deploy/karpenter 8080:8080 &   # not needed when the controller runs on your machine
@@ -135,6 +135,8 @@ When teardown cannot finish (changed after the run of 2026-12-22, and since trie
 - If `terraform destroy` fails, the kubeconfig is put back, so the cluster can still be reached.
 - A cluster that VKE refuses to delete has its active node pools deleted, so that their nodes stop billing. What remains is an empty cluster and the pool that never became active, which only Vultr support can remove.
 - The script exits with an error and says what is left: each cluster, its node pools with their status and nodes, and Vultr's last answer to deleting them. It then lists the account's other instances, load balancers, volumes and VPCs, which it does not touch.
+
+The network that VKE makes for a cluster, named `VKE-Network-` and the cluster's id, stayed behind after `terraform destroy` on 2026-12-26. `down.sh` removes it once the cluster is gone, and no other. (Tried only against a stand-in for the API.)
 
 In GitHub Actions the `e2e` workflow does the same. It starts only by hand, and needs the `VULTR_API_KEY` repository secret.
 

@@ -15,9 +15,9 @@ Installation can succeed and node launches still fail later if one of these is m
 - **At least one ordinary node pool** that Karpenter does not manage, with room for Karpenter's own pods. The chart keeps the controller off the nodes Karpenter launches. The chart runs two replicas that refuse to share a node, so use two nodes, or set `replicas=1`.
 - **A Vultr API key**, with the cluster's nodes allowed in the key's access control list (Account → API in the Vultr console). Unless an access policy limits its user, a key gives access to the whole account, not one cluster: keep it in a Secret and limit who can read it. Vultr's documentation (read 2026-12-26) describes [policies](https://docs.vultr.com/platform/iam/policies/how-to-create-a-policy) that can name a single cluster; the controller has [not yet been tested](https://github.com/kyleroot/karpenter-provider-vultr/issues/53) with a key limited that way.
 - **Helm 3** and `kubectl`.
-- **Account limits high enough** for the instances Karpenter will create. Each Karpenter node is one instance in its own node pool.
+- **Account limits high enough** for the instances Karpenter will create. Each Karpenter node is one instance.
 
-Leave the VKE autoscaler off for pools Karpenter creates. Karpenter creates them that way, and treats a pool that has been resized or had autoscaling switched on as drifted.
+Leave the VKE autoscaler off for pools Karpenter creates. Karpenter creates them that way, scales them itself, and treats the nodes of a pool that had autoscaling switched on as drifted.
 
 ## Install the chart
 
@@ -49,7 +49,7 @@ Chart values under `vultr`:
 | `clusterID` | ID of the VKE cluster. Required. |
 | `apiKey.existingSecret`, `apiKey.key` | Secret and key holding the Vultr API key. |
 | `apiKey.value` | The key itself; the chart then creates the Secret. Prefer `existingSecret`. |
-| `nodePoolQuota` | The most node pools the cluster may hold, counting your own. Karpenter stops creating pools at this number. Empty means no check. |
+| `nodePoolQuota` | The most node pools the cluster may hold, counting your own. Karpenter stops creating pools at this number, but still adds nodes to the pools it has. Empty means no check. |
 | `allowedPlanTypes` | Plan families to offer, comma-separated. Default: `vc2,vhf,vhp,voc`. For GPU plans see [Resources](resources.md#gpu-plans). |
 | `vmMemoryOverheadPercent` | Share of a plan's memory assumed unavailable to the operating system. Default: `0.05`. |
 

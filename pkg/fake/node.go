@@ -76,8 +76,9 @@ func PoolTaints(pool vultr.NodePool) []corev1.Taint {
 
 // ReapplyPoolTaints does to a Node what VKE does some seconds after the
 // node has joined (13 to 40 seconds, seen live on 2026-12-22): it puts back
-// each of the pool's taints that the node no longer carries. On VKE this
-// happens once, not continuously, so a test calls it once. The node's other
+// each of the pool's taints that the node no longer carries. While a pool
+// grows, VKE does it to every node of the pool, about once a minute until the
+// new node has joined (seen live on 2026-12-26). The node's other
 // taints are left alone here; whether VKE ever removes a taint that is not
 // on the pool has not been observed. It reports whether the node changed.
 func ReapplyPoolTaints(node *corev1.Node, pool vultr.NodePool) bool {

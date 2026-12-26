@@ -6,7 +6,7 @@ metadata:
     all: "true"
     category: lifecycle
 spec:
-  description: "A node older than the NodePool's expireAfter is replaced, and its node pool goes with it."
+  description: "A node older than the NodePool's expireAfter is replaced, and is gone from Vultr too."
   steps:
     - name: create the NodePool
       try:

@@ -6,6 +6,8 @@ A live run spends money and needs the owner's agreement each time. The rules are
 
 **Last run: 2026-12-22**, VKE v1.36.8 in `ewr`, controller run from a workstation. Results are in the tables below and in [the design notes](../../docs/design.md).
 
+**2026-12-26:** a check of what VKE does when a node pool is resized, with calls made by hand on a cluster of VKE v1.36.8 in `ewr`. Neither the provider nor the suite was run. The results are in [the design notes](../../docs/design.md#milestones), and shared node pools were built on them the same day. Every result in the tables below is from before that, when each node had a pool of its own.
+
 Result words used here: **passed** (Chainsaw reported it passed), **ran through** (its steps were seen to succeed, but the run was stopped before Chainsaw reported), **not passed**, **not yet run**.
 
 ## Before the run
@@ -27,15 +29,15 @@ The chart comes first, because it has never been installed on a cluster and ever
 | 1 | `hack/e2e/up.sh`, then the two exports it prints | T04; begins O05 and O26 | Blocks everything. If only the chart fails, go on as in [Without the chart](#without-the-chart) |
 | 2 | Save the metrics (`metrics.py save`), and start the recorder: `hack/e2e/record.py watch <state dir>/run.jsonl &` | | Scenarios delete their nodes, so what the nodes were like can only be read during the run |
 | 3 | `make e2e E2E_SELECTOR=smoke=true` (S01) | S01, and the chart's RBAC for launching and removing a node | One node, about ten minutes. If it fails, find out why before spending on the rest |
-| 4 | `make e2e 2>&1 \| tee <state dir>/suite.log` (S01 to S22) | S01 to S22, O01 to O04, O07, O10, O11, O17, O18, O20, O21 | The whole suite, three scenarios at a time. The log holds the answers that scenarios print |
+| 4 | `make e2e 2>&1 \| tee <state dir>/suite.log` (S01 to S22) | S01 to S22, O01 to O04, O07, O10, O11, O17, O18, O20, O21, O30, O31 | The whole suite, three scenarios at a time. The log holds the answers that scenarios print |
 | 5 | Save the results: the metrics again and their `report`, `record.py report`, and the controller's log (`kubectl -n karpenter logs deploy/karpenter`). Then O19 | O04, O19 | Nothing after this can lose them |
 | 6 | O26 with `examples/default.yaml`, and delete what it made. Then O24, O23 and O25, in that order, with `nodepool.yaml` and `workload.yaml` of `baseline-scale-up-down`; O06 if agreed | | Each needs a node for some minutes, and one node serves the last three. O23 needs a NodePool with a taint, which the example has not |
 | 6a | Only if agreed for this run: S23, with `hack/e2e/gpu.sh` | S23, O15 | One GPU node, half an hour to three quarters. See [run A](#a-one-gpu-node). Before step 7, which may leave a pool stuck |
 | 7 | O09 and O22 together, then O08 | | Half an hour each. O22 and O08 break a node on purpose, and what that does to its pool is not known |
-| 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03 | Always, and also after a failure |
+| 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03, T05, O32 | Always, and also after a failure |
 | 9 | Write the results into this file, the README's status line and the design notes | | |
 
-If time or money runs short, leave out step 7 first, then step 6. O12 to O16 and O27 to O29 are not part of this run; most have [a run of their own](#further-runs).
+If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 and O34 are not part of this run; most have [a run of their own](#further-runs).
 
 **How long:** about an hour to an hour and a half for step 4, half an hour for step 6, an hour for step 7, and half an hour for steps 1, 3 and 8 together. These are estimates from the three and a half to four minutes a node took to register on 2026-12-22; no full run has been timed.
 
@@ -64,18 +66,18 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S05 | `scheduling-ephemeral-storage` | passed (2026-12-22) | |
 | S06 | `scheduling-capacity-type-warning` | ran through (2026-12-22) | Corrected after its first failure: events about cluster-scoped objects are in the `default` namespace. |
 | S07 | `storage-block-volume` | passed (2026-12-22) | |
-| S08 | `consolidation-empty-node` | passed (2026-12-22) | |
+| S08 | `consolidation-empty-node` | passed (2026-12-22) | Changed 2026-12-26, not yet run since: its two nodes are to be in one pool, and only the empty one is to go. |
 | S09 | `consolidation-replace-node` | passed (2026-12-22) | |
 | S10 | `drift-nodeclass` | passed (2026-12-22) | |
 | S11 | `drift-nodepool-template` | not passed (2026-12-22) | Corrected (a template label may not use the provider's domain); the rerun was stopped before it finished. See O01. |
-| S12 | `drift-pool-altered` | ran through (2026-12-22) | Corrected: the pool update call is `PATCH`. Its node was seen replaced. |
+| S12 | `drift-pool-altered` | ran through (2026-12-22) | Corrected: the pool update call is `PATCH`. Its node was seen replaced. Changed 2026-12-26, not yet run since: its nodes have a taint of their own, so that no other scenario shares the pool it alters. |
 | S13 | `lifecycle-rapid-delete-pending` | passed (2026-12-22) | |
 | S14 | `lifecycle-nodeclass-finalizer` | ran through (2026-12-22) | |
 | S15 | `scheduling-vke-labels` | not yet run | New 2026-12-23. Checks the declared values of VKE's own labels on a `vhf` node, and since 2026-12-25 that VKE and not Karpenter set them ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)). |
 | S16 | `scheduling-vpc-only` | not yet run | New 2026-12-23. Whether a `vpcOnly` node joins at all has not been tried, nor whether it can pull an image. The labels are recorded as soon as the node is Ready, before a pod has to run: see O02. |
 | S17 | `lifecycle-node-reboot` | not yet run | New 2026-12-23. Its output says whether VKE put the taints back after a reboot: see O03. |
 | S18 | `nodeclass-user-data` | not yet run | New 2026-12-23. A pod mounts a file that the NodeClass's cloud-init writes, and cannot start without it. Answers O20. |
-| S19 | `lifecycle-orphan-pool` | not yet run | New 2026-12-23. Makes a pool through the Vultr API with the provider's labels and no NodeClaim, on plan `vc2-1c-2gb`. Answers O21. |
+| S19 | `lifecycle-orphan-pool` | not yet run | New 2026-12-23. Makes a pool through the Vultr API with the provider's labels and a key that no NodeClaim has, on plan `vc2-1c-2gb`. Answers O21. |
 | S20 | `storage-volume-survives-replacement` | not yet run | New 2026-12-23. Deletes the NodeClaim under a pod with a volume and reads the volume on the new node. Whether VKE's volumes move between nodes at all has not been observed: see O07. |
 | S21 | `scheduling-tight-fit` | not yet run | New 2026-12-23. A 1600m pod on a NodePool of `vc2` plans; fails if a second node is launched for it. Answers O18. |
 | S22 | `lifecycle-expiry` | not yet run | New 2026-12-23. `expireAfter: 10m`; takes about a quarter of an hour. |
@@ -95,8 +97,8 @@ The suite's nodes are gone when it ends, so these are read from what was saved w
 |---|---|---|---|
 | O01 | While `drift-nodepool-template` replaced its node on 2026-12-22, the NodePool briefly had two new NodeClaims (a `vc2-2c-2gb`, and 45 seconds later a `vc2-1c-2gb`). Why? | `hack/e2e/record.py report`: the NodeClaims of `e2e-drift-pool`, with their plans and times. Then the controller's log for that NodePool. Look for a replacement that was abandoned for a cheaper one. | Seen once, not explained ([#20](https://github.com/kyleroot/karpenter-provider-vultr/issues/20)) |
 | O02 | What does VKE set for `vke.vultr.com/private-only-node` on a `vpcOnly` node, and which Calico DaemonSet runs there? | The output of S16's step "record the labels and DaemonSet pods of a VPC-only node". If the label has a steady value, declare it in `pkg/cloudprovider` and say so in [Resources](../../docs/resources.md). | Not yet observed |
-| O03 | Does VKE put a pool's taints back after a reboot, as it does 13 to 40 seconds after a node first joins? | The output of S17: "unregistered taint seen in the three minutes after the reboot". Compare with `karpenter_vultr_node_unregistered_taints_removed_total` in the metrics report. | Not yet observed |
-| O04 | What did the run cost in API calls, and how long did pools take? | The report from `hack/e2e/metrics.py`: requests by operation and status, retries, 429s, the wait for a pool's node, taints removed. Put the figures in the design notes; they replace the hand timings there. Any 5xx or `error` status is a finding. | Not yet collected ([#35](https://github.com/kyleroot/karpenter-provider-vultr/issues/35)) |
+| O03 | Does VKE put a pool's taints back after a reboot, as it does 13 to 40 seconds after a node first joins? | The output of S17: "unregistered taint seen in the three minutes after the reboot". The taint is `karpenter.ksroot.com/unregistered` since 2026-12-26. Compare with `karpenter_vultr_node_unregistered_taints_removed_total` in the metrics report, which also counts each time VKE puts it back while a pool grows. | Not yet observed |
+| O04 | What did the run cost in API calls, and how long did launches wait for a node? | The report from `hack/e2e/metrics.py`: requests by operation and status, retries, 429s, the wait for a node, taints removed. Put the figures in the design notes; they replace the hand timings there. Any 5xx or `error` status is a finding. | Not yet collected ([#35](https://github.com/kyleroot/karpenter-provider-vultr/issues/35)) |
 | O17 | How far is Karpenter's estimate of a node's allocatable resources from what the node reports? The kubelet's reservations were measured on plans up to 4 GB only (2026-11-30). | `hack/e2e/record.py report` compares the two for every node it saw. An estimate above the real figure is a fault. S09 launches a larger plan. | Measured on small plans only |
 | O18 | Does a pod that only just fits its plan run? On 2026-12-22 one did not, because kube-proxy's share had been left out of the sizing. | S21 is the deliberate case. For the others, `hack/e2e/record.py report`: no NodePool has more NodeClaims than its scenario needs. | Fault fixed 2026-12-22; not yet confirmed on a cluster |
 | O19 | Is anything left that the suite did not make, and is the system pool as it was? | Before teardown: `hack/e2e/pools.py --list` shows no managed pool once the scenarios have cleaned up, and the system pool still has its one node and `auto_scaler=false`. | Clean on 2026-11-30; one stuck pool on 2026-12-22 |
@@ -114,12 +116,17 @@ The suite's nodes are gone when it ends, so these are read from what was saved w
 | O11 | How long do nodes of different plan families take to become Ready? On 2026-11-30: 2m37s (`vhf-1c-2gb`), 3m53s (`vc2-1c-2gb`), 7m16s (`vhp-2c-4gb-amd`), three samples on a cluster minutes old. | `hack/e2e/record.py report` gives each NodeClaim's plan and its time to register and to be Ready; O04 has the wait for the pool's node. S15 adds a `vhf` sample and S02 a `vhp` one. | None | Three samples ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
 | O12 | Does the suite pass on each Kubernetes minor VKE offers? | [Run C](#c-the-other-kubernetes-versions). | About an hour and a quarter for each minor | v1.36 only ([#9](https://github.com/kyleroot/karpenter-provider-vultr/issues/9)) |
 | O20 | Does `userData` run on a node's first boot? No test at any layer shows it; the lower layers only check that it is sent, base64-encoded. | S18. If its pod never starts, look on the node for `/etc/karpenter-e2e-marker` and at `/var/log/cloud-init.log` before the scenario: how VKE treats a pool's user data on its own node image has not been observed. | With S18 | Never checked ([#16](https://github.com/kyleroot/karpenter-provider-vultr/issues/16)) |
-| O21 | Is a managed pool with no NodeClaim collected on a real cluster? | S19. | With S19 | Never checked live; covered by properties |
-| O22 | When a node's instance is destroyed in Vultr behind VKE's back, does VKE give the pool a new node, and does Karpenter retire the NodeClaim? The fake API and an integration spec assume both. | `DELETE /v2/instances/{id}` for a Karpenter node whose pool is `active`; watch `hack/e2e/pools.py --list`, the NodeClaim and the Node for thirty minutes. Tried once on 2026-12-22, on a pool that was stuck pending: the pool stayed, with no node. Not yet tried on an active pool. | One node for half an hour | Not yet observed |
-| O23 | Does VKE ever remove a taint that is not on the pool, or put back a pool taint that was removed by hand? The fake assumes it only adds the pool's taints, once. | On a Karpenter node: `kubectl taint node <n> e2e-extra=1:NoSchedule`, and `kubectl taint node <n> e2e.karpenter.ksroot.com/test-`; look again after five minutes. Put the NodePool taint back afterwards. | None beyond a running scenario | Not yet observed |
-| O24 | If the controller stops between creating a pool and recording it, is exactly one node launched? | Apply a workload and stop the controller as soon as the pool appears in `pools.py --list` (`kubectl -n karpenter scale deploy/karpenter --replicas=0`, or stop it on the workstation); start it again. One pool, one node, one NodeClaim. | One node | Covered by properties and an integration spec; never checked live |
+| O21 | Are managed pools and nodes with no NodeClaim collected on a real cluster? | S19 for a pool. For a node: raise the size of one of Karpenter's pools by one with `PATCH`; the extra node goes after some minutes, and the others stay. | With S19 | Never checked live; covered by properties |
+| O22 | When a node's instance is destroyed in Vultr behind VKE's back, does VKE give the pool a new node, and does Karpenter retire the NodeClaim and leave the pool's other nodes alone? The fake API and an integration spec assume both. | `DELETE /v2/instances/{id}` for a Karpenter node whose pool is `active`; watch `hack/e2e/pools.py --list`, the NodeClaim and the Node for thirty minutes. Tried once on 2026-12-22, on a pool that was stuck pending: the pool stayed, with no node. Not yet tried on an active pool. | One node for half an hour | Not yet observed |
+| O23 | Does VKE ever remove a taint that is not on the pool, or put back a pool taint that was removed by hand? The fake assumes that it only adds the pool's own. | On a Karpenter node: `kubectl taint node <n> e2e-extra=1:NoSchedule`, and `kubectl taint node <n> e2e.karpenter.ksroot.com/test-`; look again after five minutes. Put the NodePool taint back afterwards. | None beyond a running scenario | In part (2026-12-26): while a pool grows, VKE puts its taints back on every node about once a minute. Not yet observed for a pool that does not grow, nor for a taint that is not on the pool |
+| O24 | If the controller stops between asking for a node and recording it, is exactly one node launched? | Apply a workload and stop the controller as soon as the node appears in `pools.py --list` (`kubectl -n karpenter scale deploy/karpenter --replicas=0`, or stop it on the workstation); start it again. One new node, one NodeClaim. | One node | Covered by properties and an integration spec; never checked live |
 | O25 | Does a `LoadBalancer` Service keep working as Karpenter's nodes come and go? | A Service of type `LoadBalancer` over a Deployment on a test NodePool; replace its node (drift) and watch the Vultr load balancer's instances. Delete the Service afterwards: a load balancer bills on its own. | One node and one load balancer for some minutes | Never checked ([#36](https://github.com/kyleroot/karpenter-provider-vultr/issues/36)) |
 | O26 | Do the published instructions work as written: [Installation](../../docs/installation.md) step by step, `examples/default.yaml` (with its CPU limit lowered to 8 for the test), and the `e2e` workflow in GitHub Actions? | With O05. The workflow needs the `VULTR_API_KEY` repository secret and has never been started. | With O05 | Never run |
+| O30 | Do nodes of the same kind share a pool on a real cluster, and is no pool created while one can grow? | `hack/e2e/pools.py --list` a few times during the suite, and the controller's log afterwards: each "created node pool" is of a kind that had no pool, and the others are "grew node pool". S08 needs its two nodes in one pool. | None | Not yet run: covered by properties against the fake API ([#52](https://github.com/kyleroot/karpenter-provider-vultr/issues/52)) |
+| O31 | While a pool grows, do pods on its other nodes stay, and is a new pod held up for more than a moment by the taint that VKE puts back? Does Karpenter launch a node too many because of it? | Hold one node with a running pod, and add a pod every half minute that needs another node of the same plan. No pod is evicted; no more NodeClaims than needed; `karpenter_vultr_node_unregistered_taints_removed_total` rises about once a minute for each node. | Two or three nodes | By hand on 2026-12-26: `NoSchedule` left running pods alone and `NoExecute` evicted them. Not yet with the provider |
+| O32 | When a pool is deleted with its last node, does VKE start another instance, as it did for a pool of two? | After the suite and before `down.sh`: `GET /v2/instances` shows no instance besides the system pool's. Look again five minutes later. | None | Pool of two: yes, on 2026-12-26, and still there after 98 seconds. Pool of one: not yet observed |
+| O33 | Do pools made by a version from before 2026-12-26 go on working, and does an earlier version leave shared pools alone after a rollback? | Install the last image from before the change, launch a node, upgrade, launch another of the same plan, delete both; then the other way round. | Three or four nodes for an hour | Upgrade: covered by unit tests. Rollback: from the code only |
+| O34 | What does a pool list while VKE recycles one of its nodes, and does the replacement survive without being handed out twice? | Recycle one node of a pool of two through the Console or the API, and watch `pools.py --list`, the NodeClaims and the Nodes for thirty minutes. Expected: one node over the size for some minutes, the old NodeClaim retired, and the new node used or collected. | Three nodes for an hour | Not yet observed; the fake follows Vultr's documentation (read 2026-12-26) |
 
 ### Not in the next run without a decision
 
@@ -127,7 +134,7 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 
 | Id | Question | Why it waits |
 |---|---|---|
-| O13 | The largest number of node pools a cluster accepts, and the error when it is passed. Sixty were accepted on 2026-11-30. | [Run D](#d-the-limits): needs well over sixty nodes at once ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
+| O13 | The largest number of node pools a cluster accepts, and of nodes in a pool, and the errors when they are passed. Sixty pools were accepted on 2026-11-30. | [Run D](#d-the-limits): needs well over sixty nodes at once ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
 | O14 | The account's instance limit and its error body. | [Run D](#d-the-limits): has to exhaust the account's limit ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
 | O15 | What VKE sets for `vke.vultr.com/gpu` on a GPU plan, whether `nvidia.com/gpu` appears without installing anything, and whether GPU plans work as VKE workers at all. | [Run A](#a-one-gpu-node), step "record what VKE gives a GPU node" of S23. GPU plans are dearer by the hour, and are off by default ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19), [#16](https://github.com/kyleroot/karpenter-provider-vultr/issues/16)) |
 | O16 | A VKE cluster upgrade with Karpenter's nodes in place. | Needs a plan of its own; could follow the v1.35 cluster of [run C](#c-the-other-kubernetes-versions) ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
@@ -236,13 +243,13 @@ Only after the run above has passed, with nothing else on the account. What Vult
 |---|---|---|
 | Instances in the account | In the Console under Billing, Limits. Not in the API | Pools of `vc2-1c-2gb`, $0.014 an hour, one at a time, until one is refused |
 | Monthly cost of the account's instances | The same page | The same ramp may meet it first. Cheaper, if the Console shows that less is left than a plan costs in a month: ask for that one plan. If it is not refused after all, it costs an hour of the plan |
-| Node pools in a cluster | Not documented; above 60 (2026-11-30) | The same ramp, if the account allows more than that |
-| Nodes in a pool | Not documented | Does not apply: the provider's pools have one node, always |
+| Nodes in a pool | Not documented | The same ramp: all its nodes are of one kind and go into one pool |
+| Node pools in a cluster | Not documented; above 60 (2026-11-30) | Not by this ramp, since the nodes share a pool. It would need a NodePool with a taint of its own for each pool. Not planned: the provider has far fewer pools than nodes since 2026-12-26 |
 | Requests to the API | Not documented as a number | Not to be provoked. The client keeps to its own limit and waits on a 429; unit tests cover it |
 
 **How:** one NodePool that allows only `vc2-1c-2gb`, so that a refusal cannot send Karpenter to dearer plans, with a CPU limit equal to the most nodes the run may have (at most 120); one Deployment whose pods refuse to share a node, scaled up by ten at a time. At the first refusal, save the controller's log, which holds Vultr's answer, and leave it for fifteen minutes. Then remove ten pods.
 
-**Right behaviour:** the NodeClaims that were refused say so; the number of requests stays low; no pool is left without a NodeClaim; nodes already there are untouched; and when there is room again, waiting pods get nodes. From the code: a refusal the provider does not know sets `NodePoolCreationFailed` on the NodeClaim, Karpenter tries again with growing pauses, and after five minutes gives the NodeClaim up and makes another while the pod still waits. A property covers the provider's part, for any answer. Two things may need changing once the answers are known: the NodeClaim does not say what Vultr answered, only the log does; and if a limit is answered with 422 "Invalid NodePool plan", the provider would take the plan for sold out.
+**Right behaviour:** the NodeClaims that were refused say so; the number of requests stays low; no pool and no node is left without a NodeClaim; nodes already there are untouched; and when there is room again, waiting pods get nodes. From the code: if VKE refuses to grow the pool, the provider leaves that pool for ten minutes and tries to create another. A refusal it does not know sets `NodePoolCreationFailed` on the NodeClaim, Karpenter tries again with growing pauses, and after five minutes gives the NodeClaim up and makes another while the pod still waits. A property covers the provider's part, for any answer. Two things may need changing once the answers are known: the NodeClaim does not say what Vultr answered, only the log does; and if a limit is answered with 422 "Invalid NodePool plan", the provider would take the plan for sold out.
 
 **Risks:** while it lasts nothing else can be created on the account; removing needs no room, so teardown is not blocked. A pool can only be deleted once it is active, so with many nodes `down.sh` needs longer: set `E2E_DRAIN_LIMIT=2700`.
 
@@ -258,6 +265,7 @@ Both were changed after the run of 2026-12-22, and `down.sh` again on 2026-12-24
 | T02 | If a NodeClaim does not go, `down.sh` names it and the node pools in the way; if the destroy fails, the kubeconfig is still there. | Not yet run |
 | T03 | `hack/cleanup-account.py --everything` lists nothing afterwards: no cluster, instance, volume, load balancer or VPC. If a cluster cannot be deleted, its active pools are gone, the output names what is left, and `down.sh` exits with an error. | Not yet run |
 | T04 | `hack/e2e/up.sh` waits for the system node pool to be `active` before it uses the cluster. Note how long `terraform apply` took, and how long the pool took after it: the limits (30 and 15 minutes) are not based on a measured bring-up. | Not yet run |
+| T05 | `hack/e2e/down.sh` removes the network that VKE made for the cluster, `VKE-Network-` and the cluster's id, and no other. | Not yet run. The network was seen left behind after `terraform destroy` on 2026-12-26, and removed by hand |
 
 A pool that stays pending is reported after half an hour by a `NodePoolStuckPending` event on its NodeClaim ([#18](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)). If that happens during a run, note the pool, its plan and the times: the half hour is a guess from two pools.
 
@@ -270,7 +278,9 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | Launch the cheapest plan that fits; bigger pods, bigger plans; packing | Properties in `pkg/cloudprovider`; integration "Provisioning" | S01, S04 |
 | NodePool requirements and node selectors on the provider's labels | Integration "Provisioning" | S02 |
 | Taints from the NodePool; startup taints | Unit; integration "Registration on VKE" | S03 |
-| Registration, and VKE putting pool taints back | `pkg/controllers/node`; integration "Registration on VKE" | S01, S17, O03, O23 |
+| Sharing pools: growing one before creating another, batches, restarts | Unit and state machine in `pkg/providers/instance/vke`; integration "Provisioning" | S08, O24, O30, O34 |
+| Pools made by earlier versions | Unit in `pkg/providers/instance/vke` | O33 |
+| Registration, and VKE putting pool taints back | `pkg/controllers/node`; integration "Registration on VKE" | S01, S17, O03, O23, O31 |
 | Labels VKE sets, and DaemonSet sizing | Properties in `pkg/providers/instancetype`; integration "Limits, daemons and storage" | S15, S16, S21, O02, O18; O15; GPU plans S23 |
 | Allocatable estimates and the `kubelet` field | Properties in `pkg/providers/instancetype`, with values measured on 2026-11-30 | O17, O28 |
 | NodeOverlays: prices and added resources, with the gate on and off | Unit and property in `pkg/cloudprovider`; integration "Node overlays"; the gate and the permissions in `make chart-test` | O29 |
@@ -287,10 +297,10 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | Do-not-disrupt pods and disruption budgets (core's) | Integration "Holding disruption back" | None planned |
 | `VultrNodeClass`: validation, readiness, finalizer | `pkg/controllers/nodeclass`, with a fuzz target; integration "Published manifests" | S14 |
 | `VultrNodeClass` fields: `tag`, `vpcOnly`, `userData` | Unit: what is sent to the API | `tag` S10; `vpcOnly` S16; `userData` S18 |
-| Deleting a node; a pool still pending | State machine in `pkg/providers/instance/vke`; integration | S13, and every scenario's cleanup |
+| Deleting a node, one of several in a pool or the last; a pool still pending | State machine in `pkg/providers/instance/vke`; integration | S08, S13, O32, and every scenario's cleanup |
 | A pool that never becomes active | State machine in `pkg/controllers/garbagecollection` | Cannot be produced at will |
 | An active pool that VKE refuses to delete | State machine in `pkg/controllers/garbagecollection`; integration "NodeClaim lifecycle" | Cannot be produced at will |
-| Garbage collection of orphaned pools | State machine | S19 |
+| Garbage collection of orphaned nodes and pools | State machine | S19, O21 |
 | Never touching pools the provider does not own | Properties in `vke` and `garbagecollection` | O09, O19 |
 | A lost create response; a controller restart mid-launch | State machine; integration "NodeClaim lifecycle" and "Controller restart" | O24 |
 | An instance replaced or destroyed behind Karpenter's back | Integration "NodeClaim lifecycle", on an assumption about VKE | O08, O22 |
@@ -304,7 +314,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | The published examples, instructions and guides | Integration "Published manifests" and "Guides" | O26, O27 |
 | Each Kubernetes minor | CI runs the integration suite on each | O12 |
 | A cluster upgrade | None | O16 |
-| Bring-up and teardown scripts, and a node pool that never becomes active or refuses deletion | `hack/tests`, against a fake API and stand-ins for Terraform and `kubectl` | T01 to T04 |
+| Bring-up and teardown scripts, and a node pool that never becomes active or refuses deletion | `hack/tests`, against a fake API and stand-ins for Terraform and `kubectl` | T01 to T05 |
 
 ## Without a cluster
 

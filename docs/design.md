@@ -19,7 +19,7 @@ Decisions so far (2026-11-29):
 Research findings that shape the design:
 
 - Vultr documents no way to join a plain instance to VKE. Workers come only from node pools: one plan per pool, minimum one node, pools created and deleted by API.
-- Mixed node sizes still work, because the provider creates one pool per node Karpenter asks for, each with the plan Karpenter chose. The Scaleway and DigitalOcean providers do exactly this; Linode's has also worked on sharing a pool per plan among nodes, which needs extra logic to decide which node belongs to which claim.
+- Mixed node sizes still work, because each pool has the plan Karpenter chose for its nodes. The Scaleway and DigitalOcean providers create one pool per node; Linode's has also worked on sharing a pool per plan among nodes, which needs extra logic to decide which node belongs to which claim. This provider created one pool per node until 2026-12-26 and has shared pools since (see [Pool strategy](#pool-strategy-shared-pools)).
 - Karpenter core is v1.15.1 (`karpenter.sh/v1`, Go 1.26.10, controller-runtime v0.24). The provider interface is ten methods; the kwok provider in the core repo is the wiring reference.
 - Vultr has no zones, no spot on ordinary plans and no ARM. Prices, including per-region overrides, come from the public `GET /v2/plans`, but govultr's `Plan` struct drops the cost fields, so the provider decodes that response itself.
 - The Vultr cloud controller sets providerID `vultr://<instance-id>`. A VKE node id appears to equal the instance id (two Vultr codebases rely on it; not documented).
@@ -27,26 +27,61 @@ Research findings that shape the design:
 
 ## Design
 
-### Pool strategy: one pool per NodeClaim
+### Pool strategy: shared pools
 
-Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `auto_scaler=false`, plan chosen by Karpenter.
+Decided on 2026-12-26 ([#52](https://github.com/kyleroot/karpenter-provider-vultr/issues/52)): when there is already a node pool of the size a node is to have, scale that pool up; create a pool only when it is needed. Until then each NodeClaim had a pool of its own.
 
-- Ownership is recorded in the pool's `labels` map, all under `karpenter.ksroot.com/` (managed, nodeclaim, nodeclaim-uid, nodepool, pool-strategy, vultrnodeclass-hash), since tag character rules are unknown. A pool without the managed label is never modified or deleted, even if it carries a NodeClaim's uid.
-- This removes node claiming, concurrent-create races and last-node handling. Delete is "delete the pool".
-- A quota preflight (`VKE_NODE_POOL_QUOTA`, off by default until the real cap is known) refuses to create past the per-cluster pool cap and reports a plain retryable error, never a capacity error.
-- The strategy sits behind an `instance.Provider` interface, so a shared-pool or raw-instance backend can be added later. The pool-strategy label lets strategies coexist.
+A pool serves every NodeClaim that needs the same **kind** of node, meaning everything a pool decides about its nodes: plan, `tag`, `userData`, `vpcOnly`, the NodeClass hash and the taints. The pool label `pool-key` holds a hash of these. The Karpenter NodePool is not part of it, so two NodePools can share a pool.
+
+- Pools are created with `min_nodes` 1 and `auto_scaler` false. Their labels are all under `karpenter.ksroot.com/`: `managed`, `pool-strategy`, `pool-key` and `vultrnodeclass-hash`. A pool without the `managed` label is never modified or deleted.
+- `managed` is `shared` on these pools and `true` on those of earlier versions, which are still served and removed as before. The values differ so that an earlier version, after a rollback, leaves shared pools alone: it would find no NodeClaim named on them and delete them.
+- Which node belongs to which NodeClaim is recorded in the cluster only: in the NodeClaim's provider id, and in the Node once it has registered. The provider reads both from the API server, not from a cache, and remembers the nodes it has just handed out.
+- The strategy sits behind an `instance.Provider` interface, so a raw-instance backend can be added later.
+
+#### Selection
+
+Karpenter's scheduler and `cheapestCompatible` choose the plan first; pools have no say in it. Then, for one kind of node at a time (a lock for each `pool-key`):
+
+1. **Gather.** Karpenter launches the NodeClaims it has decided on at the same time. Each waits one second, and the first to go on acts for all that wait for the same kind.
+2. **Look.** List the pools, then the NodeClaims and Nodes, in that order: a node that is taken between the two is then seen as taken.
+3. **Hand out free nodes**, active ones first, to the NodeClaims that have waited longest. A node is free if no NodeClaim has it, it has never registered, and its deletion was never asked for. A node that has been used is not handed on.
+4. **Count what is coming:** nodes that a pool's size promises and that are not listed yet.
+5. **Grow a pool** for those still lacking, by one request for the whole batch. Of several pools that can grow, take the largest, so that small ones empty over time. The request states the size wanted, never a difference, so that repeating it adds nothing.
+6. **Create a pool** only if none can grow, with the whole batch as its quantity. The quota (`VKE_NODE_POOL_QUOTA`, off by default until the real cap is known) is checked here only, and exceeding it is a plain retryable error, never a capacity error.
+
+A pool cannot grow while its autoscaler is on; while a node of it has been pending for 15 minutes; while it has listed fewer nodes than its size for 4 minutes; for 10 minutes after VKE refused to grow it; or when its size has twice in a row not gone down after a deletion. If the reported size only trails a deletion made a moment ago, the provider waits instead of creating a pool.
+
+NodeClaims that arrive while a pool grows begin again at step 2, and find either a free node or a pool to grow further. After a clear refusal (out of stock, quota, any 4xx) the launch is forgotten and the next attempt may choose another plan. After a lost or unclear answer it is remembered, and the next attempt first looks for a node of the first kind.
+
+#### Removing nodes
+
+Under the same lock, after looking again:
+
+1. Never remove a node that another NodeClaim has.
+2. If other nodes stay in the pool, delete this node by its id. VKE lowers the size itself.
+3. If it is the pool's last node, delete the pool. VKE keeps the size of a pool at 1 when its last node is deleted, with no node in it.
+4. If it is not clear whether it is the last, because other nodes are on their way out, wait for up to 2 minutes and look again. The provider therefore never deletes a pool with two nodes: VKE was seen to start a new instance while it did so.
+5. If a pool keeps its size when nodes are deleted, VKE is putting new nodes in their place. Such a pool is deleted as a whole once no NodeClaim uses it.
+
+VKE refuses to delete a node or a pool that is not active yet; core calls Delete again until it is gone.
+
+**Garbage collection** looks once a minute for nodes that no NodeClaim has, and for pools without nodes, and removes them in the same way after 2 minutes. It leaves a free node while a launch may still want it, for at most 30 minutes.
+
+**A pool that lists more nodes than its size** has a node that is about to go: one that VKE is recycling, with its replacement beside it, or one whose deletion was asked for before a restart. Which of them it is cannot be told, so none is handed out or collected while both are listed, nor for 2 minutes after. The nodes added by the provider's own last growth are exempt.
+
+**After a restart** only the memory is lost, not the ownership. What can go wrong then: if a launch is tried again with another plan than before, the first node is left over until garbage collection takes it.
 
 ### Repository layout (about 4k lines excluding tests)
 
 - `cmd/controller/main.go`: wiring, following `kwok/main.go` in core.
 - `pkg/apis/v1alpha1/`: `VultrNodeClass` type, status, labels; generated CRDs.
 - `pkg/operator/options/`: flags and environment.
-- `pkg/vultr/`: narrow `API` interface with its own small HTTP client, custom plans decode, shared rate limiter (API allows about 30 requests/s) and retry. A 429 with a `Retry-After` in seconds waits that long, up to 30 seconds, when it is longer than the backoff. It does not use govultr: the provider needs only seven endpoints, needs HTTP status codes that govultr's delete calls do not return, and must not retry a pool creation that may have taken effect.
-- `pkg/providers/instance/`: the interface, plus `vke/` (pool create/find/delete, ownership, quota, error mapping).
+- `pkg/vultr/`: narrow `API` interface with its own small HTTP client, custom plans decode, shared rate limiter (API allows about 30 requests/s) and retry. A 429 with a `Retry-After` in seconds waits that long, up to 30 seconds, when it is longer than the backoff. It does not use govultr: the provider needs only nine endpoints, needs HTTP status codes that govultr's delete calls do not return, and must not retry a pool creation that may have taken effect.
+- `pkg/providers/instance/`: the interface, plus `vke/` (`launch.go`: which pool a node comes from; `remove.go`: removing nodes and pools; `pool.go`: what kind of node a pool is for and what it has to offer; `cluster.go`: which nodes are taken).
 - `pkg/providers/instancetype/`: catalogue, filtering, capacity and overhead, pricing.
 - `pkg/cache/`: unavailable-offerings cache.
 - `pkg/cloudprovider/`: the ten interface methods and drift.
-- `pkg/controllers/`: NodeClass status, orphan-pool garbage collection, catalogue refresh, and lifting the unregistered taint when VKE puts it back.
+- `pkg/controllers/`: NodeClass status, garbage collection of nodes and pools, catalogue refresh, and lifting the unregistered taint.
 - `pkg/fake/`: stateful fake Vultr API.
 - `charts/`, `examples/`, `docs/`, `test/e2e/`.
 
@@ -59,15 +94,20 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 
 ### CloudProvider behaviour
 
-- **Create:** require a Ready NodeClass; pick the cheapest available offering; look for an existing pool by NodeClaim UID (crash recovery, makes Create idempotent); otherwise preflight and create the pool. If the node id is not in the response, poll briefly, then return a retryable error. Return `vultr://<node-id>` with instance-type, zone, region and capacity-type labels and the NodeClass hash. The hash is also stored on the pool (`vultrnodeclass-hash`), so that a Create retried after the NodeClass changed reports the hash the pool was really made with, and drift then replaces it. Do not wait for Ready; core's registration does that.
-- **Delete:** find the pool by UID, cross-check the providerID, delete the pool, and return not-found only once the pool is really gone.
-- **Get / List:** owned pools that have a node id, one NodeClaim each. If VKE has replaced the node inside a pool, Get reports not-found so core retires the claim.
+- **Create:** require a Ready NodeClass; pick the cheapest available offering; then give the NodeClaim a node of that plan as under [Selection](#selection). If no node is listed within 20 seconds, return a retryable error; the next call goes on where this one stopped. Return `vultr://<node-id>` with instance-type, zone, region and capacity-type labels and the NodeClass hash. The hash is also stored on the pool (`vultrnodeclass-hash`), so that a Create retried after the NodeClass changed reports the hash the pool was really made with, and drift then replaces it. Do not wait for Ready; core's registration does that.
+- **Delete:** find the node by its id and remove it as under [Removing nodes](#removing-nodes). Return not-found only once the node is really gone.
+- **Get / List:** the nodes of owned pools, one NodeClaim each. If VKE has replaced a node inside a pool, Get reports not-found so core retires the claim.
 - **GetInstanceTypes:** cached catalogue minus unavailable offerings.
-- **IsDrifted:** NodeClass hash mismatch, or a pool that no longer has quantity 1, autoscaler off and the plan named by the NodeClaim's instance-type label (all reported as `NodePoolAltered`).
+- **IsDrifted:** NodeClass hash mismatch, or a pool that has its autoscaler on or another plan than the NodeClaim's instance-type label names (both reported as `NodePoolAltered`). A pool's size is not drift: it changes with every launch.
 - **Reboot:** not implemented. VKE's "recycle" replaces the node: by Vultr's documentation (read 2026-12-26) it adds the new node, then drains and removes the old one. The instance itself could be rebooted through Vultr's instance API, which the provider does not use.
 - **Errors:** plan-unavailable maps to an insufficient-capacity error and a roughly 3-minute unavailable-offerings entry; unrecognised 400s are logged, not guessed at.
 - **Zone:** the region id is used as the zone value, as the Linode provider does. The Vultr CSI driver uses its own bare `region` key, so there is no collision.
-- **Taints:** the pool carries the NodeClaim's taints and `karpenter.sh/unregistered`. VKE passes them to the kubelet to register with, and applies them to the node once more some time after it has joined (about 40 seconds, seen live on 2026-12-22; the 2026-11-30 run did not show it). That can be after Karpenter has lifted the unregistered taint, and core does not look again once a node is registered, so the provider's node controller (`pkg/controllers/node`) removes the taint from any registered node of a managed pool. Startup taints are not put on the pool, since VKE would restore them after their owner had removed them: core adds them to the node when it registers it, while the unregistered taint still keeps pods away. Still to check: that a node reboot does not bring pool taints back.
+- **Taints:** the pool carries the NodeClaim's taints and `karpenter.ksroot.com/unregistered:NoSchedule`, which keeps pods off a node until Karpenter has registered it. VKE passes them to the kubelet to register with, and applies them again later: once, 13 to 40 seconds after the node joined (2026-12-22; the 2026-11-30 run did not show it), and, while a pool is growing, to **every** node of the pool about once a minute until the new node has joined (2026-12-26).
+  - Karpenter's own `karpenter.sh/unregistered` has the effect `NoExecute`. Applied again to a node in use, it evicts the node's pods (seen live, 2026-12-26). So the pool carries a taint of the provider's own with `NoSchedule`, which leaves running pods alone.
+  - The provider's node controller (`pkg/controllers/node`) lifts that taint once core has registered the node, and again each time it returns. Between VKE's putting it back and the controller's lifting it, new pods stay off the node for a moment, and Karpenter's scheduler may see the node as tainted. The taint is declared to core as one that passes, so that a node which has it is not taken for unusable.
+  - Core logs and reports with an event, `UnregisteredTaintMissing`, that a node registered without core's taint. This is expected.
+  - Startup taints are not put on the pool, since VKE would restore them after their owner had removed them. Core adds them when it registers the node, while the provider's taint still keeps pods away.
+  - Still to check: whether a node reboot brings pool taints back.
 
 ### Instance catalogue
 
@@ -89,8 +129,9 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - **Fake Vultr API** with injectable latency, delayed node ids, errors and a pool cap.
 - **Unit tests** per package.
 - **Property tests (rapid)**, including a state machine that runs random create, delete, crash-restart and API-failure sequences and checks:
-  - each NodeClaim maps to at most one pool node, and the reverse;
-  - no owned pool survives without a NodeClaim once garbage collection settles;
+  - each NodeClaim maps to at most one node, and the reverse;
+  - no node of an owned pool, and no owned pool, survives without a NodeClaim once garbage collection settles;
+  - no pool is created while one of the same kind can grow, and no node is removed that a NodeClaim has;
   - Create retried after a crash at any point never yields a second node;
   - Delete converges to not-found and never touches a pool Karpenter doesn't own;
   - catalogue: allocatable never exceeds capacity, every offering has zone and capacity type, regional prices are applied.
@@ -124,7 +165,17 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
    - **A pool that never becomes active.** One pool's instance stayed `pending` for 25 minutes (another of the same plan, `vc2-2c-2gb`, was active within a minute). VKE refuses to delete a pending pool, and refuses to delete a cluster while any pool is pending, so nothing could remove it: not deleting the pool, the cluster, the cluster with its linked resources, nor resizing the pool. Deleting the stuck instance left the pool pending with no nodes, and is not worth trying again. The NodeClaim stays behind with its finalizer. It was left for Vultr support to remove. Karpenter cannot recover from this by itself; at most it could report it.
    - **A second wording** of the not-deletable answer: `Cannot close Node Pool until all nodes are active`.
    - **Time to Ready:** nodes registered 3.5 to 4 minutes after the pool was created; VKE put the pool's taints back 13 to 40 seconds after registration.
-9. **Apply these results, finish the live suite, first release.**
+9. **Check of resizing pools (2026-12-26)** on VKE v1.36.8 in `ewr`, with pools of `vc2-1c-2gb` changed by hand through the API, in under an hour and for about $0.15. The provider was not run. It was made to answer whether pools can be shared:
+   - **Growing:** a `PATCH` of `node_quantity` returned 202 in 2 to 4 seconds. The new node was listed at once, `pending`, and active 5 to 10 seconds later. It works with the autoscaler off and past `max_nodes`; the pool stays `active`. The node registered 3.5 to 4 minutes after the request and was Ready about 50 seconds later. The pool's size and its list of nodes never disagreed. A `pending` pool can be grown too.
+   - **Taints** are applied again to every node of a growing pool, about once a minute (see Taints above).
+   - **Deleting one node:** 204 in about 5 seconds. The size went down at once, only that node went, and none came in its place in the ten minutes watched. The Kubernetes Node object went about 55 seconds later. A pending node is refused: 403 `Cannot close node until it is active.`
+   - **Deleting a pool's last node** is accepted. The pool stays `active` with size 1 and no node, and was not refilled in the 6.5 minutes watched.
+   - **Deleting a pool of two nodes** removed the pool from the list at once, but VKE started another instance meanwhile, which was still there 98 seconds after the pool had gone. It went with the cluster. Whether it would have gone by itself is not known, nor whether the same happens with a pool of one node.
+   - **Dates:** `date_created` of a pool, in listings and in the answer to a `PATCH`, was five hours earlier than the pool's creation although marked as UTC; in the answer to the creation it was right. The provider no longer uses it, and times pending pools itself.
+   - **The cluster's own network** (VPC) was still there after `terraform destroy`, and was removed by hand. `hack/e2e/down.sh` does this now.
+   - Creating the cluster took about 17 minutes; its system pool was active after about ten.
+10. **Shared node pools (built 2026-12-26)**, with state-machine properties. Tested against the fake API only; not yet run on a real cluster.
+11. **Finish the live suite, first release.**
 
 The spike cost about $1.50. Open work is tracked in the repository's GitHub issues.
 
@@ -142,4 +193,4 @@ The spike cost about $1.50. Open work is tracked in the repository's GitHub issu
 - `go test ./...` running unit, rapid property and envtest suites; `go test -fuzz` on the plans decoder.
 - CRD generation is reproducible (`make generate` leaves no diff).
 - `helm lint` and `helm template` on both charts.
-- After the spike: on a real VKE cluster, a pending pod produces a pool of the expected plan, the node registers, scale-down deletes the pool, and no owned pools are left behind.
+- After the spike: on a real VKE cluster, a pending pod produces a node of the expected plan, in a new pool or one more node of an existing pool; the node registers; scale-down removes the node, and the pool with its last node; and no owned pools are left behind.

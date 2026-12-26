@@ -11,35 +11,41 @@ In the cluster:
 
 ```sh
 kubectl get nodeclaims.karpenter.sh -o wide
-kubectl get nodes -l karpenter.ksroot.com/managed=true
+kubectl get nodes -l karpenter.ksroot.com/managed
 ```
 
-In Vultr, Karpenter's node pools are the ones labelled `karpenter.ksroot.com/managed: "true"`. Each is named after its NodeClaim:
+In Vultr, Karpenter's node pools are the ones with the label `karpenter.ksroot.com/managed`. Its value is `shared`, or `true` on pools made before 2026-12-26, which held one node each. A shared pool is named after its plan, followed by a part of its key, for example `vc2-2c-4gb-1f0c9a3e`. The same kind of node can have more than one pool.
 
 ```sh
 curl -s -H "Authorization: Bearer $VULTR_API_KEY" \
   "https://api.vultr.com/v2/kubernetes/clusters/$CLUSTER_ID/node-pools?per_page=500" |
-  jq -r '.node_pools[] | select(.labels["karpenter.ksroot.com/managed"] == "true") | [.id, .label, .plan, .status] | @tsv'
+  jq -r '.node_pools[] | select(.labels["karpenter.ksroot.com/managed"] // "" | IN("shared", "true")) | [.id, .label, .plan, .status, .node_quantity] | @tsv'
 ```
+
+Which node belongs to which NodeClaim is recorded in the cluster only. A NodeClaim's `status.providerID` is `vultr://` and the id of the node, which each pool lists under `nodes`.
 
 ## Cleaning up by hand
 
-Normally you never need to: deleting a NodePool or NodeClaim removes its pool, and a pool whose NodeClaim is gone is collected after about two minutes while Karpenter runs.
+Normally you never need to: deleting a NodePool or NodeClaim removes its nodes, a pool goes with its last node, and a node whose NodeClaim is gone is collected after about two minutes while Karpenter runs.
 
-If Karpenter is no longer running, delete what the listing above shows:
+To remove one node and keep the others, delete its NodeClaim. Do not lower a pool's size instead: that does not say which node is to go, and it may be one in use.
+
+If Karpenter is no longer running, delete the pools that the listing above shows, **with all their nodes**:
 
 ```sh
 curl -s -X DELETE -H "Authorization: Bearer $VULTR_API_KEY" \
   "https://api.vultr.com/v2/kubernetes/clusters/$CLUSTER_ID/node-pools/$POOL_ID"
 ```
 
+Afterwards, look at the account's instances too. When a pool of two nodes was deleted on 2026-12-26 (VKE v1.36.8, `ewr`), VKE started another instance meanwhile, which was still there a minute and a half after the pool had gone.
+
 A pool whose status is still `pending` answers 403 "Cannot close Node Pool until it is active" (or "until all nodes are active"). Wait for it to turn `active`, which takes a few minutes, and delete again.
 
-Once, on 2026-12-22, a pool's instance never started and the pool stayed `pending`. Neither the pool nor its cluster could then be deleted through the API (the cluster answers 409 "Cannot close until all node pools are active"), which leaves it to Vultr support to remove. Karpenter cannot remove such a pool either, but it reports it: once a managed pool has been `pending` for half an hour, its NodeClaim gets a `NodePoolStuckPending` warning event, the controller's log names the pool, and the `karpenter_vultr_node_pool_oldest_pending_seconds` metric shows its age (see [Monitoring](monitoring.md)). Leave the pool's instance alone, since deleting it did not help, and ask Vultr support to remove the pool. Whether anything through the API clears such a pool is [not yet known](https://github.com/kyleroot/karpenter-provider-vultr/issues/18).
+Once, on 2026-12-22, a pool's instance never started and the pool stayed `pending`. Neither the pool nor its cluster could then be deleted through the API (the cluster answers 409 "Cannot close until all node pools are active"), which leaves it to Vultr support to remove. Karpenter cannot remove such a pool either, but it reports it: once a managed pool, or a node of one, has been `pending` for half an hour, its NodeClaim gets a `NodePoolStuckPending` warning event, the controller's log names it, and the `karpenter_vultr_node_pool_oldest_pending_seconds` metric shows for how long (see [Monitoring](monitoring.md)). Karpenter adds no nodes to such a pool, and creates another if it needs one. Other nodes of the pool go on working. Leave the instance alone, since deleting it did not help, and ask Vultr support to remove the pool. Whether anything through the API clears such a pool is [not yet known](https://github.com/kyleroot/karpenter-provider-vultr/issues/18).
 
 VKE also refuses to delete a pool whose status is `active` while a node of it is not (seen on 2026-12-22, VKE v1.36.8 in `ewr`: 403 "Cannot close Node Pool until all nodes are active"). Karpenter keeps trying. Once VKE has refused for half an hour, the NodeClaim gets a `NodePoolDeletionRefused` warning event with VKE's last answer, the controller's log names the pool, and the `karpenter_vultr_node_pool_oldest_refused_deletion_seconds` metric shows how long it has lasted. A pool with no NodeClaim is only in the log and the metric. Whether such a refusal can last has not been observed; if it does, ask Vultr support.
 
-Deleting the VKE cluster removes its node pools, instances and VPC. The API refuses to delete a cluster while one of its pools is `pending`. Load balancers and block storage volumes that workloads created are separate Vultr resources and keep billing until deleted.
+Deleting the VKE cluster removes its node pools and instances. The API refuses to delete a cluster while one of its pools is `pending`. The network (VPC) that VKE made for the cluster can stay behind, as it did on 2026-12-26 after a `terraform destroy`; it is named `VKE-Network-` and the cluster's id. Load balancers and block storage volumes that workloads created are separate Vultr resources and keep billing until deleted.
 
 ## Upgrading the cluster's Kubernetes version
 
@@ -56,7 +62,7 @@ VKE replaces every non-bare-metal node during a cluster upgrade: node IPs change
 - Vultr bills instances by the hour. A node that lives ten minutes costs an hour.
 - Set `limits` on every NodePool. They are the only ceiling on what Karpenter launches.
 - Keep `consolidateAfter` at several minutes or more, and consider [disruption budgets](https://karpenter.sh/docs/concepts/disruption/#nodepool-disruption-budgets) to slow replacement further.
-- `vultr.nodePoolQuota` stops Karpenter creating pools beyond a number you choose.
+- `vultr.nodePoolQuota` stops Karpenter creating pools beyond a number you choose. It does not limit the number of nodes, since pools are shared: only a NodePool's `limits` do that.
 
 ## Troubleshooting
 
@@ -76,23 +82,28 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 | Pods stay pending and no NodeClaim appears | The NodePool's `limits` are reached, its VultrNodeClass is not `Ready`, or no plan satisfies the pod's requests and the NodePool's requirements together. `kubectl describe pod` shows Karpenter's reason. |
 | VultrNodeClass is not Ready, reason `ClusterUnreachable` | The API key is wrong, the cluster id is wrong, or the key's access control list does not include the address Karpenter calls from. |
 | VultrNodeClass is not Ready, reason `InvalidSpec` | The message names the field. |
-| A NodeClaim exists but no node joins | Normal for the first minutes. Past ten or so, look at the pool and its instance in the Vultr console. Karpenter gives up on a node that has not registered after 15 minutes and tries again. |
+| A NodeClaim exists but no node joins | Normal for the first minutes. Past ten or so, look at the pool, its nodes and the instance in the Vultr console. Karpenter gives up on a node that has not registered after 15 minutes and tries again. |
 | NodeClaims fail with "insufficient capacity" | Vultr refused the plan, usually because it is out of stock in the region. Karpenter avoids that plan for about three minutes and tries the next cheapest. Allow more instance families if it keeps happening. |
 | Replacement NodeClaims appear and vanish every half minute, with "no available Vultr plan" | The NodePool lacks the `capacity-type In [on-demand]` requirement. See [Resources](resources.md#nodepool). |
 | A pod stays pending though Karpenter launched a node for it | Karpenter's estimate of the node's allocatable resources is too high. Compare `kubectl describe node` with the NodeClass's `kubelet` values, and please open an issue with the plan name. |
 | Nodes with only system pods are replaced, not removed | VKE's own pods (for example `calico-typha`) have no node selector and can land on Karpenter's nodes. Karpenter must then move them before it can remove the node. |
-| "Cannot close Node Pool until it is active" in the debug log | Expected when a node is deleted minutes after it was created. Karpenter retries. |
-| A NodeClaim stays in deletion for a long time, and its pool is `pending` in Vultr | The pool's instance never started. After half an hour the NodeClaim carries a `NodePoolStuckPending` warning (`kubectl get events -A --field-selector reason=NodePoolStuckPending`). See [Cleaning up by hand](#cleaning-up-by-hand). |
-| A NodeClaim stays in deletion for a long time, and its pool is `active` in Vultr | VKE refuses to delete the pool. After half an hour the NodeClaim carries a `NodePoolDeletionRefused` warning with VKE's answer (`kubectl get events -A --field-selector reason=NodePoolDeletionRefused`). See [Cleaning up by hand](#cleaning-up-by-hand). If there is no such event, the node may still be draining. |
+| "Cannot close Node Pool until it is active" or "Cannot close node until it is active" in the log | Expected when a node is deleted minutes after it was created. Karpenter retries. |
+| A NodeClaim stays in deletion for a long time, and its node or pool is `pending` in Vultr | The instance never started. After half an hour the NodeClaim carries a `NodePoolStuckPending` warning (`kubectl get events -A --field-selector reason=NodePoolStuckPending`). See [Cleaning up by hand](#cleaning-up-by-hand). |
+| A NodeClaim stays in deletion for a long time, and its pool is `active` in Vultr | VKE refuses to delete the node or pool. After half an hour the NodeClaim carries a `NodePoolDeletionRefused` warning with VKE's answer (`kubectl get events -A --field-selector reason=NodePoolDeletionRefused`). See [Cleaning up by hand](#cleaning-up-by-hand). If there is no such event, the node may still be draining. |
+| An `UnregisteredTaintMissing` event on each new NodeClaim | Expected. Karpenter looks for its own taint, and this provider uses another. See [Architecture](architecture.md#from-pending-pod-to-node). |
+| Karpenter's nodes briefly carry `karpenter.ksroot.com/unregistered:NoSchedule`, about once a minute | Expected while their pool grows: VKE applies the pool's taints again and Karpenter lifts this one. Running pods stay. If it does not go, the controller is not running. |
+| Karpenter creates a second pool of the same plan | The pools are for different taints or VultrNodeClass settings, or the first cannot grow: a node of it is stuck, VKE refused, or its autoscaler is on. The controller's log says when VKE refuses. |
 
 ## Known limits
 
 - Tested twice on a real cluster (VKE v1.36, 2026-11-30 and 2026-12-22), both times with the controller run from a workstation. The live suite has not yet passed in full, and the Helm chart has not been installed on a real cluster.
+- Sharing node pools (2026-12-26) has been tested only against a fake Vultr API. What VKE does when a pool is resized was checked by hand that day.
+- The provider does not notice if somebody changes the tag, labels or taints of one of its pools by hand.
 - A node pool whose instance never starts cannot be removed by Karpenter or through the API; Karpenter can only report it ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)).
 - No public image or release.
 - One region per cluster, no zones, on-demand only, x86 only.
 - No node auto-repair and no in-place reboot.
 - GPU plans are off by default and not yet tested on VKE. See [Resources](resources.md#gpu-plans).
 - The kubelet cannot be configured; `spec.kubelet` only informs Karpenter's estimates.
-- The largest number of node pools a VKE cluster accepts is not known. Sixty were accepted in testing.
+- The largest number of node pools a VKE cluster accepts is not known. Sixty were accepted in testing. Nor is the largest number of nodes in a pool; if VKE refuses to grow one, the provider creates another.
 - Unless an access policy limits its user, the Vultr API key is account-wide: anyone who can read the Secret can act on the whole account. The controller has not yet been tested with a limited key ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/53)).
