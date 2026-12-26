@@ -13,7 +13,7 @@ Installation can succeed and node launches still fail later if one of these is m
 
 - **A VKE cluster** on a Kubernetes version in the [compatibility table](compatibility.md).
 - **At least one ordinary node pool** that Karpenter does not manage, with room for Karpenter's own pods. The chart keeps the controller off the nodes Karpenter launches. The chart runs two replicas that refuse to share a node, so use two nodes, or set `replicas=1`.
-- **A Vultr API key**, with the cluster's nodes allowed in the key's access control list (Account → API in the Vultr console). Vultr API keys give access to the whole account, not one cluster: keep the key in a Secret and limit who can read it.
+- **A Vultr API key**, with the cluster's nodes allowed in the key's access control list (Account → API in the Vultr console). Unless an access policy limits its user, a key gives access to the whole account, not one cluster: keep it in a Secret and limit who can read it. Vultr's documentation (read 2026-12-26) describes [policies](https://docs.vultr.com/platform/iam/policies/how-to-create-a-policy) that can name a single cluster; the controller has [not yet been tested](https://github.com/kyleroot/karpenter-provider-vultr/issues/53) with a key limited that way.
 - **Helm 3** and `kubectl`.
 - **Account limits high enough** for the instances Karpenter will create. Each Karpenter node is one instance in its own node pool.
 

@@ -95,4 +95,4 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 - GPU plans are off by default and not yet tested on VKE. See [Resources](resources.md#gpu-plans).
 - The kubelet cannot be configured; `spec.kubelet` only informs Karpenter's estimates.
 - The largest number of node pools a VKE cluster accepts is not known. Sixty were accepted in testing.
-- The Vultr API key is account-wide. Anyone who can read the Secret can act on the whole account.
+- Unless an access policy limits its user, the Vultr API key is account-wide: anyone who can read the Secret can act on the whole account. The controller has not yet been tested with a limited key ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/53)).

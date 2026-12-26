@@ -58,7 +58,7 @@ spec:
 |---|---|---|---|
 | `tag` | string, up to 255 characters | Tag put on each node pool. VKE allows one tag per pool. | Replaces nodes (drift) |
 | `userData` | string, up to 64 KiB | Extra cloud-init in plain text, run on first boot. The provider base64-encodes it for the API. | Replaces nodes (drift) |
-| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. | Replaces nodes (drift) |
+| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. The VPC needs a [NAT Gateway](https://docs.vultr.com/how-to-deploy-a-vpc-only-vultr-kubernetes-engine-with-nat-gateway) for the nodes to reach the internet (Vultr's documentation, read 2026-12-26). Not yet tested on VKE. | Replaces nodes (drift) |
 | `kubelet` | object | What the nodes' kubelets reserve. See below. | Affects new scheduling decisions only |
 
 ### spec.kubelet

@@ -64,7 +64,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 - **Get / List:** owned pools that have a node id, one NodeClaim each. If VKE has replaced the node inside a pool, Get reports not-found so core retires the claim.
 - **GetInstanceTypes:** cached catalogue minus unavailable offerings.
 - **IsDrifted:** NodeClass hash mismatch, or a pool that no longer has quantity 1, autoscaler off and the plan named by the NodeClaim's instance-type label (all reported as `NodePoolAltered`).
-- **Reboot:** not implemented (VKE "recycle" destroys and redeploys).
+- **Reboot:** not implemented. VKE's "recycle" replaces the node: by Vultr's documentation (read 2026-12-26) it adds the new node, then drains and removes the old one. The instance itself could be rebooted through Vultr's instance API, which the provider does not use.
 - **Errors:** plan-unavailable maps to an insufficient-capacity error and a roughly 3-minute unavailable-offerings entry; unrecognised 400s are logged, not guessed at.
 - **Zone:** the region id is used as the zone value, as the Linode provider does. The Vultr CSI driver uses its own bare `region` key, so there is no collision.
 - **Taints:** the pool carries the NodeClaim's taints and `karpenter.sh/unregistered`. VKE passes them to the kubelet to register with, and applies them to the node once more some time after it has joined (about 40 seconds, seen live on 2026-12-22; the 2026-11-30 run did not show it). That can be after Karpenter has lifted the unregistered taint, and core does not look again once a node is registered, so the provider's node controller (`pkg/controllers/node`) removes the taint from any registered node of a managed pool. Startup taints are not put on the pool, since VKE would restore them after their owner had removed them: core adds them to the node when it registers it, while the unregistered taint still keeps pods away. Still to check: that a node reboot does not bring pool taints back.
@@ -82,7 +82,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
 
 - Two Helm charts (CRDs, controller), API key from a Secret, two replicas with leader election.
 - The controller runs on a static, non-Karpenter VKE pool, which must exist; documented, with a node selector.
-- Known limitation to document: the Vultr API key is account-wide.
+- Known limitation to document: the Vultr API key is account-wide unless an access policy limits its user. Vultr's documentation (read 2026-12-26) says a policy can name one cluster; not yet tested with the controller ([#53](https://github.com/kyleroot/karpenter-provider-vultr/issues/53)).
 
 ### Testing
 
@@ -113,7 +113,7 @@ Each NodeClaim gets its own pool: `node_quantity=1`, `min_nodes=max_nodes=1`, `a
    - **Time to Ready:** 2m37s (`vhf-1c-2gb`), 3m53s (`vc2-1c-2gb`), 7m16s (`vhp-2c-4gb-amd`); Karpenter-launched nodes registered in about 3 to 4 minutes.
    - **Delete:** synchronous, 4 to 17 seconds, then the pool and instance are gone. No `deleting` status exists; a pool is `pending` or `active`. A `pending` pool cannot be deleted (403).
    - **Labels and taints:** `karpenter.sh/*` keys are accepted, reach the Node (taints through the kubelet's register-with-taints). The 2026-11-30 run saw no taint restored after removal; the 2026-12-22 run did (see Taints above).
-   - **Kubelet:** 110 pods; kube-reserved and system-reserved are each 100m CPU and 100Mi memory on every plan size; no memory eviction threshold. Memory capacity is about 4.5% below the plan's nominal figure. The provider's estimates were too generous on CPU.
+   - **Kubelet:** 110 pods; kube-reserved and system-reserved are each 100m CPU and 100Mi memory on every plan size; no memory eviction threshold (VKE's changelog says that hard eviction thresholds were added in v1.26 and v1.27, in 2023; none was seen on v1.36). Memory capacity is about 4.5% below the plan's nominal figure. The provider's estimates were too generous on CPU.
    - **Errors:** too-small, unknown, out-of-region and out-of-stock plans all return 422 `Invalid NodePool plan`.
    - **Nodes carry no zone label** from VKE, only region; Karpenter adds the zone from the NodeClaim.
    - **End to end**, with the controller run from a workstation against the cluster: pending pods produced a pool of the chosen plan, the node registered and ran them, an empty node was removed, an underused node was replaced by a cheaper plan, and deleting the NodePool removed every pool. Nothing was left on the account after teardown.
