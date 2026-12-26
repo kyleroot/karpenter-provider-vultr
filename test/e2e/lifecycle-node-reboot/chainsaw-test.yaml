@@ -7,7 +7,7 @@ metadata:
     versions: "true"
     category: lifecycle
 spec:
-  description: "Rebooting a node's instance does not leave Karpenter's unregistered taint on it: the node keeps its NodeClaim and its NodePool taint, and its pod runs again."
+  description: "Rebooting a node's instance does not leave the provider's unregistered taint on it: the node keeps its NodeClaim and its NodePool taint, and its pod runs again."
   steps:
     - name: create the NodePool
       try:
@@ -34,13 +34,13 @@ spec:
               seen=no
               for _ in $(seq 1 60); do
                 taints=$(kubectl get node "$node" -o jsonpath='{range .spec.taints[*]}{.key} {end}')
-                case " $taints" in *" karpenter.sh/unregistered "*) seen=yes; echo "$(date -u +%H:%M:%S) unregistered taint present";; esac
+                case " $taints" in *" karpenter.ksroot.com/unregistered "*) seen=yes; echo "$(date -u +%H:%M:%S) unregistered taint present";; esac
                 sleep 3
               done
               echo "unregistered taint seen in the three minutes after the reboot: $seen"
               echo "taints now: $(kubectl get node "$node" -o jsonpath='{range .spec.taints[*]}{.key}={.value}:{.effect} {end}')"
               taints=$(kubectl get node "$node" -o jsonpath='{range .spec.taints[*]}{.key} {end}')
-              case " $taints" in *" karpenter.sh/unregistered "*) echo "the unregistered taint is still on $node" >&2; exit 1;; esac
+              case " $taints" in *" karpenter.ksroot.com/unregistered "*) echo "the unregistered taint is still on $node" >&2; exit 1;; esac
               case " $taints" in *" e2e.karpenter.ksroot.com/test "*) ;; *) echo "the NodePool's taint is gone from $node" >&2; exit 1;; esac
               now=$(kubectl get nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-reboot -o jsonpath='{.items[*].metadata.name}')
               if [ "$now" != "$claim" ]; then

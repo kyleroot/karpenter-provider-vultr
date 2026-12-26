@@ -2,7 +2,11 @@
 """Alter a Karpenter-managed VKE node pool out of band so drift tests can
 verify Karpenter detects NodePoolAltered and replaces it.
 
-Reads VULTR_API_KEY and VKE_CLUSTER_ID from the environment.
+NodePools share VKE's node pools, so the pool is found through the NodeClaims,
+and one that holds a node of another NodePool is not touched.
+
+Reads VULTR_API_KEY and VKE_CLUSTER_ID from the environment, and the
+NodeClaims with kubectl.
 """
 import argparse
 import json
@@ -10,8 +14,8 @@ import os
 import sys
 import urllib.request
 
-MANAGED = "karpenter.ksroot.com/managed"
-NODEPOOL = "karpenter.ksroot.com/nodepool"
+import pools as vke
+
 API = "https://api.vultr.com/v2"
 
 
@@ -29,6 +33,19 @@ def call(method, path, key, payload=None):
         return json.loads(body) if body else {}
 
 
+def pick(all_pools, owners, nodepool):
+    """The one managed pool that holds the NodePool's nodes and no others."""
+    held, _ = vke.nodes_of(all_pools, owners, nodepool)
+    found = {p["id"]: p for p, _ in held}
+    if len(found) != 1:
+        sys.exit(f"expected 1 managed node pool for {nodepool}, found {len(found)}")
+    pool = next(iter(found.values()))
+    others = [n["id"] for n in pool["nodes"] if owners.get(n["id"], ("",))[0] != nodepool]
+    if others:
+        sys.exit(f"node pool {pool['id']} also holds {', '.join(others)}, which {nodepool} does not have; it was not altered")
+    return pool
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nodepool", required=True, help="Karpenter NodePool name")
@@ -39,16 +56,7 @@ def main():
     if not key or not cluster:
         sys.exit("VULTR_API_KEY and VKE_CLUSTER_ID must be set")
 
-    pools = call("GET", f"/kubernetes/clusters/{cluster}/node-pools?per_page=500", key).get("node_pools", [])
-    mine = [
-        p for p in pools
-        if (p.get("labels") or {}).get(MANAGED) == "true"
-        and (p.get("labels") or {}).get(NODEPOOL) == args.nodepool
-    ]
-    if len(mine) != 1:
-        sys.exit(f"expected 1 managed node pool for {args.nodepool}, found {len(mine)}")
-
-    pool = mine[0]
+    pool = pick(vke.pools(cluster, key), vke.claims(), args.nodepool)
     patch = {}
     if args.auto_scaler:
         patch = {"auto_scaler": True, "min_nodes": 1, "max_nodes": 2}

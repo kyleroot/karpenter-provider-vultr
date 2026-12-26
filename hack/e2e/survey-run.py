@@ -136,6 +136,18 @@ def objects(name, plan):
                             "resources": {"requests": {"cpu": "50m", "memory": "32Mi"}}}]}}]}
 
 
+def on_vultr(all_pools, owners):
+    """The survey's NodePools that VKE has a node or a node pool for. A node
+    says itself only which plan it is, and each NodePool of the survey allows
+    one plan: so a node that no NodeClaim has, or a node pool that lists
+    none, is taken for that of the survey's NodePool for its plan."""
+    names = set()
+    for pool in vke.managed(all_pools):
+        for node in pool.get("nodes") or [{}]:
+            names.add(owners.get(node.get("id"), (PREFIX + pool.get("plan", ""),))[0])
+    return {n for n in names if n.startswith(PREFIX)}
+
+
 class World:
     """Everything outside: Vultr, the cluster, the clock."""
 
@@ -159,9 +171,8 @@ class World:
         return plans, set(survey.get(f"/regions/{region}/availability").get("available_plans") or [])
 
     def pools(self):
-        """The names of the survey's NodePools that have a node pool on Vultr's side."""
-        labels = [p.get("labels") or {} for p in vke.pools(self.cluster, self.key)]
-        return {l.get(vke.NODEPOOL, "") for l in labels if l.get(vke.MANAGED) == "true" and l.get(vke.NODEPOOL, "").startswith(PREFIX)}
+        """The names of the survey's NodePools that have a node on Vultr's side."""
+        return on_vultr(vke.pools(self.cluster, self.key), vke.claims())
 
     def nodepools(self):
         """The survey's NodePools and those of its NodeClaims, in the cluster."""

@@ -8,7 +8,7 @@ metadata:
     category: baseline
     smoke: "true"
 spec:
-  description: "A pending pod gets a node; removing the pod removes the node and its VKE node pool."
+  description: "A pending pod gets a node; removing the pod removes the node, on Vultr's side too."
   steps:
     - name: create the NodePool
       try:

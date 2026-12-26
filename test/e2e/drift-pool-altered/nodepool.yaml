@@ -18,8 +18,10 @@ spec:
           values: ["vc2"]
       expireAfter: Never
       taints:
+        # A value of its own, so that no other test's nodes share the VKE
+        # node pool that this test alters.
         - key: e2e.karpenter.ksroot.com/test
-          value: "true"
+          value: drift-altered
           effect: NoSchedule
   # The most this test can ever cost.
   limits:
