@@ -828,6 +828,34 @@ func TestGrowable(t *testing.T) {
 	}
 }
 
+// What Growable remembers for a moment is forgotten when a pool is created or
+// deleted meanwhile.
+func TestGrowableAfterAPoolComesOrGoes(t *testing.T) {
+	f := newFixture()
+	f.p = vke.NewProvider(f.api, f.cluster, f.clock, vke.Options{ClusterID: fake.ClusterID, Gather: time.Second})
+	growable := func() bool {
+		t.Helper()
+		out, err := f.p.Growable(f.ctx, request("new"), []string{plan})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out[plan]
+	}
+	f.clock.waited = func() {
+		if growable() {
+			t.Error("growable before there is a pool")
+		}
+	}
+	f.mustLaunch(t, "a") // no time passes from the look just taken
+	if !growable() {
+		t.Error("a new pool was not seen")
+	}
+	f.finish(t, "a")
+	if growable() {
+		t.Error("a pool that is gone was said to be growable")
+	}
+}
+
 // A launch that is only to grow a pool creates none. It leaves nothing behind
 // that would keep the NodeClaim from being launched with another plan.
 func TestGrowOnly(t *testing.T) {

@@ -397,16 +397,20 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 }
 
 // Growable implements instance.Provider. Launches come together, so what one
-// has seen serves the others for as long as they gather.
+// has seen serves the others for as long as they gather, unless a pool is
+// created or deleted meanwhile.
 func (p *Provider) Growable(ctx context.Context, req instance.CreateRequest, plans []string) (map[string]bool, error) {
 	p.growable.Lock()
 	defer p.growable.Unlock()
-	if p.growable.view == nil || p.clock.Since(p.growable.at) >= p.opts.Gather {
+	p.mu.Lock()
+	changes := p.poolChanges
+	p.mu.Unlock()
+	if p.growable.view == nil || p.growable.changes != changes || p.clock.Since(p.growable.at) >= p.opts.Gather {
 		v, err := p.look(ctx)
 		if err != nil {
 			return nil, err
 		}
-		p.growable.view, p.growable.at = v, p.clock.Now()
+		p.growable.view, p.growable.at, p.growable.changes = v, p.clock.Now(), changes
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -422,6 +426,12 @@ func (p *Provider) Growable(ctx context.Context, req instance.CreateRequest, pla
 		}
 	}
 	return out, nil
+}
+
+func (p *Provider) countPoolChange() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.poolChanges++
 }
 
 func (v *view) replace(pool vultr.NodePool) {
@@ -463,6 +473,7 @@ func (p *Provider) createPool(ctx context.Context, key string, v *view, req inst
 		}
 	}
 	pool, err := p.api.CreateNodePool(ctx, p.opts.ClusterID, poolRequest(req, quantity))
+	p.countPoolChange() // also after an error: it may have been created
 	if vultr.IsPlanUnavailable(err) {
 		return fmt.Errorf("%w: %w", instance.ErrInsufficientCapacity, err)
 	}

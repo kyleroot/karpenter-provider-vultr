@@ -96,11 +96,14 @@ func sameTaints(a, b []corev1.Taint) bool {
 
 // choose picks the plan to launch among the candidates, which are in order of
 // price. That is the first, unless the NodeClass accepts a premium and the
-// node pool of another can be grown. The request says what the node is to be
-// like, and reuse whether the plan was chosen only for its pool.
+// cheapest of those in use has a node pool that can be grown. The request says
+// what the node is to be like, and reuse whether the plan was chosen only for
+// its pool.
 //
-// A premium is paid only if no cheaper candidate is in use. If one is, it is
-// shown at a lowered price too, and consolidation would replace the node.
+// No premium is paid for a plan more expensive than one in use: that one is
+// shown at a lowered price too, and consolidation would replace the node. Nor
+// for the pool of a plan that is not in use: its nodes are on their way out,
+// and it goes with them.
 func (c *CloudProvider) choose(ctx context.Context, nodeClass *v1alpha1.VultrNodeClass, candidates []candidate, taints []corev1.Taint, req instance.CreateRequest) (chosen candidate, reuse bool, err error) {
 	cheapest, percent := candidates[0], premium(nodeClass)
 	if percent == 0 || len(candidates) == 1 {
@@ -110,25 +113,15 @@ func (c *CloudProvider) choose(ctx context.Context, nodeClass *v1alpha1.VultrNod
 	if err != nil {
 		return candidate{}, false, err
 	}
-	var plans []string
-	for _, cand := range candidates {
-		if loweredPrice(cand.price, percent) > cheapest.price {
-			break
-		}
-		plans = append(plans, cand.it.Name)
-		if inUse.Has(cand.it.Name) {
-			break
-		}
-	}
-	if len(plans) == 1 {
+	i := slices.IndexFunc(candidates, func(cand candidate) bool { return inUse.Has(cand.it.Name) })
+	if i <= 0 || loweredPrice(candidates[i].price, percent) > cheapest.price {
 		return cheapest, false, nil
 	}
-	growable, err := c.instances.Growable(ctx, req, plans)
+	growable, err := c.instances.Growable(ctx, req, []string{cheapest.it.Name, candidates[i].it.Name})
 	if err != nil {
 		return candidate{}, false, err
 	}
-	i := slices.IndexFunc(candidates[:len(plans)], func(cand candidate) bool { return growable[cand.it.Name] })
-	if i <= 0 {
+	if growable[cheapest.it.Name] || !growable[candidates[i].it.Name] {
 		return cheapest, false, nil
 	}
 	log.FromContext(ctx).Info("choosing a more expensive plan to reuse its node pool",
