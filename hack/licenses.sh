@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collects the licence and notice files of everything compiled into the
+# Collects the licence, notice and patent files of everything compiled into the
 # controller, for the image to carry: licenses.sh OUTPUT_DIRECTORY
 #
 # For each package, the files are looked for in its directory and in those
@@ -11,14 +11,14 @@ out=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 shopt -s nullglob nocaseglob
 
-# As the Dockerfile builds it.
-list=$(CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go list -deps \
+# As the Dockerfile builds it: for the platform this runs on, without cgo.
+list=$(CGO_ENABLED=0 go list -deps \
   -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}} {{$.Dir}}{{end}}{{end}}' ./cmd/controller | sort -u)
 [ -n "$list" ] || { echo "no modules found" >&2; exit 1; }
 
 while read -r module root dir; do
   while :; do
-    for file in "$dir"/{licen[sc]e,notice,copying}*; do
+    for file in "$dir"/{licen[sc]e,notice,copying,patents}*; do
       # Go files such as license.go are code.
       [[ -f $file && $file != *.go ]] || continue
       to=$out/$module${dir#"$root"}
@@ -39,5 +39,6 @@ done < <(cut -d' ' -f1 <<<"$list" | sort -u)
 
 # Go's runtime and standard library are compiled in too.
 mkdir -p "$out/go"
-install -m 644 "$(go env GOROOT)/LICENSE" "$out/go/"
+goroot=$(go env GOROOT)
+install -m 644 "$goroot/LICENSE" "$goroot"/PATENTS* "$out/go/"
 echo "licences of $(cut -d' ' -f1 <<<"$list" | sort -u | wc -l) modules and of Go are in $out"

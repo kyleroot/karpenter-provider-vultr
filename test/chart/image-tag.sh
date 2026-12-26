@@ -15,6 +15,8 @@ pattern=$(sed -n 's/^ *type=semver,pattern=//p' .github/workflows/image.yml)
 [ "$(grep -c . <<<"$pattern")" -eq 1 ] || fail "expected one semver pattern in image.yml, found: $pattern"
 # {{raw}} is the git tag itself, so a release is tagged "v" and the version.
 [ "$pattern" = '{{raw}}' ] || fail "the semver pattern in image.yml is $pattern, not {{raw}}"
+grep -qxE ' *tags: \["v\*"\]' .github/workflows/image.yml ||
+  fail "image.yml does not run for the git tags \"v*\", and only for those"
 published=v$version
 
 image=$("${helm[@]}" template karpenter charts/karpenter-provider-vultr --show-only templates/deployment.yaml \
