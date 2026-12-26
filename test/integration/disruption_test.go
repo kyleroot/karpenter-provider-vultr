@@ -22,6 +22,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/samber/lo"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -83,24 +84,24 @@ func instanceType(names ...string) karpv1.NodeSelectorRequirementWithMinValues {
 func setUpDisruption() {
 	GinkgoHelper()
 	recorder = coretest.NewEventRecorder()
-	prov = provisioning.NewProvisioner(env.Client, recorder, cloudProvider, cluster, env.Clock,
+	prov = provisioning.NewProvisioner(env.Client, recorder, shown, cluster, env.Clock,
 		deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))
-	clusterCost := cost.NewClusterCost(ctx, cloudProvider, env.Client)
-	ExpectSingletonReconciled(ctx, informer.NewPricingController(env.Client, cloudProvider, clusterCost))
+	clusterCost := cost.NewClusterCost(ctx, shown, env.Client)
+	ExpectSingletonReconciled(ctx, informer.NewPricingController(env.Client, shown, clusterCost))
 	nodeState = informer.NewNodeController(env.Client, cluster)
-	nodeClaimState = informer.NewNodeClaimController(env.Client, cloudProvider, cluster, clusterCost)
+	nodeClaimState = informer.NewNodeClaimController(env.Client, shown, cluster, clusterCost)
 	podState = informer.NewPodController(env.Client, cluster)
 	queue = disruption.NewQueue(env.Client, recorder, cluster, env.Clock, prov)
-	consolidation := disruption.MakeConsolidation(env.Clock, cluster, env.Client, prov, cloudProvider, recorder, queue)
-	disruptionCtrl = disruption.NewController(ctx, env.Clock, env.Client, prov, cloudProvider, recorder, cluster, queue, clusterCost,
+	consolidation := disruption.MakeConsolidation(env.Clock, cluster, env.Client, prov, shown, recorder, queue)
+	disruptionCtrl = disruption.NewController(ctx, env.Clock, env.Client, prov, shown, recorder, cluster, queue, clusterCost,
 		disruption.WithMethods(
-			disruption.NewStaticDrift(cluster, prov, cloudProvider, recorder),
+			disruption.NewStaticDrift(cluster, prov, shown, recorder),
 			disruption.NewDrift(env.Client, cluster, prov, recorder, env.Clock),
 			disruption.NewEmptiness(consolidation, disruption.WithValidator(nopValidator{})),
 			disruption.NewMultiNodeConsolidation(consolidation, disruption.WithValidator(nopValidator{})),
 			disruption.NewSingleNodeConsolidation(consolidation, disruption.WithValidator(nopValidator{})),
 		))
-	nodeClaimDisruption = nodeclaimdisruption.NewController(env.Clock, env.Client, cloudProvider)
+	nodeClaimDisruption = nodeclaimdisruption.NewController(env.Clock, env.Client, shown)
 	env.Clock.SetTime(time.Now())
 	cluster.MarkUnconsolidated()
 
@@ -114,7 +115,7 @@ func setUpDisruption() {
 func launch(p *corev1.Pod) (*karpv1.NodeClaim, *corev1.Node) {
 	GinkgoHelper()
 	ExpectApplied(ctx, env.Client, p)
-	ExpectProvisioned(ctx, env.Client, cluster, cloudProvider, prov, p)
+	ExpectProvisioned(ctx, env.Client, cluster, shown, prov, p)
 	node := ExpectScheduled(ctx, env.Client, p)
 	for _, nc := range ExpectNodeClaims(ctx, env.Client) {
 		if nc.Status.ProviderID == node.Spec.ProviderID {
@@ -149,6 +150,10 @@ func removePod(p *corev1.Pod) {
 // command it queued, or nil if it queued none.
 func disrupt() *disruption.Command {
 	GinkgoHelper()
+	// Core does not look again until something has changed since its last
+	// pass, by a clock that stands still here.
+	env.Clock.Step(time.Second)
+	cluster.MarkUnconsolidated()
 	ExpectSingletonReconciled(ctx, disruptionCtrl)
 	cmds := queue.GetCommands()
 	if len(cmds) == 0 {
@@ -165,7 +170,7 @@ func carryOut(cmd *disruption.Command) {
 	for _, replacement := range cmd.Replacements {
 		nc := &karpv1.NodeClaim{}
 		Expect(env.Client.Get(ctx, client.ObjectKey{Name: replacement.Name}, nc)).To(Succeed())
-		nc, node := ExpectNodeClaimDeployedAndStateUpdated(ctx, env.Client, cluster, cloudProvider, nc)
+		nc, node := ExpectNodeClaimDeployedAndStateUpdated(ctx, env.Client, cluster, shown, nc)
 		ExpectMakeNodeClaimsInitialized(ctx, env.Client, env.Clock, nc)
 		ExpectMakeNodesInitialized(ctx, env.Client, env.Clock, node)
 	}
@@ -254,6 +259,31 @@ var _ = Describe("Consolidation", func() {
 		Expect(ExpectNodeClaims(ctx, env.Client)).To(HaveLen(1))
 	})
 
+	// The larger plan costs exactly twice as much as the smaller.
+	DescribeTable("replaces an underused node when that saves more than the pool reuse premium", func(percent int, replaced bool) {
+		nodeClass.Spec.PoolReusePremiumPercent = lo.ToPtr(int32(percent))
+		ExpectApplied(ctx, env.Client, nodeClass)
+		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{onDemand(), instanceType("vc2-4c-8gb")}
+		ExpectApplied(ctx, env.Client, nodePool)
+		launch(pod("500m", "512Mi", nil))
+		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{onDemand()}
+		ExpectApplied(ctx, env.Client, nodePool)
+		settle()
+
+		cmd := disrupt()
+		if !replaced {
+			Expect(cmd).To(BeNil())
+			return
+		}
+		Expect(cmd).ToNot(BeNil())
+		carryOut(cmd)
+		Expect(poolPlans()).To(Equal([]string{"vc2-2c-4gb"}))
+	},
+		Entry("at 20%", 20, true),
+		Entry("just below the difference", 99, true),
+		Entry("at the difference", 100, false),
+	)
+
 	It("leaves a node alone when no cheaper plan would hold its pods", func() {
 		launch(pod("1", "1Gi", nil))
 		Expect(poolPlans()).To(Equal([]string{"vc2-2c-4gb"}))
@@ -280,6 +310,131 @@ var _ = Describe("Consolidation", func() {
 		_, err := cloudProvider.Create(ctx, replacement)
 		Expect(corecloudprovider.IsInsufficientCapacityError(err)).To(BeTrue(), "Create returned %v", err)
 		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+	})
+})
+
+// vhp-2c-4gb-amd costs exactly 20% more than vc2-2c-4gb.
+var _ = Describe("Pool reuse premium", func() {
+	const cheap, reused = "vc2-2c-4gb", "vhp-2c-4gb-amd"
+
+	accept := func(percent int32) {
+		GinkgoHelper()
+		nodeClass.Spec.PoolReusePremiumPercent = &percent
+		ExpectApplied(ctx, env.Client, nodeClass)
+	}
+	allow := func(requirements ...karpv1.NodeSelectorRequirementWithMinValues) {
+		GinkgoHelper()
+		nodePool.Spec.Template.Spec.Requirements = append(requirements, onDemand())
+		ExpectApplied(ctx, env.Client, nodePool)
+	}
+	sizes := func() map[string]int {
+		out := map[string]int{}
+		for _, p := range api.Pools() {
+			out[p.Plan] += p.NodeQuantity
+		}
+		return out
+	}
+	// fill launches a node for a pod that leaves no room for another.
+	fill := func() *karpv1.NodeClaim {
+		GinkgoHelper()
+		nc, _ := launch(pod("1500m", "1Gi", nil))
+		return nc
+	}
+	consolidate := func() (rounds int) {
+		GinkgoHelper()
+		for ; rounds < 10; rounds++ {
+			settle()
+			cmd := disrupt()
+			if cmd == nil {
+				return rounds
+			}
+			carryOut(cmd)
+			// Core's informers would tell cluster state that the nodes and
+			// their pods are gone. Until then they count against the budget.
+			for _, candidate := range cmd.Candidates {
+				pods := &corev1.PodList{}
+				Expect(env.Client.List(ctx, pods)).To(Succeed())
+				for i := range pods.Items {
+					if pods.Items[i].Spec.NodeName == candidate.Node.Name {
+						removePod(&pods.Items[i])
+					}
+				}
+				ExpectReconcileSucceeded(ctx, nodeState, client.ObjectKeyFromObject(candidate.Node))
+				ExpectReconcileSucceeded(ctx, nodeClaimState, client.ObjectKeyFromObject(candidate.NodeClaim))
+			}
+			// The evicted pods are bound to the replacement by hand.
+			for _, replacement := range cmd.Replacements {
+				nc := &karpv1.NodeClaim{}
+				Expect(env.Client.Get(ctx, client.ObjectKey{Name: replacement.Name}, nc)).To(Succeed())
+				for _, node := range ExpectNodes(ctx, env.Client) {
+					if node.Spec.ProviderID == nc.Status.ProviderID {
+						p := pod("1500m", "1Gi", nil)
+						ExpectApplied(ctx, env.Client, p)
+						ExpectManualBinding(ctx, env.Client, p, node)
+						ExpectReconcileSucceeded(ctx, podState, client.ObjectKeyFromObject(p))
+					}
+				}
+			}
+		}
+		Fail("consolidation does not come to an end")
+		return
+	}
+
+	BeforeEach(func() {
+		setUpDisruption()
+		// A pool of the more expensive plan, from when nothing else was allowed.
+		allow(instanceType(reused))
+		fill()
+		allow()
+		Expect(sizes()).To(Equal(map[string]int{reused: 1}))
+	})
+
+	It("grows the pool of a plan at the limit, and consolidation leaves its nodes alone", func() {
+		accept(20)
+		fill()
+		Expect(sizes()).To(Equal(map[string]int{reused: 2}))
+		settle()
+		Expect(disrupt()).To(BeNil())
+	})
+
+	It("takes the cheapest plan beyond the limit, and consolidates as ever", func() {
+		accept(19)
+		fill()
+		Expect(sizes()).To(Equal(map[string]int{reused: 1, cheap: 1}))
+		consolidate()
+		Expect(sizes()).To(Equal(map[string]int{cheap: 2}))
+	})
+
+	It("consolidates to the cheapest plan without a premium", func() {
+		consolidate()
+		Expect(sizes()).To(Equal(map[string]int{cheap: 1}))
+	})
+
+	It("does not replace nodes because their pool stops growing", func() {
+		accept(20)
+		fill()
+		Expect(api.UpdatePool(api.Pools()[0].ID, func(p *vultr.NodePool) { p.AutoScaler = true })).To(BeTrue())
+		settle()
+		Expect(disrupt()).To(BeNil())
+
+		// The next node takes the cheapest plan, as there is no pool to
+		// reuse. Now that this plan has a pool too, moving there costs no new
+		// pool, and Karpenter does so, once.
+		fill()
+		Expect(sizes()).To(Equal(map[string]int{reused: 2, cheap: 1}))
+		Expect(consolidate()).To(BeNumerically(">", 0))
+		Expect(sizes()).To(Equal(map[string]int{cheap: 3}))
+		settle()
+		Expect(disrupt()).To(BeNil())
+	})
+
+	It("does not count a change of the premium as drift", func() {
+		accept(20)
+		nc := fill()
+		accept(50)
+		ExpectObjectReconciled(ctx, env.Client, nodeClaimDisruption, nc)
+		Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(nc), nc)).To(Succeed())
+		Expect(nc.StatusConditions().Get(karpv1.ConditionTypeDrifted).IsTrue()).To(BeFalse())
 	})
 })
 

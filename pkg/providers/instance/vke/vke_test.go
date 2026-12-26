@@ -796,6 +796,65 @@ func TestWhenVKERefusesToGrowAPool(t *testing.T) {
 	f.wantSizes(t, 2)
 }
 
+func TestGrowable(t *testing.T) {
+	const other = "vc2-4c-8gb"
+	f := newFixture()
+	growable := func() map[string]bool {
+		t.Helper()
+		f.clock.Step(time.Second) // what was seen is remembered for a moment
+		req := request("new")
+		req.Plan = "ignored"
+		out, err := f.p.Growable(f.ctx, req, []string{plan, other})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := growable(); got[plan] || got[other] {
+		t.Errorf("without a pool: %v", got)
+	}
+	f.mustLaunch(t, "a")
+	if got := growable(); !got[plan] || got[other] {
+		t.Errorf("with a pool of %s: %v", plan, got)
+	}
+	f.api.FailNext(fake.OpListNodePools, fake.Before, errInjected)
+	f.clock.Step(time.Second)
+	if _, err := f.p.Growable(f.ctx, request("new"), []string{plan}); !errors.Is(err, errInjected) {
+		t.Errorf("err = %v, want the one from the listing", err)
+	}
+	f.api.UpdatePool(f.api.Pools()[0].ID, func(p *vultr.NodePool) { p.AutoScaler = true })
+	if got := growable(); got[plan] {
+		t.Errorf("with a pool that cannot grow: %v", got)
+	}
+}
+
+// A launch that is only to grow a pool creates none. It leaves nothing behind
+// that would keep the NodeClaim from being launched with another plan.
+func TestGrowOnly(t *testing.T) {
+	f := newFixture()
+	req := request("a")
+	req.GrowOnly = true
+	if _, err := f.launch(req); !errors.Is(err, instance.ErrNoPoolToGrow) {
+		t.Fatalf("launch = %v, want ErrNoPoolToGrow", err)
+	}
+	if n := f.api.Calls(fake.OpCreateNodePool); n != 0 {
+		t.Fatalf("%d pools were asked for", n)
+	}
+	other := request("a")
+	other.Plan = "vc2-4c-8gb"
+	inst, err := f.launch(other)
+	if err != nil || inst.Plan != other.Plan {
+		t.Fatalf("launch with another plan = %+v, %v", inst, err)
+	}
+	f.mustLaunch(t, "b")
+	req = request("c")
+	req.GrowOnly = true
+	if _, err := f.launch(req); err != nil {
+		t.Fatalf("launch with a pool there: %v", err)
+	}
+	f.wantSizes(t, 1, 2)
+}
+
 // The answer to a create may name another pool. That one is not touched, and
 // the new one is found in the listing.
 func TestCreateAnsweredWithAnotherPool(t *testing.T) {

@@ -134,6 +134,13 @@ type Provider struct {
 	// creating is held while a pool is created, so that the quota holds.
 	creating sync.Mutex
 
+	// growable is the last look taken for Growable.
+	growable struct {
+		sync.Mutex
+		view *view
+		at   time.Time
+	}
+
 	// mu guards everything below, and is never held during a request.
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex

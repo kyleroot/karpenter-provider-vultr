@@ -59,7 +59,33 @@ spec:
 | `tag` | string, up to 255 characters | Tag put on each node pool. VKE allows one tag per pool. | Replaces nodes (drift) |
 | `userData` | string, up to 64 KiB | Extra cloud-init in plain text, run on first boot. The provider base64-encodes it for the API. | Replaces nodes (drift) |
 | `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. The VPC needs a [NAT Gateway](https://docs.vultr.com/how-to-deploy-a-vpc-only-vultr-kubernetes-engine-with-nat-gateway) for the nodes to reach the internet (Vultr's documentation, read 2026-12-26). Not yet tested on VKE. | Replaces nodes (drift) |
-| `kubelet` | object | What the nodes' kubelets reserve. See below. | Affects new scheduling decisions only |
+| `poolReusePremiumPercent` | integer, 0 to 100 | How much more than the cheapest plan that fits a node may cost, in percent, if that lets it join an existing node pool. Default: 0. See [below](#specpoolreusepremiumpercent). | Affects new nodes and consolidation; not drift |
+| `kubelet` | object | What the nodes' kubelets reserve. See [below](#speckubelet). | Affects new scheduling decisions only |
+
+### spec.poolReusePremiumPercent
+
+By default Karpenter launches the cheapest plan that fits, even if that takes a new node pool. With this field you accept a somewhat higher price to have fewer pools:
+
+```yaml
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: fewer-pools
+spec:
+  poolReusePremiumPercent: 10
+```
+
+With 10, when the cheapest plan that fits costs $0.030 an hour, a plan of up to $0.033 is chosen instead if it has a node pool that can grow.
+
+- **The limit is exact**, and counts from the cheapest plan in stock that fits. With [NodeOverlays](#nodeoverlay), it counts from the adjusted prices.
+- **A premium is only paid to avoid a new pool.** It is not paid if the cheapest plan has a pool that can grow, or if the more expensive plan would need a new pool as well. Nor is it paid while a node of a cheaper plan that fits is running.
+- **Consolidation follows it.** Karpenter replaces a node by a cheaper one in a new pool only if that saves more than the premium. If the cheaper plan is in use already, any saving counts, as without the field. So nodes you paid a premium for can still move to a cheaper plan that has come into use since.
+- **Karpenter's cost figures read low.** To make consolidation follow the premium, the provider shows Karpenter the plans in use at a price divided by 1 plus the premium. This is in the `karpenter_nodepools_cost_total` metric and in the savings that consolidation reports. Vultr's bill does not change. The controller's log gives the real prices when it pays a premium.
+- **Set the same value for NodePools that take the same pods.** Karpenter compares prices across NodePools. If only one accepts a premium, its plans look cheaper than they are beside those of the others, and a node may be replaced by one that costs up to the premium more.
+
+Changing the field replaces no node by drift. Lowering it can lead consolidation to replace nodes that cost more than the new value allows.
+
+Tested against the fake Vultr API and with Karpenter's own consolidation in the integration suite; not yet tested on a real cluster (2026-12-26).
 
 ### spec.kubelet
 

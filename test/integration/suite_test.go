@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	coreapis "sigs.k8s.io/karpenter/pkg/apis"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
+	corecloudprovider "sigs.k8s.io/karpenter/pkg/cloudprovider"
 	"sigs.k8s.io/karpenter/pkg/controllers/dynamicresources/deviceallocation"
 	"sigs.k8s.io/karpenter/pkg/controllers/provisioning"
 	"sigs.k8s.io/karpenter/pkg/controllers/state"
@@ -72,10 +73,12 @@ var (
 	instanceTypes *instancetype.Provider
 	vkePools      *vke.Provider
 	cloudProvider *cloudprovider.CloudProvider
-	cluster       *state.Cluster
-	prov          *provisioning.Provisioner
-	nodeClass     *v1alpha1.VultrNodeClass
-	nodePool      *karpv1.NodePool
+	// shown is what Karpenter's own controllers are given.
+	shown     corecloudprovider.CloudProvider
+	cluster   *state.Cluster
+	prov      *provisioning.Provisioner
+	nodeClass *v1alpha1.VultrNodeClass
+	nodePool  *karpv1.NodePool
 )
 
 func TestIntegration(t *testing.T) {
@@ -124,8 +127,9 @@ var _ = BeforeEach(func() {
 		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
 	})
 	cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
-	cluster = state.NewCluster(env.Clock, env.Client, cloudProvider)
-	prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), cloudProvider, cluster, env.Clock,
+	shown = cloudprovider.ShowReusePrices(cloudProvider, cloudProvider)
+	cluster = state.NewCluster(env.Clock, env.Client, shown)
+	prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), shown, cluster, env.Clock,
 		deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))
 
 	nodeClass = &v1alpha1.VultrNodeClass{ObjectMeta: metav1.ObjectMeta{Name: "default"}}
@@ -196,11 +200,11 @@ var _ = Describe("Published manifests", func() {
 	})
 
 	It("accepts a NodeClass with every field set", func() {
-		tag, userData, vpcOnly, maxPods := "team-a", "#cloud-config\npackages: [htop]\n", true, int32(60)
+		tag, userData, vpcOnly, maxPods, premium := "team-a", "#cloud-config\npackages: [htop]\n", true, int32(60), int32(100)
 		full := &v1alpha1.VultrNodeClass{
 			ObjectMeta: metav1.ObjectMeta{Name: "full"},
 			Spec: v1alpha1.VultrNodeClassSpec{
-				Tag: &tag, UserData: &userData, VPCOnly: &vpcOnly,
+				Tag: &tag, UserData: &userData, VPCOnly: &vpcOnly, PoolReusePremiumPercent: &premium,
 				Kubelet: &v1alpha1.KubeletConfiguration{
 					MaxPods:        &maxPods,
 					KubeReserved:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")},
@@ -214,6 +218,13 @@ var _ = Describe("Published manifests", func() {
 		Expect(env.Client.Get(ctx, client.ObjectKeyFromObject(full), stored)).To(Succeed())
 		Expect(stored.Spec).To(Equal(full.Spec))
 		Expect(stored.Hash()).To(Equal(full.Hash()))
+	})
+
+	It("refuses a pool reuse premium outside 0 to 100", func() {
+		for _, percent := range []int32{-1, 101} {
+			nc := &v1alpha1.VultrNodeClass{ObjectMeta: metav1.ObjectMeta{Name: "premium"}, Spec: v1alpha1.VultrNodeClassSpec{PoolReusePremiumPercent: &percent}}
+			Expect(env.Client.Create(ctx, nc)).To(MatchError(ContainSubstring("poolReusePremiumPercent")))
+		}
 	})
 })
 

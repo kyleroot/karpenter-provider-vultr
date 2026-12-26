@@ -144,6 +144,11 @@ func (in *VultrNodeClassSpec) DeepCopyInto(out *VultrNodeClassSpec) {
 		*out = new(bool)
 		**out = **in
 	}
+	if in.PoolReusePremiumPercent != nil {
+		in, out := &in.PoolReusePremiumPercent, &out.PoolReusePremiumPercent
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Kubelet != nil {
 		in, out := &in.Kubelet, &out.Kubelet
 		*out = new(KubeletConfiguration)

@@ -174,7 +174,7 @@ func (p *Provider) reconsider(ctx context.Context, l *launch, req instance.Creat
 // holds mu.
 func (p *Provider) fail(l *launch, err error) {
 	var apiErr *vultr.APIError
-	if errors.As(err, &apiErr) && apiErr.StatusCode < 500 || errors.Is(err, instance.ErrInsufficientCapacity) || errors.Is(err, instance.ErrQuotaExceeded) {
+	if errors.As(err, &apiErr) && apiErr.StatusCode < 500 || errors.Is(err, instance.ErrInsufficientCapacity) || errors.Is(err, instance.ErrQuotaExceeded) || errors.Is(err, instance.ErrNoPoolToGrow) {
 		delete(p.launches, l.claim.UID)
 		return
 	}
@@ -388,7 +388,40 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 	if wait {
 		return nil
 	}
+	// Launches that want no new pool can still have a place in one that is
+	// created for others.
+	if !slices.ContainsFunc(waiting, func(w *launch) bool { return !w.req.GrowOnly }) {
+		return fmt.Errorf("plan %s: %w", waiting[0].req.Plan, instance.ErrNoPoolToGrow)
+	}
 	return p.createPool(ctx, key, v, waiting[0].req, lacking)
+}
+
+// Growable implements instance.Provider. Launches come together, so what one
+// has seen serves the others for as long as they gather.
+func (p *Provider) Growable(ctx context.Context, req instance.CreateRequest, plans []string) (map[string]bool, error) {
+	p.growable.Lock()
+	defer p.growable.Unlock()
+	if p.growable.view == nil || p.clock.Since(p.growable.at) >= p.opts.Gather {
+		v, err := p.look(ctx)
+		if err != nil {
+			return nil, err
+		}
+		p.growable.view, p.growable.at = v, p.clock.Now()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := map[string]bool{}
+	for _, plan := range plans {
+		req.Plan = plan
+		for _, pool := range sameKind(poolKey(req), p.growable.view) {
+			if pool.Plan != plan {
+				continue
+			}
+			r := p.room(pool, p.growable.view)
+			out[plan] = out[plan] || r.canGrow || r.wait
+		}
+	}
+	return out, nil
 }
 
 func (v *view) replace(pool vultr.NodePool) {

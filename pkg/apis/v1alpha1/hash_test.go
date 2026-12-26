@@ -53,6 +53,10 @@ func genSpec() *rapid.Generator[v1alpha1.VultrNodeClassSpec] {
 				KubeReserved: corev1.ResourceList{corev1.ResourceCPU: *resource.NewMilliQuantity(rapid.Int64Range(0, 500).Draw(t, "cpu"), resource.DecimalSI)},
 			}
 		}
+		if rapid.Bool().Draw(t, "premium") {
+			percent := rapid.Int32Range(0, 100).Draw(t, "premium percent")
+			spec.PoolReusePremiumPercent = &percent
+		}
 		return spec
 	})
 }
@@ -66,7 +70,7 @@ func deref[T any](p *T) T {
 }
 
 // Property: two NodeClasses hash the same exactly when they launch the same
-// node. Kubelet estimates, and the difference between unset and zero, do not
+// node. Kubelet estimates, the pool reuse premium, and the difference between unset and zero, do not
 // count; tag, user data and vpcOnly do.
 func TestHashTracksLaunchSettings(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {

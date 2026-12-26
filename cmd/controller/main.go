@@ -71,7 +71,7 @@ func main() {
 
 	undecorated := cloudprovider.New(op.GetClient(), instanceTypes, instances, unavailable, cluster.Region).
 		WithOverlays(op.InstanceTypeStore)
-	cloudProvider := overlay.Decorate(undecorated, op.GetClient(), op.InstanceTypeStore)
+	cloudProvider := cloudprovider.ShowReusePrices(overlay.Decorate(undecorated, op.GetClient(), op.InstanceTypeStore), undecorated)
 	repairPolicyMatcher := lo.Must(health.NewRepairPolicyMatcher(ctx, cloudProvider))
 	clusterState := state.NewCluster(op.Clock, op.GetClient(), cloudProvider, state.WithRepairPolicyMatcher(repairPolicyMatcher))
 

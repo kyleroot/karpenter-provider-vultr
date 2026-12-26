@@ -38,6 +38,7 @@ import (
 	. "sigs.k8s.io/karpenter/pkg/test/expectations"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
 )
 
 // The provider is wired up as cmd/controller does it, with the NodeOverlay
@@ -54,7 +55,7 @@ var _ = Describe("Node overlays", func() {
 		}))
 		store := nodeoverlay.NewInstanceTypeStore()
 		cloudProvider.WithOverlays(store)
-		decorated = overlay.Decorate(cloudProvider, env.Client, store)
+		decorated = cloudprovider.ShowReusePrices(overlay.Decorate(cloudProvider, env.Client, store), cloudProvider)
 		cluster = state.NewCluster(env.Clock, env.Client, decorated)
 		prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), decorated, cluster, env.Clock,
 			deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))
