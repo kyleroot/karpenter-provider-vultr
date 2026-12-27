@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/karpenter/pkg/controllers/provisioning"
 	"sigs.k8s.io/karpenter/pkg/controllers/state"
 	"sigs.k8s.io/karpenter/pkg/events"
+	"sigs.k8s.io/karpenter/pkg/state/prediction"
 	"sigs.k8s.io/karpenter/pkg/state/virtualpods"
 	. "sigs.k8s.io/karpenter/pkg/test/expectations"
 
@@ -137,7 +138,7 @@ var _ = Describe("GPU plans", func() {
 		cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
 		cluster = state.NewCluster(env.Clock, env.Client, cloudProvider)
 		prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), cloudProvider, cluster, env.Clock,
-			deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))
+			deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client), prediction.NewStore(env.Client))
 	}
 	withGPUs := func() instancetype.Options {
 		return instancetype.Options{AllowedPlanTypes: instancetype.DefaultAllowedPlanTypes().Insert("vdm")}

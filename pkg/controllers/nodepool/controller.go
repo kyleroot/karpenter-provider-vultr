@@ -37,12 +37,12 @@ const (
 	// warning stays visible while the problem lasts: events expire.
 	RecheckAfter = 30 * time.Minute
 
-	ReasonCapacityTypeNotRestricted = "CapacityTypeNotRestricted"
-	nodeClassKind                   = "VultrNodeClass"
+	ReasonOnDemandNotAllowed = "OnDemandNotAllowed"
+	nodeClassKind            = "VultrNodeClass"
 )
 
 // Controller publishes a warning event on every NodePool that uses a
-// VultrNodeClass and would accept spot capacity.
+// VultrNodeClass and does not accept on-demand capacity.
 type Controller struct {
 	recorder events.Recorder
 }
@@ -60,13 +60,13 @@ func (c *Controller) Reconcile(ctx context.Context, nodePool *karpv1.NodePool) (
 	if !nodePool.DeletionTimestamp.IsZero() || !UsesVultr(nodePool) {
 		return reconcile.Result{}, nil
 	}
-	if AllowsSpot(nodePool) {
+	if !AllowsOnDemand(nodePool) {
 		c.recorder.Publish(events.Event{
 			InvolvedObject: nodePool,
 			Type:           corev1.EventTypeWarning,
-			Reason:         ReasonCapacityTypeNotRestricted,
-			Message: "Vultr has only on-demand capacity, but this NodePool also accepts spot. Karpenter then asks for spot nodes when " +
-				"consolidating, which always fails. Add the requirement karpenter.sh/capacity-type In [on-demand].",
+			Reason:         ReasonOnDemandNotAllowed,
+			Message: "Vultr has only on-demand capacity, which this NodePool does not accept, so it can launch no node. " +
+				"Remove its requirement on karpenter.sh/capacity-type, or make it In [on-demand].",
 			DedupeValues:  []string{string(nodePool.UID)},
 			DedupeTimeout: RecheckAfter / 2,
 		})
@@ -80,14 +80,12 @@ func UsesVultr(nodePool *karpv1.NodePool) bool {
 	return ref != nil && ref.Group == apis.Group && ref.Kind == nodeClassKind
 }
 
-// AllowsSpot reports whether a NodePool's template labels and requirements
-// leave room for spot capacity. Karpenter's consolidation narrows a
-// replacement to spot whenever both spot and on-demand are allowed, and
-// Vultr has no spot, so such a NodePool can never have a node replaced.
-func AllowsSpot(nodePool *karpv1.NodePool) bool {
+// AllowsOnDemand reports whether a NodePool's template labels and requirements
+// leave room for on-demand capacity, the only kind Vultr has.
+func AllowsOnDemand(nodePool *karpv1.NodePool) bool {
 	reqs := scheduling.NewLabelRequirements(nodePool.Spec.Template.Labels)
 	reqs.Add(scheduling.NewNodeSelectorRequirementsWithMinValues(nodePool.Spec.Template.Spec.Requirements...).Values()...)
-	return reqs.Get(karpv1.CapacityTypeLabelKey).Has(karpv1.CapacityTypeSpot)
+	return reqs.Get(karpv1.CapacityTypeLabelKey).Has(karpv1.CapacityTypeOnDemand)
 }
 
 func (c *Controller) Register(_ context.Context, m manager.Manager) error {

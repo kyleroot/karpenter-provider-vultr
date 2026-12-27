@@ -49,6 +49,7 @@ import (
 	"sigs.k8s.io/karpenter/pkg/controllers/state"
 	"sigs.k8s.io/karpenter/pkg/events"
 	coreoptions "sigs.k8s.io/karpenter/pkg/operator/options"
+	"sigs.k8s.io/karpenter/pkg/state/prediction"
 	"sigs.k8s.io/karpenter/pkg/state/virtualpods"
 	coretest "sigs.k8s.io/karpenter/pkg/test"
 	. "sigs.k8s.io/karpenter/pkg/test/expectations"
@@ -130,7 +131,7 @@ var _ = BeforeEach(func() {
 	shown = cloudprovider.ShowReusePrices(cloudProvider, cloudProvider)
 	cluster = state.NewCluster(env.Clock, env.Client, shown)
 	prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), shown, cluster, env.Clock,
-		deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))
+		deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client), prediction.NewStore(env.Client))
 
 	nodeClass = &v1alpha1.VultrNodeClass{ObjectMeta: metav1.ObjectMeta{Name: "default"}}
 	nodeClass.StatusConditions().SetTrue(v1alpha1.ConditionTypeValidationSucceeded)

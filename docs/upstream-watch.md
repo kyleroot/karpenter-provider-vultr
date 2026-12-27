@@ -5,7 +5,7 @@ weight: 11
 
 # Upstream watch
 
-Changes in Karpenter core ([`kubernetes-sigs/karpenter`](https://github.com/kubernetes-sigs/karpenter)) that affect this provider: merged work waiting for the next release, and open pull requests to prepare for. Last reviewed **2026-12-04**, against core **v1.15.2** (released 2026-12-04) and the 203 pull requests open that day. The build against `main` was repeated on **2026-12-23**, after the move to v1.15.3 (released 2026-12-15); the open pull requests were not gone through again that day, only the ones named on this page.
+Changes in Karpenter core ([`kubernetes-sigs/karpenter`](https://github.com/kubernetes-sigs/karpenter)) that affect this provider: what the last upgrade brought, and open pull requests to prepare for. Last reviewed **2026-12-27**, against core **v1.16.0** (released 2026-12-24). Of the open pull requests, only the ones named on this page were looked at again that day; all of them were last gone through on 2026-12-04.
 
 Re-check before each core upgrade, and when one of the pull requests below merges. A quick way to see what the next release will break is to build a scratch copy against core's `main`:
 
@@ -13,30 +13,24 @@ Re-check before each core upgrade, and when one of the pull requests below merge
 go get sigs.k8s.io/karpenter@main && go mod tidy && go build ./... && go vet ./...
 ```
 
-## Already merged on `main` (expected in v1.16)
+## What v1.16 changed here
 
-**On 2026-12-23 the controller no longer builds against `main`** (115 commits past v1.15.3). The cloud-provider interface there has `GetDriftStatus` in place of `IsDrifted`:
-
-| Change | Effect here | Action |
-|---|---|---|
-| `IsDrifted` becomes `GetDriftStatus(ctx, nodeClaim) (DriftStatus{Action, Reason}, error)`, with `DisruptionAction` values `NoOp`, `RebootNode` and `ReplaceNode`. This is the change described under [#3688](https://github.com/kubernetes-sigs/karpenter/pull/3688) below, which GitHub still showed as open that day | `pkg/cloudprovider` does not compile: `CloudProvider` lacks `GetDriftStatus`. The build stops there, so later packages and the tests were not reached | Mechanical: return `{Action: ReplaceNode, Reason: ...}` when drifted and `{Action: NoOp}` otherwise. Never `RebootNode`: VKE's recycle rebuilds the node. Then build again to see what lies behind it |
-
-The earlier findings, from 2026-12-04, still stand:
-
-Building against `main` on 2026-12-04 (91 commits past v1.15.2): **the controller builds unchanged**. One test breaks:
-
-| Change | Effect here | Action |
-|---|---|---|
-| `provisioning.NewProvisioner` takes a `*prediction.Store` as a new last argument | `test/integration/disruption_test.go` no longer compiles | Pass the store when upgrading |
-| [#3457](https://github.com/kubernetes-sigs/karpenter/pull/3457) capacity type classes and `NodeClaimPriceProvider` | Builds unchanged. Without a resolver, `karpenter.sh/capacity-type` still accepts `spot` and `reserved`, which Vultr doesn't offer: a NodePool requiring them would launch nothing | Call `cloudprovider.SetCapacityTypeClassResolver` with on-demand only, before the operator starts, as `kwok/main.go` does |
-| [#3617](https://github.com/kubernetes-sigs/karpenter/pull/3617), [#3522](https://github.com/kubernetes-sigs/karpenter/pull/3522) offering compatibility and DRA device sets (breaking for some providers) | None: our offerings don't use those fields | None |
+| Change | What was done |
+|---|---|
+| [#3782](https://github.com/kubernetes-sigs/karpenter/pull/3782) drift resolved in place: `IsDrifted` becomes `GetDriftStatus`, and `Reboot` takes the reason as well | A drifted node is always answered with `ReplaceNode`, never `RebootNode`: VKE's recycle rebuilds the node. The `InPlaceDrift` gate therefore changes nothing |
+| [#3617](https://github.com/kubernetes-sigs/karpenter/pull/3617) offerings have a field `Compatible`, and core takes one that leaves it unset for one it cannot launch | Set on every offering: nothing in a VultrNodeClass rules a plan out. This page said until 2026-12-27 that the change had no effect here, which was wrong: without the field, the integration suite shows no node being replaced by another |
+| [#3252](https://github.com/kubernetes-sigs/karpenter/pull/3252) consolidation asks for spot only if a plan offers it | A NodePool no longer needs `capacity-type In [on-demand]`. The provider's warning is now about NodePools that do not accept on-demand at all |
+| [#3522](https://github.com/kubernetes-sigs/karpenter/pull/3522) DRA device sets: `InstanceType` has a field `AttributeBindings` | The provider sets none. The copy it makes to lower a price carries the field |
+| [#3457](https://github.com/kubernetes-sigs/karpenter/pull/3457) capacity type classes and `NodeClaimPriceProvider` | Nothing. `SetCapacityTypeClassResolver` adds capacity types and cannot take away `spot` and `reserved`, as this page once supposed. Prices come from the offerings |
+| `provisioning.NewProvisioner` takes a `*prediction.Store`; the drift methods and the disruption queue take a back-off state | Passed in the integration tests |
+| New feature gates `PredictionEnabled`, `NodePoolDriftBackoff`, `InPlaceDrift` and `PodOverheadDoubleCounting`, all off | No chart values; `values.yaml` says why. `PredictionEnabled` must stay off: the controller registers no source of predictions, and core would wait for one before scheduling |
+| Core needs fewer permissions: no `update` on pods, and only `patch` on the status of CapacityBuffers | Followed in the chart |
 
 ## Open pull requests that would break the build
 
 | Pull request | What changes | What we'd do |
 |---|---|---|
-| [#3706](https://github.com/kubernetes-sigs/karpenter/pull/3706) label registry (`feat!`, draft) | The label globals (`WellKnownLabels`, `RestrictedLabelDomains` and the rest) are removed. Every binary calls `labels.Register(...)` first in `main`; label rules in the CRDs are generated by `pkg/labels/crdgen` | Replace the `init()` in `pkg/apis/v1alpha1/labels.go` with a `LabelOptions()` function (our domain plus the four instance labels), call `labels.Register(append(karpv1.LabelOptions(), v1alpha1.LabelOptions()...)...)` first in `cmd/controller/main.go`, set the capacity-type resolver after it, and add CRD generation to `make generate` |
-| [#3688](https://github.com/kubernetes-sigs/karpenter/pull/3688) drift resolved in place (`feat!`) | `IsDrifted` becomes `GetDriftStatus(ctx, nodeClaim) (DriftStatus{Action, Reason}, error)`; `RepairAction` becomes `DisruptionAction` (`NoOp`, `Reboot`, `Replace`) | Mechanical: return `{Action: Replace, Reason: ...}` when drifted and `{Action: NoOp}` otherwise. Never `Reboot`: VKE's recycle rebuilds the node |
+| [#3706](https://github.com/kubernetes-sigs/karpenter/pull/3706) label registry (`feat!`, draft) | The label globals (`WellKnownLabels`, `RestrictedLabelDomains` and the rest) are removed. Every binary calls `labels.Register(...)` first in `main`; label rules in the CRDs are generated by `pkg/labels/crdgen` | Replace the `init()` in `pkg/apis/v1alpha1/labels.go` with a `LabelOptions()` function (our domain plus the four instance labels), call `labels.Register(append(karpv1.LabelOptions(), v1alpha1.LabelOptions()...)...)` first in `cmd/controller/main.go`, and add CRD generation to `make generate` |
 
 ## Open pull requests worth adopting
 
@@ -58,7 +52,7 @@ Building against `main` on 2026-12-04 (91 commits past v1.15.2): **the controlle
 
 | Guide point | Here |
 |---|---|
-| Register capacity types with `SetCapacityTypeClassResolver` | Not available in v1.15.x; do it when upgrading to v1.16 (see above) |
+| Register capacity types with `SetCapacityTypeClassResolver` | Not needed: it is for types beyond `on-demand`, `spot` and `reserved` |
 | `overlay.Decorate`, `health.NewRepairPolicyMatcher`, `state.NewCluster`; decorated and undecorated providers passed to `controllers.NewControllers` | Matches (`cmd/controller/main.go`) |
 | `Create` chooses a plan by the overlaid prices and resources when the `NodeOverlay` gate is on | Matches since 2026-12-26: it applies core's `InstanceTypeStore`, as the decorator does for `GetInstanceTypes` (`pkg/cloudprovider/overlay.go`) |
 | `Delete` safe to repeat, `NodeClaimNotFoundError` once gone | Matches |
@@ -67,7 +61,7 @@ Building against `main` on 2026-12-04 (91 commits past v1.15.2): **the controlle
 | `GetInstanceTypes` includes types with no available offerings | Matches (unavailable offerings are marked, not dropped) |
 | Offerings carry capacity-type and zone requirements | Matches |
 | Every instance type defines each well-known label | Defines all but `kubernetes.io/windows-build` and `karpenter.sh/nodepool`, the same as kwok; scheduling allows undefined well-known labels |
-| Nodes join with the `karpenter.sh/unregistered` taint | Differs since 2026-12-26: the pool has `karpenter.ksroot.com/unregistered:NoSchedule` instead, which the provider's node controller lifts after registration. VKE applies a pool's taints to all its nodes again while the pool grows, and core's taint, which is `NoExecute`, would evict their pods. Core accepts a node without its taint, and reports it with the event `UnregisteredTaintMissing`. Check on each upgrade that it still does, and that `scheduling.KnownEphemeralTaints`, to which the provider adds its taint, is still there |
+| Nodes join with the `karpenter.sh/unregistered` taint | Differs since 2026-12-26: the pool has `karpenter.ksroot.com/unregistered:NoSchedule` instead, which the provider's node controller lifts after registration. VKE applies a pool's taints to all its nodes again while the pool grows, and core's taint, which is `NoExecute`, would evict their pods. Core accepts a node without its taint, and reports it with the event `UnregisteredTaintMissing`. Check on each upgrade that it still does (it does in v1.16.0), and that `scheduling.KnownEphemeralTaints`, to which the provider adds its taint, is still there (it is in v1.16.0) |
 | Something on the node removes startup taints | Left to the user's DaemonSets, as in core |
 | NodeClass reports `Ready`; `GetSupportedNodeClasses` lists it | Matches |
 | `RepairPolicies` has a default policy when node repair is on | Returns none, so the `NodeRepair` feature gate must stay off (documented) |

@@ -21,7 +21,7 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `scheduling-ephemeral-storage` | scheduling | | A storage request that fits runs; one no plan can hold launches nothing |
 | `scheduling-vke-labels` | scheduling | | A pod that selects on the labels VKE sets itself gets a node, and the node carries them with the values the provider declares |
 | `scheduling-vpc-only` | scheduling | | A `vpcOnly` VultrNodeClass launches a node that joins and has no public address; records the labels VKE gives it |
-| `scheduling-capacity-type-warning` | scheduling | | A NodePool without `capacity-type In [on-demand]` emits a `CapacityTypeNotRestricted` warning |
+| `scheduling-capacity-type-warning` | scheduling | | A NodePool that requires `capacity-type In [spot]` emits an `OnDemandNotAllowed` warning |
 | `storage-block-volume` | storage | | A pod with a Vultr block storage volume runs on a Karpenter node |
 | `consolidation-empty-node` | consolidation | | Two pods on two nodes of one node pool; when one pod goes, its node goes and the other stays |
 | `consolidation-replace-node` | consolidation | | When a workload shrinks, its node is replaced by a cheaper plan |

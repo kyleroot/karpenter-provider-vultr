@@ -71,7 +71,7 @@ Work from the cluster outwards.
 ```sh
 kubectl get nodepools,vultrnodeclasses,nodeclaims
 kubectl describe nodeclaim <name>
-kubectl get events -A --field-selector reason=CapacityTypeNotRestricted
+kubectl get events -A --field-selector reason=OnDemandNotAllowed
 kubectl -n karpenter logs deploy/karpenter
 ```
 
@@ -80,11 +80,11 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 | Symptom | Likely cause |
 |---|---|
 | Pods stay pending and no NodeClaim appears | The NodePool's `limits` are reached, its VultrNodeClass is not `Ready`, or no plan satisfies the pod's requests and the NodePool's requirements together. `kubectl describe pod` shows Karpenter's reason. |
+| Pods stay pending, and the NodePool has an `OnDemandNotAllowed` warning | The NodePool accepts only spot or reserved capacity, which Vultr does not have. See [Resources](resources.md#nodepool). |
 | VultrNodeClass is not Ready, reason `ClusterUnreachable` | The API key is wrong, the cluster id is wrong, or the key's access control list does not include the address Karpenter calls from. |
 | VultrNodeClass is not Ready, reason `InvalidSpec` | The message names the field. |
 | A NodeClaim exists but no node joins | Normal for the first minutes. Past ten or so, look at the pool, its nodes and the instance in the Vultr console. Karpenter gives up on a node that has not registered after 15 minutes and tries again. |
 | NodeClaims fail with "insufficient capacity" | Vultr refused the plan, usually because it is out of stock in the region. Karpenter avoids that plan for about three minutes and tries the next cheapest. Allow more instance families if it keeps happening. |
-| Replacement NodeClaims appear and vanish every half minute, with "no available Vultr plan" | The NodePool lacks the `capacity-type In [on-demand]` requirement. See [Resources](resources.md#nodepool). |
 | A pod stays pending though Karpenter launched a node for it | Karpenter's estimate of the node's allocatable resources is too high. Compare `kubectl describe node` with the NodeClass's `kubelet` values, and please open an issue with the plan name. |
 | Nodes with only system pods are replaced, not removed | VKE's own pods (for example `calico-typha`) have no node selector and can land on Karpenter's nodes. Karpenter must then move them before it can remove the node. |
 | "Cannot close Node Pool until it is active" or "Cannot close node until it is active" in the log | Expected when a node is deleted minutes after it was created. Karpenter retries. |

@@ -292,6 +292,13 @@ func available(t rapid.TB, types []*corecloudprovider.InstanceType) map[string]b
 	out := map[string]bool{}
 	for _, it := range types {
 		out[it.Name] = len(it.Offerings.Available()) > 0
+		for _, o := range it.Offerings {
+			// Karpenter takes a plan that is not Compatible for one that the
+			// NodeClass rules out, which is not why a plan is unavailable.
+			if !o.Compatible {
+				t.Errorf("the offering of %s is not marked compatible", it.Name)
+			}
+		}
 	}
 	return out
 }
@@ -451,6 +458,14 @@ func TestDeleteGetAndList(t *testing.T) {
 	}
 }
 
+// replaceOr is the status for a drift reason, or for none.
+func replaceOr(reason corecloudprovider.DriftReason) corecloudprovider.DriftStatus {
+	if reason == "" {
+		return corecloudprovider.NotDrifted
+	}
+	return corecloudprovider.DriftStatus{Action: corecloudprovider.ReplaceNode, Reason: reason}
+}
+
 func TestDrift(t *testing.T) {
 	e := newEnv(t.Fatalf, defaultPlans)
 	claim := e.claim("1", "1Gi")
@@ -462,9 +477,9 @@ func TestDrift(t *testing.T) {
 
 	expect := func(want corecloudprovider.DriftReason, why string) {
 		t.Helper()
-		got, err := e.cp.IsDrifted(e.ctx, claim)
-		if err != nil || got != want {
-			t.Fatalf("%s: IsDrifted = %q, %v; want %q", why, got, err, want)
+		got, err := e.cp.GetDriftStatus(e.ctx, claim)
+		if err != nil || got != replaceOr(want) {
+			t.Fatalf("%s: GetDriftStatus = %+v, %v; want %+v", why, got, err, replaceOr(want))
 		}
 	}
 	expect("", "fresh NodeClaim")
@@ -527,13 +542,13 @@ func TestCreateRetryPreservesOriginalNodeClassHash(t *testing.T) {
 		t.Fatalf("NodeClassHash = %q, want original %q", got.Annotations[v1alpha1.AnnotationNodeClassHash], oldHash)
 	}
 	e.record(claim, got)
-	reason, err := e.cp.IsDrifted(e.ctx, claim)
-	if err != nil || reason != cloudprovider.NodeClassDrift {
-		t.Fatalf("IsDrifted = %q, %v; want %q", reason, err, cloudprovider.NodeClassDrift)
+	status, err := e.cp.GetDriftStatus(e.ctx, claim)
+	if err != nil || status != replaceOr(cloudprovider.NodeClassDrift) {
+		t.Fatalf("GetDriftStatus = %+v, %v; want %q", status, err, cloudprovider.NodeClassDrift)
 	}
 }
 
-// Property: IsDrifted reports NodePoolAlteredDrift iff a pool's plan differs
+// Property: GetDriftStatus reports NodePoolAlteredDrift iff a pool's plan differs
 // from the NodeClaim's instance-type label (given matching hash and shape).
 func TestDriftOnAlteredPlanProperty(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
@@ -550,16 +565,16 @@ func TestDriftOnAlteredPlanProperty(t *testing.T) {
 		poolID := e.api.Pools()[0].ID
 		e.api.UpdatePool(poolID, func(p *vultr.NodePool) { p.Plan = actualPlan })
 
-		got, err := e.cp.IsDrifted(e.ctx, claim)
+		got, err := e.cp.GetDriftStatus(e.ctx, claim)
 		if err != nil {
-			t.Fatalf("IsDrifted: %v", err)
+			t.Fatalf("GetDriftStatus: %v", err)
 		}
 		var want corecloudprovider.DriftReason
 		if actualPlan != origPlan {
 			want = cloudprovider.NodePoolAlteredDrift
 		}
-		if got != want {
-			t.Fatalf("origPlan=%q actualPlan=%q: IsDrifted=%q, want %q", origPlan, actualPlan, got, want)
+		if err := got.Validate(); err != nil || got != replaceOr(want) {
+			t.Fatalf("origPlan=%q actualPlan=%q: GetDriftStatus=%+v (valid: %v), want %+v", origPlan, actualPlan, got, err, replaceOr(want))
 		}
 	})
 }
@@ -580,7 +595,7 @@ func TestGetInstanceTypesWithoutNodeClass(t *testing.T) {
 
 func TestStaticAnswers(t *testing.T) {
 	e := newEnv(t.Fatalf, defaultPlans)
-	if err := e.cp.Reboot(e.ctx, &karpv1.NodeClaim{}, "op"); !corecloudprovider.IsNodeRebootNotImplementedError(err) {
+	if err := e.cp.Reboot(e.ctx, &karpv1.NodeClaim{}, "op", karpv1.DisruptionReasonDrifted); !corecloudprovider.IsNodeRebootNotImplementedError(err) {
 		t.Errorf("Reboot = %v, want NodeRebootNotImplementedError", err)
 	}
 	classes := e.cp.GetSupportedNodeClasses()

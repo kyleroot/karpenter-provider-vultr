@@ -143,7 +143,7 @@ spec:
     consolidateAfter: 10m
 ```
 
-- **`capacity-type In [on-demand]` is required.** Karpenter's consolidation narrows a replacement node to spot whenever the NodePool allows both spot and on-demand, and a NodePool with no capacity-type requirement allows both. Vultr has no spot, so every replacement would fail. The provider puts a `CapacityTypeNotRestricted` warning event on a NodePool that allows spot.
+- **Capacity type.** Vultr has on-demand capacity only. A NodePool may say so with `karpenter.sh/capacity-type In [on-demand]`, as the example does, or leave the requirement out. One that does not accept on-demand, such as `In [spot]`, can launch no node, and the provider puts an `OnDemandNotAllowed` warning event on it. Before Karpenter 1.16 the requirement was needed: without it, no node was ever replaced by a cheaper one.
 - **Set `limits`.** They are the cap on what Karpenter can spend.
 - **Keep `consolidateAfter` generous.** Vultr bills by the hour, and a node takes minutes to join.
 - **Taints** in the template are put on the node pool, and so are on the node from the moment it registers. NodePools with different taints therefore do not share node pools. **Startup taints** are added by Karpenter when it registers the node, before any pod can be scheduled there. They are kept off the node pool because VKE applies a pool's taints to its node again after it has joined, which would bring a startup taint back after it had been removed.

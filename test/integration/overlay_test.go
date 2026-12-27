@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/karpenter/pkg/controllers/state"
 	"sigs.k8s.io/karpenter/pkg/events"
 	coreoptions "sigs.k8s.io/karpenter/pkg/operator/options"
+	"sigs.k8s.io/karpenter/pkg/state/prediction"
 	"sigs.k8s.io/karpenter/pkg/state/virtualpods"
 	coretest "sigs.k8s.io/karpenter/pkg/test"
 	. "sigs.k8s.io/karpenter/pkg/test/expectations"
@@ -58,7 +59,7 @@ var _ = Describe("Node overlays", func() {
 		decorated = cloudprovider.ShowReusePrices(overlay.Decorate(cloudProvider, env.Client, store), cloudProvider)
 		cluster = state.NewCluster(env.Clock, env.Client, decorated)
 		prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), decorated, cluster, env.Clock,
-			deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))
+			deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client), prediction.NewStore(env.Client))
 		overlays = nodeoverlay.NewController(env.Clock, env.Client, cloudProvider, store, cluster)
 	})
 

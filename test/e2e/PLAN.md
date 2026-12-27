@@ -64,7 +64,7 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S03 | `scheduling-taints-tolerations` | passed (2026-12-22) | |
 | S04 | `scheduling-instance-size` | passed (2026-12-22) | |
 | S05 | `scheduling-ephemeral-storage` | passed (2026-12-22) | |
-| S06 | `scheduling-capacity-type-warning` | ran through (2026-12-22) | Corrected after its first failure: events about cluster-scoped objects are in the `default` namespace. |
+| S06 | `scheduling-capacity-type-warning` | ran through (2026-12-22) | Corrected after its first failure: events about cluster-scoped objects are in the `default` namespace. Changed 2026-12-27, not yet run since: the warning is now about NodePools that do not accept on-demand. |
 | S07 | `storage-block-volume` | passed (2026-12-22) | |
 | S08 | `consolidation-empty-node` | passed (2026-12-22) | Changed 2026-12-26, not yet run since: its two nodes are to be in one pool, and only the empty one is to go. |
 | S09 | `consolidation-replace-node` | passed (2026-12-22) | |
@@ -222,7 +222,7 @@ It is a run of its own, not part of [#20](https://github.com/kyleroot/karpenter-
 
 ### C: the other Kubernetes versions
 
-VKE offered v1.35.12, v1.36.8 and v1.37.4 on 2026-12-25: the minors the integration suite runs on, and all within the 1.31 to 1.37 that Karpenter 1.15 supports. The full suite stays on v1.36. For each of the other two:
+VKE offered v1.35.12, v1.36.8 and v1.37.4 on 2026-12-25: the minors the integration suite runs on, and all within the 1.32 to 1.37 that Karpenter 1.16 supports. The full suite stays on v1.36. For each of the other two:
 
 ```sh
 E2E_KUBERNETES=v1.35 hack/e2e/up.sh

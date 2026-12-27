@@ -177,6 +177,11 @@ settings:
     # Karpenter's other gates have no value here. ReservedCapacity: Vultr has no capacity reservations, so it changes
     # nothing. TerminateFirstRepair: it needs nodeRepair, for which this provider has no repair policies.
     # TerminateFirstDrift: it removes a node before its replacement is ready, not yet tried with this provider.
+    # NodePoolDriftBackoff: it waits longer after each drift replacement that fails, not yet tried either.
+    # InPlaceDrift: it reboots a drifted node where the provider can resolve the drift so, which this one never can.
+    # PredictionEnabled: it needs a source of predictions, which this controller lacks; with it on, no pod would be scheduled.
+    # PodOverheadDoubleCounting: a temporary workaround in Karpenter for a fault of Kubernetes 1.36 and 1.37 with
+    # RuntimeClass pod overhead, not yet tried on VKE.
 
 # -- Settings for Vultr Kubernetes Engine.
 vultr:

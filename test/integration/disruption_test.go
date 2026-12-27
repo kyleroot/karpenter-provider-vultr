@@ -40,7 +40,9 @@ import (
 	"sigs.k8s.io/karpenter/pkg/controllers/provisioning"
 	"sigs.k8s.io/karpenter/pkg/controllers/state/informer"
 	"sigs.k8s.io/karpenter/pkg/state/cost"
+	"sigs.k8s.io/karpenter/pkg/state/nodepoolbackoff"
 	"sigs.k8s.io/karpenter/pkg/state/nodepoolhealth"
+	"sigs.k8s.io/karpenter/pkg/state/prediction"
 	"sigs.k8s.io/karpenter/pkg/state/virtualpods"
 	coretest "sigs.k8s.io/karpenter/pkg/test"
 	. "sigs.k8s.io/karpenter/pkg/test/expectations"
@@ -85,18 +87,19 @@ func setUpDisruption() {
 	GinkgoHelper()
 	recorder = coretest.NewEventRecorder()
 	prov = provisioning.NewProvisioner(env.Client, recorder, shown, cluster, env.Clock,
-		deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client))
+		deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client), prediction.NewStore(env.Client))
 	clusterCost := cost.NewClusterCost(ctx, shown, env.Client)
 	ExpectSingletonReconciled(ctx, informer.NewPricingController(env.Client, shown, clusterCost))
 	nodeState = informer.NewNodeController(env.Client, cluster)
 	nodeClaimState = informer.NewNodeClaimController(env.Client, shown, cluster, clusterCost)
 	podState = informer.NewPodController(env.Client, cluster)
-	queue = disruption.NewQueue(env.Client, recorder, cluster, env.Clock, prov)
+	driftBackoff := nodepoolbackoff.NewState(env.Clock)
+	queue = disruption.NewQueue(env.Client, recorder, cluster, env.Clock, prov, driftBackoff)
 	consolidation := disruption.MakeConsolidation(env.Clock, cluster, env.Client, prov, shown, recorder, queue)
 	disruptionCtrl = disruption.NewController(ctx, env.Clock, env.Client, prov, shown, recorder, cluster, queue, clusterCost,
 		disruption.WithMethods(
-			disruption.NewStaticDrift(cluster, prov, shown, recorder),
-			disruption.NewDrift(env.Client, cluster, prov, recorder, env.Clock),
+			disruption.NewStaticDrift(env.Client, cluster, prov, shown, recorder, env.Clock, driftBackoff),
+			disruption.NewDrift(env.Client, cluster, prov, shown, recorder, env.Clock, driftBackoff),
 			disruption.NewEmptiness(consolidation, disruption.WithValidator(nopValidator{})),
 			disruption.NewMultiNodeConsolidation(consolidation, disruption.WithValidator(nopValidator{})),
 			disruption.NewSingleNodeConsolidation(consolidation, disruption.WithValidator(nopValidator{})),
@@ -292,25 +295,33 @@ var _ = Describe("Consolidation", func() {
 		Expect(api.Pools()).To(HaveLen(1))
 	})
 
-	// Why every NodePool on Vultr needs the on-demand requirement: without
-	// it core narrows the replacement to spot, which no Vultr plan offers.
-	It("cannot replace a node when the NodePool does not require on-demand", func() {
-		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{instanceType("vc2-4c-8gb")}
+	// Vultr has on-demand capacity only. Core narrows a replacement to spot
+	// only if a plan offers it, so a NodePool that allows spot loses nothing.
+	DescribeTable("replaces an underused node when the NodePool also allows spot", func(capacityTypes ...string) {
+		var reqs []karpv1.NodeSelectorRequirementWithMinValues
+		if len(capacityTypes) > 0 {
+			reqs = append(reqs, karpv1.NodeSelectorRequirementWithMinValues{Key: karpv1.CapacityTypeLabelKey, Operator: corev1.NodeSelectorOpIn, Values: capacityTypes})
+		}
+		nodePool.Spec.Template.Spec.Requirements = append(reqs, instanceType("vc2-4c-8gb"))
 		ExpectApplied(ctx, env.Client, nodePool)
 		launch(pod("500m", "512Mi", nil))
-		nodePool.Spec.Template.Spec.Requirements = []karpv1.NodeSelectorRequirementWithMinValues{{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{karpv1.ArchitectureAmd64}}}
+		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+		nodePool.Spec.Template.Spec.Requirements = append(reqs, instanceType("vc2-2c-4gb", "vc2-4c-8gb"))
 		ExpectApplied(ctx, env.Client, nodePool)
 		settle()
 
 		cmd := disrupt()
 		Expect(cmd).ToNot(BeNil())
 		Expect(cmd.Replacements).To(HaveLen(1))
-		replacement := &karpv1.NodeClaim{}
-		Expect(env.Client.Get(ctx, client.ObjectKey{Name: cmd.Replacements[0].Name}, replacement)).To(Succeed())
-		_, err := cloudProvider.Create(ctx, replacement)
-		Expect(corecloudprovider.IsInsufficientCapacityError(err)).To(BeTrue(), "Create returned %v", err)
-		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
-	})
+		carryOut(cmd)
+		Expect(poolPlans()).To(Equal([]string{"vc2-2c-4gb"}))
+		claims := ExpectNodeClaims(ctx, env.Client)
+		Expect(claims).To(HaveLen(1))
+		Expect(claims[0].Labels).To(HaveKeyWithValue(karpv1.CapacityTypeLabelKey, karpv1.CapacityTypeOnDemand))
+	},
+		Entry("having no requirement on the capacity type"),
+		Entry("requiring on-demand or spot", karpv1.CapacityTypeOnDemand, karpv1.CapacityTypeSpot),
+	)
 })
 
 // vhp-2c-4gb-amd costs exactly 20% more than vc2-2c-4gb.
