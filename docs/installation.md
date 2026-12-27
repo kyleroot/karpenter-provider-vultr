@@ -71,7 +71,7 @@ If you pass `--reuse-values` to `helm upgrade`, pass `--reset-then-reuse-values`
 
 - Check that the cluster runs Kubernetes 1.32 or later ([Compatibility](compatibility.md#kubernetes)).
 - Apply the CRDs first, as above. If you go back to the earlier chart later, leave the newer CRDs in place.
-- A disruption budget without `reasons` now gets them filled in by the API server: `Empty`, `Drifted` and `Underutilized`. It works as before, but a GitOps tool may report a difference; write the three out in the NodePool to settle it.
+- A disruption budget without `reasons` now gets them filled in by the API server: `Empty`, `Drifted` and `Underutilized`. Such a budget no longer limits node repair (`Unhealthy`), which this provider does not support, so nothing changes in practice. A GitOps tool may report a difference; write the three out in the NodePool to settle it.
 - The requirement `karpenter.sh/capacity-type In [on-demand]` is no longer needed. NodePools that have it work as before.
 - The warning event `CapacityTypeNotRestricted` is gone. `OnDemandNotAllowed` takes its place, on NodePools that do not accept on-demand capacity. Change any alert that looks for the old reason.
 - Karpenter's metrics `operator_status_condition_*` and `operator_termination_*` are gone. Use the ones named after the kind of object, such as `operator_nodeclaim_status_condition_*`.

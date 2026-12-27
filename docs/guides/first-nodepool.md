@@ -32,7 +32,7 @@ spec:
         kind: VultrNodeClass
         name: default
       requirements:
-        # Always needed: Vultr has no spot capacity.
+        # Optional: Vultr has on-demand capacity only.
         - key: karpenter.sh/capacity-type
           operator: In
           values: ["on-demand"]

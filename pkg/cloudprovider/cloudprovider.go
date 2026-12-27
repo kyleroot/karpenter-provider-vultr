@@ -336,7 +336,9 @@ func withoutPrivateOnlyLabel(it *cloudprovider.InstanceType) *cloudprovider.Inst
 func withoutAvailability(it *cloudprovider.InstanceType) *cloudprovider.InstanceType {
 	offerings := make(cloudprovider.Offerings, len(it.Offerings))
 	for i, o := range it.Offerings {
-		offerings[i] = &cloudprovider.Offering{Requirements: o.Requirements, Price: o.Price, Available: false, Compatible: o.Compatible}
+		unavailable := *o
+		unavailable.Available = false
+		offerings[i] = &unavailable
 	}
 	return &cloudprovider.InstanceType{
 		Name:         it.Name,

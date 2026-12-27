@@ -69,7 +69,7 @@ The provider never modifies or deletes a pool that lacks its `managed` label, an
 | NodeClass status | Validates each `VultrNodeClass`, checks the cluster is reachable, and sets `Ready`. Records the cluster's version and region in status. |
 | Garbage collection | Every minute, deletes a node of a managed pool that has had no NodeClaim for two minutes, and a managed pool that has had no node for as long. Core does not do this itself. The two minutes are timed from when it was first seen so. A node that a launch may still want is kept for up to half an hour. The same pass reports a node or managed pool that has been `pending` for half an hour, with a `NodePoolStuckPending` warning on its NodeClaim, and one that VKE has refused to delete for half an hour, with a `NodePoolDeletionRefused` warning. |
 | Catalogue refresh | Keeps plans and stock current. |
-| NodePool check | Warns on a NodePool that would accept spot capacity (see [Resources](resources.md#nodepool)). |
+| NodePool check | Warns on a NodePool that does not accept on-demand capacity (see [Resources](resources.md#nodepool)). |
 | Node taints | Lifts `karpenter.ksroot.com/unregistered` from a node of Karpenter's once it is registered, and each time VKE puts it back (see Registration above). It does the same for `karpenter.sh/unregistered`, which the pools of earlier versions carry. It touches no other taint and no other node. |
 
 ## Drift
