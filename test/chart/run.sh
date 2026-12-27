@@ -138,8 +138,8 @@ ok "the VultrNodeClass is Ready, with the fake cluster's region"
 kubectl wait --for=condition=Ready nodepool/default --timeout=2m
 ok "the NodePool is Ready"
 
-# Events have RBAC rules of their own. This NodePool lacks the requirement
-# for on-demand capacity, about which the provider warns.
+# Events have RBAC rules of their own. This NodePool accepts spot capacity
+# only, about which the provider warns: Vultr has none.
 k apply -f - <<'YAML'
 apiVersion: karpenter.sh/v1
 kind: NodePool
@@ -153,11 +153,14 @@ spec:
         kind: VultrNodeClass
         name: default
       requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot"]
         - key: karpenter.ksroot.com/instance-family
           operator: In
           values: ["vc2"]
 YAML
-warned() { [ -n "$(k get events -A --field-selector reason=CapacityTypeNotRestricted,involvedObject.name=warned -o name)" ]; }
+warned() { [ -n "$(k get events -A --field-selector reason=OnDemandNotAllowed,involvedObject.name=warned -o name)" ]; }
 eventually 60 "the controller can record an event" warned
 
 # The overlay controller runs only with its feature gate, which values.yaml

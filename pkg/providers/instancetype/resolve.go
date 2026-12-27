@@ -128,6 +128,9 @@ func NewInstanceType(p vultr.Plan, available bool, kubelet *v1alpha1.KubeletConf
 			),
 			Price:     p.HourlyCostIn(o.Region),
 			Available: available,
+			// Nothing in a VultrNodeClass rules a plan out. Core takes an
+			// offering that leaves this unset for one it cannot launch.
+			Compatible: true,
 		}},
 		Capacity: capacity,
 		Overhead: Overhead(capacity, kubelet),

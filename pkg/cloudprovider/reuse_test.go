@@ -283,6 +283,9 @@ func TestPremiumKeepsAnOverlaysCapacity(t *testing.T) {
 		if _, ok := it.Capacity[device]; it.Name == "reused" && (!ok || !it.IsCapacityOverlayApplied() || it.Offerings[0].Price >= 0.033) {
 			t.Errorf("capacity %v, marked %t, price %v", it.Capacity, it.IsCapacityOverlayApplied(), it.Offerings[0].Price)
 		}
+		if !it.Offerings[0].Launchable() {
+			t.Errorf("%s is not launchable", it.Name)
+		}
 	}
 }
 
@@ -294,9 +297,11 @@ func TestEveryFieldOfAnInstanceTypeIsKnown(t *testing.T) {
 		got = append(got, f.Name)
 	}
 	want := []string{
-		"Name", "Requirements", "Offerings", "Capacity", "VolumeAttachmentLimits", "DynamicResources", "Overhead",
+		"Name", "Requirements", "Offerings", "Capacity", "VolumeAttachmentLimits", "DynamicResources", "AttributeBindings", "Overhead",
 		"once", "allocatableOfferings", // a cache, to be made afresh
 		"capacityOverlayApplied",
+		// Another cache, made from DynamicResources, AttributeBindings and Offerings.
+		"dynamicResourcesOnce", "allDynamicResources", "availableDynamicResources", "resolvedAttributeBindings",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("fields = %v, want %v", got, want)

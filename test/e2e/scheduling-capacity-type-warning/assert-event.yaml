@@ -4,7 +4,7 @@ kind: Event
 metadata:
   namespace: default
 type: Warning
-reason: CapacityTypeNotRestricted
+reason: OnDemandNotAllowed
 involvedObject:
   kind: NodePool
   name: e2e-capacity-warning

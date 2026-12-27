@@ -6,9 +6,9 @@ metadata:
     all: "true"
     category: scheduling
 spec:
-  description: "A NodePool without capacity-type In [on-demand] emits a CapacityTypeNotRestricted warning event."
+  description: "A NodePool that requires capacity-type In [spot] emits an OnDemandNotAllowed warning event."
   steps:
-    - name: create a NodePool that allows spot
+    - name: create a NodePool that accepts only spot
       try:
         - apply:
             file: nodepool.yaml

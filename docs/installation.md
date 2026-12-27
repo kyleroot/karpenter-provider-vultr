@@ -65,6 +65,18 @@ Helm installs the CRDs in the chart's `crds/` directory on first install but doe
 kubectl apply --server-side -f charts/karpenter-provider-vultr/crds/
 ```
 
+If you pass `--reuse-values` to `helm upgrade`, pass `--reset-then-reuse-values` instead: the former leaves out the new chart's defaults.
+
+### From Karpenter 1.15 to 1.16
+
+- Check that the cluster runs Kubernetes 1.32 or later ([Compatibility](compatibility.md#kubernetes)).
+- Apply the CRDs first, as above. If you go back to the earlier chart later, leave the newer CRDs in place.
+- A disruption budget without `reasons` now gets them filled in by the API server: `Empty`, `Drifted` and `Underutilized`. It works as before, but a GitOps tool may report a difference; write the three out in the NodePool to settle it.
+- The requirement `karpenter.sh/capacity-type In [on-demand]` is no longer needed. NodePools that have it work as before.
+- The warning event `CapacityTypeNotRestricted` is gone. `OnDemandNotAllowed` takes its place, on NodePools that do not accept on-demand capacity. Change any alert that looks for the old reason.
+- Karpenter's metrics `operator_status_condition_*` and `operator_termination_*` are gone. Use the ones named after the kind of object, such as `operator_nodeclaim_status_condition_*`.
+- `karpenter_scheduler_unschedulable_pods_count` no longer has the label `controller`.
+
 ## Create a VultrNodeClass and a NodePool
 
 [`examples/default.yaml`](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/examples/default.yaml) is a starting point:
@@ -76,7 +88,7 @@ kubectl get vultrnodeclass,nodepool
 
 The VultrNodeClass should show `READY True` within a few seconds. [Resources](resources.md) describes both objects, and the [guides](guides/_index.md) show NodePools for common setups.
 
-Every NodePool on Vultr needs this requirement, which the example includes:
+The example has this requirement, which says that Vultr has on-demand capacity only:
 
 ```yaml
 - key: karpenter.sh/capacity-type
@@ -84,7 +96,7 @@ Every NodePool on Vultr needs this requirement, which the example includes:
   values: ["on-demand"]
 ```
 
-Without it, Karpenter asks for spot nodes when consolidating. Vultr has none, so nodes would never be replaced by cheaper ones. Karpenter puts a `CapacityTypeNotRestricted` warning event on a NodePool that lacks it.
+You may leave it out. A NodePool that does not accept on-demand can launch no node, and gets an `OnDemandNotAllowed` warning event.
 
 ## Scale up
 

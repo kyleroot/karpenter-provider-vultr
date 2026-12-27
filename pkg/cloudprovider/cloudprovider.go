@@ -215,43 +215,49 @@ func (c *CloudProvider) GetInstanceTypes(ctx context.Context, nodePool *karpv1.N
 	return c.typesFor(nodeClass)
 }
 
-func (c *CloudProvider) IsDrifted(ctx context.Context, nodeClaim *karpv1.NodeClaim) (cloudprovider.DriftReason, error) {
+// GetDriftStatus reports drift that only a new node resolves. It never asks for
+// a reboot: the provider has none, see Reboot.
+func (c *CloudProvider) GetDriftStatus(ctx context.Context, nodeClaim *karpv1.NodeClaim) (cloudprovider.DriftStatus, error) {
 	nodeClass, err := c.nodeClassFor(ctx, nodeClaim.Spec.NodeClassRef)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return "", nil
+			return cloudprovider.NotDrifted, nil
 		}
-		return "", fmt.Errorf("resolving node class: %w", err)
+		return cloudprovider.DriftStatus{}, fmt.Errorf("resolving node class: %w", err)
 	}
 	if recorded, ok := nodeClaim.Annotations[v1alpha1.AnnotationNodeClassHash]; ok && recorded != nodeClass.Hash() {
-		return NodeClassDrift, nil
+		return replaceFor(NodeClassDrift), nil
 	}
 	if nodeClaim.Status.ProviderID == "" {
-		return "", nil
+		return cloudprovider.NotDrifted, nil
 	}
 	instanceID, err := instance.ParseProviderID(nodeClaim.Status.ProviderID)
 	if err != nil {
-		return "", nil
+		return cloudprovider.NotDrifted, nil
 	}
 	inst, err := c.instances.Get(ctx, instanceID)
 	if errors.Is(err, instance.ErrNotFound) {
 		// A missing instance is for garbage collection, not drift.
-		return "", nil
+		return cloudprovider.NotDrifted, nil
 	}
 	if err != nil {
-		return "", err
+		return cloudprovider.DriftStatus{}, err
 	}
 	if inst.Altered != "" {
-		return NodePoolAlteredDrift, nil
+		return replaceFor(NodePoolAlteredDrift), nil
 	}
 	if wanted := nodeClaim.Labels[corev1.LabelInstanceTypeStable]; wanted != "" && inst.Plan != wanted {
-		return NodePoolAlteredDrift, nil
+		return replaceFor(NodePoolAlteredDrift), nil
 	}
-	return "", nil
+	return cloudprovider.NotDrifted, nil
+}
+
+func replaceFor(reason cloudprovider.DriftReason) cloudprovider.DriftStatus {
+	return cloudprovider.DriftStatus{Action: cloudprovider.ReplaceNode, Reason: reason}
 }
 
 // Reboot is not supported: VKE's "recycle" destroys and redeploys the node.
-func (c *CloudProvider) Reboot(_ context.Context, _ *karpv1.NodeClaim, _ string) error {
+func (c *CloudProvider) Reboot(_ context.Context, _ *karpv1.NodeClaim, _ string, _ karpv1.DisruptionReason) error {
 	return cloudprovider.NewNodeRebootNotImplementedError()
 }
 
@@ -330,7 +336,7 @@ func withoutPrivateOnlyLabel(it *cloudprovider.InstanceType) *cloudprovider.Inst
 func withoutAvailability(it *cloudprovider.InstanceType) *cloudprovider.InstanceType {
 	offerings := make(cloudprovider.Offerings, len(it.Offerings))
 	for i, o := range it.Offerings {
-		offerings[i] = &cloudprovider.Offering{Requirements: o.Requirements, Price: o.Price, Available: false}
+		offerings[i] = &cloudprovider.Offering{Requirements: o.Requirements, Price: o.Price, Available: false, Compatible: o.Compatible}
 	}
 	return &cloudprovider.InstanceType{
 		Name:         it.Name,

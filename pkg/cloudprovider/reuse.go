@@ -180,6 +180,7 @@ func withLoweredPrice(it *cloudprovider.InstanceType, percent int32) *cloudprovi
 		Capacity:               it.Capacity,
 		VolumeAttachmentLimits: it.VolumeAttachmentLimits,
 		DynamicResources:       it.DynamicResources,
+		AttributeBindings:      it.AttributeBindings,
 		Overhead:               it.Overhead,
 	}
 	for i, o := range it.Offerings {

@@ -171,6 +171,9 @@ func TestOfferingShape(t *testing.T) {
 		if off.Available != available {
 			t.Fatalf("offering available = %v, want %v", off.Available, available)
 		}
+		if !off.Compatible || off.Launchable() != available {
+			t.Fatalf("offering compatible = %v, launchable = %v; want compatible, and launchable = %v", off.Compatible, off.Launchable(), available)
+		}
 		if off.Price != p.HourlyCostIn(o.Region) || off.Price <= 0 {
 			t.Fatalf("offering price %v, want the positive regional price %v", off.Price, p.HourlyCostIn(o.Region))
 		}

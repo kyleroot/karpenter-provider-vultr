@@ -7,19 +7,21 @@ weight: 7
 
 ## Karpenter
 
-The provider is built on Karpenter core [`sigs.k8s.io/karpenter`](https://github.com/kubernetes-sigs/karpenter) **v1.15.3**, with the `karpenter.sh/v1` API for NodePools and NodeClaims.
+The provider is built on Karpenter core [`sigs.k8s.io/karpenter`](https://github.com/kubernetes-sigs/karpenter) **v1.16.0**, with the `karpenter.sh/v1` API for NodePools and NodeClaims.
 
 ## Kubernetes
 
-Karpenter publishes which Kubernetes versions each of its releases supports in its [compatibility matrix](https://karpenter.sh/docs/upgrading/compatibility/). As of 2026-11-30 it lists Karpenter 1.15.x for Kubernetes 1.31 to 1.37.
+Karpenter publishes which Kubernetes versions each of its releases supports in its [compatibility matrix](https://karpenter.sh/docs/upgrading/compatibility/). As of 2026-12-27 it lists Karpenter 1.16.x for Kubernetes 1.32 to 1.37.
 
 VKE offers three Kubernetes minor versions at a time. On 2026-11-30 and again on 2026-12-25 those were v1.35, v1.36 and v1.37. The integration suite runs against a local API server of each of the three on every change; "tested live" means on a real VKE cluster.
 
 | Kubernetes on VKE | Karpenter core says | This provider |
 |---|---|---|
-| v1.37 | Supported by 1.15.x | Integration suite only; not yet tested live |
+| v1.37 | Supported (1.15 and later) | Integration suite only; not yet tested live |
 | v1.36 | Supported (1.13 and later) | Tested live (v1.36.6, v1.36.8), and in the integration suite |
 | v1.35 | Supported (1.9 and later) | Integration suite only; not yet tested live |
+
+The live tests ran with Karpenter 1.15. The provider with Karpenter 1.16 has not yet been tested on a real cluster (2026-12-27).
 
 "Not yet tested live" means exactly that: nothing is known to be wrong. Testing every version VKE offers, on every release, is [planned](https://github.com/kyleroot/karpenter-provider-vultr/issues/9).
 

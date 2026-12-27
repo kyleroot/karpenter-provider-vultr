@@ -143,7 +143,7 @@ The provider also reports through Kubernetes events and conditions:
 
 | Where | Reason | Meaning |
 |---|---|---|
-| Event on a NodePool | `CapacityTypeNotRestricted` | The NodePool allows spot capacity, which Vultr does not have. See [Resources](resources.md#nodepool). |
+| Event on a NodePool | `OnDemandNotAllowed` | The NodePool does not accept on-demand capacity, the only kind Vultr has, so it can launch no node. See [Resources](resources.md#nodepool). |
 | Event on a NodeClaim | `NodePoolStuckPending` | The NodeClaim's node, or its VKE node pool, has been pending for half an hour and cannot be deleted while it is. See [Operations](operations.md#cleaning-up-by-hand). |
 | Event on a NodeClaim | `NodePoolDeletionRefused` | The NodeClaim is being deleted, and VKE has refused for half an hour to delete its node or node pool although it is not pending. The message has VKE's last answer. Repeated every quarter of an hour while it lasts. See [Operations](operations.md#cleaning-up-by-hand). |
 | Event on a VultrNodeClass | `WaitingOnNodeClaimTermination` | The NodeClass is being deleted and waits for the NodeClaims that use it. |
