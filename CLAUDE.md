@@ -12,7 +12,7 @@ A Karpenter cloud provider for Vultr Kubernetes Engine (VKE), in Go. Started 202
 - Testing rules are in `policies/testing.md` (first set down 2026-11-29).
 - CRD API group: `karpenter.ksroot.com` (not a `vultr.com` name, since the project is not Vultr's).
 - Develop against the fake Vultr API in `pkg/fake/`. A live test on VKE passed on 2026-11-30, and the live suite had its first run on 2026-12-22 (results in `docs/design.md`); live runs use the throwaway cluster in `hack/test-cluster`, with the controller run locally (see `docs/development.md`).
-- Open work is in the GitHub issues. Docs are the Markdown pages in `docs/`, built into a Hugo site from `website/` with `make docs` (the maintainer prefers Hugo, 2026-11-30). Published with GitHub Pages at https://kyleroot.github.io/karpenter-provider-vultr/ by the `docs` workflow on every push to main that touches `docs/`, `website/` or `policies/` (enabled 2026-12-23; the site is public although the repo is still private).
+- Open work is in the GitHub issues. Docs are the Markdown pages in `docs/`, built into a Hugo site from `website/` with `make docs` (the maintainer prefers Hugo, 2026-11-30). Published with GitHub Pages at https://kyleroot.github.io/karpenter-provider-vultr/ by the `docs` workflow on every push to main that touches `docs/`, `website/` or `policies/` (enabled 2026-12-23).
 - **Docs site aesthetic (the maintainer, 2026-11-30):** an open source project site of 2000 to 2005, built with modern semantic HTML and CSS and current accessibility practice. The full statement and the rules are in `policies/site/`. Keep both halves when changing anything.
 
 ## Policies (the maintainer, 2026-12-23)
@@ -62,6 +62,6 @@ The maintainer merges, or says to. The review runs once, when the pull request i
 - `crob1140/karpenter-provider-vultr` is an earlier Vultr provider for self-managed clusters. This project shares no code with it; keep it that way, and speak of it and of every other project courteously in anything tracked here (the maintainer, 2026-11-30: the repo is to be published).
 
 ## Rules
-- The GitHub repo is private for now. Changes go through a pull request, as above; opening one in this repository needs no asking. Ask the maintainer before changing its visibility, opening issues, or opening pull requests anywhere else.
+- The GitHub repo is public (since 2026-12-27), and so are the images its `image` workflow publishes. Changes go through a pull request, as above; opening one in this repository needs no asking. Ask the maintainer before changing its visibility, opening issues, or opening pull requests anywhere else.
 - Anything that spends money on Vultr (clusters, pools, instances) needs the maintainer's OK each time.
 - Never commit an API key. Reference material goes in the gitignored `library/`.

@@ -17,7 +17,7 @@ Early development, not ready for production.
 
 - On 2026-11-30 the provider launched, consolidated and removed nodes on a real VKE cluster (Kubernetes v1.36), with the controller run from a workstation.
 - On 2026-12-22 the live test suite had its first run, on VKE v1.36.8: nine of thirteen scenarios passed. The run found two faults in the provider, both fixed, and four in the scenarios; the suite has [not yet been run to the end](https://github.com/kyleroot/karpenter-provider-vultr/issues/20) since.
-- There is no public container image or release yet, so the Helm chart cannot be installed without building the image yourself.
+- There is no release yet. Test images of `main` are public, and the Helm chart is installed from a clone; it has not been installed on a real cluster. See [Installation](installation.md).
 - The API (`karpenter.ksroot.com/v1alpha1`) may change.
 
 Open work is tracked in the [GitHub issues](https://github.com/kyleroot/karpenter-provider-vultr/issues).

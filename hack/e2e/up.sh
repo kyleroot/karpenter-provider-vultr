@@ -21,7 +21,8 @@
 #                               active after that (default 900)
 #           E2E_NODE_LIMIT      seconds for its node to register, and again
 #                               for it to be Ready (default 900)
-#           GHCR_USERNAME, GHCR_TOKEN   to pull the image while it is private
+#           GHCR_USERNAME, GHCR_TOKEN   a login to pull the image with; not
+#                               needed, since the image is public
 set -euo pipefail
 : "${VULTR_API_KEY:?must be set}"
 root=$(cd "$(dirname "$0")/../.." && pwd)
