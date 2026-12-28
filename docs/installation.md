@@ -5,7 +5,12 @@ weight: 2
 
 # Installation
 
-**There is no public container image yet.** Until one is, installing the chart means building the image from the `Dockerfile` and pushing it to a registry your cluster can pull from, then pointing the chart's `controller.image` values at it. The chart itself has not yet been installed on a real cluster; the live test ran the controller from a workstation (see [Development](development.md)). Expect these steps to change.
+**There is no release yet.** What there is:
+
+- **Container images** at `ghcr.io/kyleroot/karpenter-provider-vultr`, for `linux/amd64` only, which anyone can pull without signing in (checked on 2026-12-27). One is built from each push to `main` and tagged `sha-` and the first seven characters of its last commit. They are for testing, and are published without waiting for the commit's checks. There is no version tag and no `latest`.
+- **The Helm chart**, in this repository only. It is not published to a chart repository. It has not yet been installed on a real cluster; the live tests ran the controller from a workstation (see [Development](development.md)).
+
+Expect these steps to change.
 
 ## Prerequisites
 
@@ -21,6 +26,16 @@ Leave the VKE autoscaler off for pools Karpenter creates. Karpenter creates them
 
 ## Install the chart
 
+Until there is a release, name the image yourself: the chart's default tag, `v0.1.0`, does not exist yet. Install the chart from a clone of `main`, and use the image of the same commit:
+
+```sh
+git clone https://github.com/kyleroot/karpenter-provider-vultr
+cd karpenter-provider-vultr
+tag="sha-$(git rev-parse HEAD | cut -c1-7)"
+```
+
+Look up the commit on GitHub first: its checks should be green. The image takes some minutes to appear after a push.
+
 ```sh
 kubectl create namespace karpenter
 kubectl -n karpenter create secret generic vultr-api-key --from-literal=api-key="$VULTR_API_KEY"
@@ -28,8 +43,11 @@ kubectl -n karpenter create secret generic vultr-api-key --from-literal=api-key=
 helm install karpenter charts/karpenter-provider-vultr \
   --namespace karpenter \
   --set vultr.clusterID="<your VKE cluster id>" \
-  --set vultr.apiKey.existingSecret=vultr-api-key
+  --set vultr.apiKey.existingSecret=vultr-api-key \
+  --set controller.image.tag="$tag"
 ```
+
+To run the image from a registry of your own, set `controller.image.repository`, and `imagePullSecrets` if it needs a login.
 
 The cluster id is in the Vultr console's URL for the cluster, and in `GET /v2/kubernetes/clusters`. Karpenter reads the cluster's region from it.
 
@@ -65,7 +83,7 @@ Helm installs the CRDs in the chart's `crds/` directory on first install but doe
 kubectl apply --server-side -f charts/karpenter-provider-vultr/crds/
 ```
 
-If you pass `--reuse-values` to `helm upgrade`, pass `--reset-then-reuse-values` instead: the former leaves out the new chart's defaults.
+Then upgrade from the same clone, with `controller.image.tag` set to its commit as above. If you pass `--reuse-values` to `helm upgrade`, pass `--reset-then-reuse-values` instead: the former leaves out the new chart's defaults.
 
 ### From Karpenter 1.15 to 1.16
 

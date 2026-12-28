@@ -5,7 +5,7 @@ registry, before a cluster that costs money is created to run it.
   image-exists.py ghcr.io/kyleroot/karpenter-provider-vultr:sha-1234567
 
 Reads GHCR_USERNAME and GHCR_TOKEN from the environment if they are set,
-which a private image needs. Exit status: 0 if the image is there, 1 if not.
+which only a private image needs. Exit status: 0 if the image is there, 1 if not.
 """
 import base64
 import json

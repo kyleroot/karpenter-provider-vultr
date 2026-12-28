@@ -53,4 +53,4 @@ The `review` workflow sends the change under review, and the files around it, to
 
 ## Reporting a vulnerability
 
-Privately, as [SECURITY.md](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/SECURITY.md) says, not in a public issue. It relies on GitHub's private vulnerability reporting, which is to be turned on when the repository becomes public.
+Privately, as [SECURITY.md](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/SECURITY.md) says, not in a public issue. It relies on GitHub's private vulnerability reporting, which was turned on when the repository became public (2026-12-27).

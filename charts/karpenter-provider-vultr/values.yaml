@@ -90,7 +90,8 @@ controller:
   image:
     # -- Repository path to the controller image.
     repository: ghcr.io/kyleroot/karpenter-provider-vultr
-    # -- Tag of the controller image.
+    # -- Tag of the controller image. Default: v and the chart's appVersion. There is no release yet, so set it to the
+    # image of a commit on main: sha- and the first seven characters of the commit.
     tag: "" 
     # -- SHA256 digest of the controller image.
     digest: ""

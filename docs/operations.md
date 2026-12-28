@@ -101,7 +101,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 - Sharing node pools (2026-12-26) has been tested only against a fake Vultr API. What VKE does when a pool is resized was checked by hand that day.
 - The provider does not notice if somebody changes the tag, labels or taints of one of its pools by hand.
 - A node pool whose instance never starts cannot be removed by Karpenter or through the API; Karpenter can only report it ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)).
-- No public image or release.
+- No release: only test images of `main`, and the chart in the repository.
 - One region per cluster, no zones, on-demand only, x86 only.
 - No node auto-repair and no in-place reboot.
 - GPU plans are off by default and not yet tested on VKE. See [Resources](resources.md#gpu-plans).
