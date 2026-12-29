@@ -114,6 +114,7 @@ spec:
                 description: |-
                   UserData is extra cloud-init, in plain text, that VKE adds to each
                   node's user data. It runs on first boot only.
+                maxLength: 65536
                 type: string
               vpcOnly:
                 description: |-

@@ -251,3 +251,22 @@ func TestReadyExactlyWhenUsable(t *testing.T) {
 		}
 	})
 }
+
+func TestClusterUnreachableMessageIsCompacted(t *testing.T) {
+	f := newFixture(t.Fatalf, v1alpha1.VultrNodeClassSpec{})
+	f.api.FailNext(fake.OpGetCluster, fake.Before, errors.New("line1\n   line2\t"+strings.Repeat("x", 400)))
+	nc, err := f.reconcile(t.Fatalf)
+	if err == nil {
+		t.Fatal("expected reconcile error when cluster lookup fails")
+	}
+	cond := nc.StatusConditions().Get(v1alpha1.ConditionTypeValidationSucceeded)
+	if !cond.IsFalse() || cond.Reason != nodeclass.ReasonClusterUnreachable {
+		t.Fatalf("ValidationSucceeded = %+v, want false with reason %s", cond, nodeclass.ReasonClusterUnreachable)
+	}
+	if strings.ContainsAny(cond.Message, "\n\t") {
+		t.Fatalf("condition message contains control whitespace: %q", cond.Message)
+	}
+	if len([]rune(cond.Message)) > 256 || !strings.HasSuffix(cond.Message, "…") {
+		t.Fatalf("condition message length = %d, message = %q", len([]rune(cond.Message)), cond.Message)
+	}
+}

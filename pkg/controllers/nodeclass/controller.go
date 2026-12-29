@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/awslabs/operatorpkg/status"
@@ -45,6 +46,7 @@ const (
 	// MaxUserDataBytes bounds the extra cloud-init. Vultr's own limit is
 	// not documented; this keeps an obviously oversized value out.
 	MaxUserDataBytes = 64 << 10
+	maxStatusMessage = 256
 
 	ReasonInvalidSpec        = "InvalidSpec"
 	ReasonClusterUnreachable = "ClusterUnreachable"
@@ -83,7 +85,7 @@ func (c *Controller) Reconcile(ctx context.Context, nodeClass *v1alpha1.VultrNod
 		// An outage must not take down a NodeClass that was working, so
 		// only one that has never been validated is marked.
 		if !conditions.Get(v1alpha1.ConditionTypeValidationSucceeded).IsTrue() {
-			conditions.SetFalse(v1alpha1.ConditionTypeValidationSucceeded, ReasonClusterUnreachable, clusterErr.Error())
+			conditions.SetFalse(v1alpha1.ConditionTypeValidationSucceeded, ReasonClusterUnreachable, compactMessage(clusterErr.Error()))
 		}
 	} else {
 		nodeClass.Status.ClusterVersion = cluster.Version
@@ -103,6 +105,15 @@ func (c *Controller) Reconcile(ctx context.Context, nodeClass *v1alpha1.VultrNod
 		return reconcile.Result{}, clusterErr
 	}
 	return reconcile.Result{RequeueAfter: RevalidateAfter}, nil
+}
+
+// compactMessage collapses whitespace and truncates a condition message.
+func compactMessage(s string) string {
+	runes := []rune(strings.Join(strings.Fields(s), " "))
+	if len(runes) > maxStatusMessage {
+		runes = append(runes[:maxStatusMessage-1], '…')
+	}
+	return string(runes)
 }
 
 // Validate checks the parts of a NodeClass the CRD schema cannot.

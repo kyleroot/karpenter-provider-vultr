@@ -13,7 +13,6 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-// Package nodepool warns about NodePool settings that cannot work on Vultr.
 // Package node holds the provider's controller for Karpenter's Nodes.
 package node
 

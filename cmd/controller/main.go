@@ -19,7 +19,6 @@ package main
 import (
 	"os"
 
-	"github.com/samber/lo"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/karpenter/pkg/cloudprovider/overlay"
 	"sigs.k8s.io/karpenter/pkg/controllers"
@@ -40,7 +39,11 @@ func main() {
 	ctx, op := operator.NewOperator()
 	logger := log.FromContext(ctx)
 
-	opts := lo.Must(options.FromEnv(os.Getenv))
+	opts, err := options.FromEnv(os.Getenv)
+	if err != nil {
+		logger.Error(err, "invalid controller configuration")
+		os.Exit(1)
+	}
 	var clientOptions []vultr.ClientOption
 	if opts.APIURL != "" {
 		// Never expected in production, so it is said where it will be seen.
@@ -50,7 +53,11 @@ func main() {
 	api := vultr.NewClient(opts.APIKey, clientOptions...)
 	// The cluster's region is where every node goes, so there is no
 	// starting without it.
-	cluster := lo.Must(api.GetCluster(ctx, opts.ClusterID))
+	cluster, err := api.GetCluster(ctx, opts.ClusterID)
+	if err != nil {
+		logger.Error(err, "discovering VKE cluster", "cluster", opts.ClusterID)
+		os.Exit(1)
+	}
 	logger.Info("discovered VKE cluster", "cluster", cluster.ID, "region", cluster.Region, "version", cluster.Version)
 
 	instanceTypes := instancetype.NewProvider(api, instancetype.Options{
@@ -72,7 +79,11 @@ func main() {
 	undecorated := cloudprovider.New(op.GetClient(), instanceTypes, instances, unavailable, cluster.Region).
 		WithOverlays(op.InstanceTypeStore)
 	cloudProvider := cloudprovider.ShowReusePrices(overlay.Decorate(undecorated, op.GetClient(), op.InstanceTypeStore), undecorated)
-	repairPolicyMatcher := lo.Must(health.NewRepairPolicyMatcher(ctx, cloudProvider))
+	repairPolicyMatcher, err := health.NewRepairPolicyMatcher(ctx, cloudProvider)
+	if err != nil {
+		logger.Error(err, "building repair policy matcher")
+		os.Exit(1)
+	}
 	clusterState := state.NewCluster(op.Clock, op.GetClient(), cloudProvider, state.WithRepairPolicyMatcher(repairPolicyMatcher))
 
 	op.

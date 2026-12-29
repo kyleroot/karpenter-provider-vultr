@@ -56,7 +56,7 @@ func (c *Controller) Name() string {
 }
 
 func (c *Controller) Reconcile(ctx context.Context, nodePool *karpv1.NodePool) (reconcile.Result, error) {
-	_ = injection.WithControllerName(ctx, c.Name())
+	ctx = injection.WithControllerName(ctx, c.Name())
 	if !nodePool.DeletionTimestamp.IsZero() || !UsesVultr(nodePool) {
 		return reconcile.Result{}, nil
 	}

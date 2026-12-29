@@ -22,6 +22,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	"pgregory.net/rapid"
@@ -119,4 +120,45 @@ func TestDeletionWaitsExactlyForNodeClaimsThatUseTheNodeClass(t *testing.T) {
 			t.Fatal("the NodeClass was kept though no NodeClaim uses it")
 		}
 	})
+}
+
+// conflictPatchClient fails every patch with an optimistic-locking conflict,
+// while leaving reads to the embedded client.
+type conflictPatchClient struct {
+	client.Client
+}
+
+func (c *conflictPatchClient) Patch(_ context.Context, _ client.Object, _ client.Patch, _ ...client.PatchOption) error {
+	return apierrors.NewConflict(schema.GroupResource{Group: apis.Group, Resource: "vultrnodeclasses"}, "default", fmt.Errorf("injected conflict"))
+}
+
+func TestTerminationRequeuesAfterAConflict(t *testing.T) {
+	now := metav1.Now()
+	tests := []struct {
+		name      string
+		nodeClass *v1alpha1.VultrNodeClass
+	}{
+		{
+			name:      "adding the finalizer",
+			nodeClass: &v1alpha1.VultrNodeClass{ObjectMeta: metav1.ObjectMeta{Name: "default"}},
+		},
+		{
+			name: "removing the finalizer",
+			nodeClass: &v1alpha1.VultrNodeClass{ObjectMeta: metav1.ObjectMeta{
+				Name: "default", DeletionTimestamp: &now, Finalizers: []string{nodeclass.TerminationFinalizer},
+			}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kube := &conflictPatchClient{Client: clientfake.NewClientBuilder().WithScheme(scheme.Scheme).Build()}
+			result, err := nodeclass.NewTermination(kube, test.NewEventRecorder()).Reconcile(context.Background(), tt.nodeClass)
+			if err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+			if !result.Requeue {
+				t.Fatalf("result = %+v, want Requeue", result)
+			}
+		})
+	}
 }
