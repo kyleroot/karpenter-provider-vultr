@@ -43,7 +43,7 @@ go get sigs.k8s.io/karpenter@main && go mod tidy && go build ./... && go vet ./.
 ## Open pull requests to know about (no change needed)
 
 - [#3667](https://github.com/kubernetes-sigs/karpenter/pull/3667) guide for implementing a cloud provider (`pkg/cloudprovider/README.md`). Checked against our wiring on 2026-12-04; see below.
-- [#2310](https://github.com/kubernetes-sigs/karpenter/pull/2310) repair policies per NodePool: no effect while `RepairPolicies()` returns none.
+- [#2310](https://github.com/kubernetes-sigs/karpenter/pull/2310) repair policies per NodePool: would let users change the times that `RepairPolicies()` fixes for everyone.
 - [#3719](https://github.com/kubernetes-sigs/karpenter/pull/3719) startup fails on an option that can't be parsed: keep the chart's environment values valid.
 - [#3433](https://github.com/kubernetes-sigs/karpenter/pull/3433) capacity reservation groups, [#3501](https://github.com/kubernetes-sigs/karpenter/pull/3501) static NodePool churn: aimed at other clouds.
 - The rest are performance work, tests, linters and scheduling fixes inside core, with no interface change.
@@ -64,4 +64,4 @@ go get sigs.k8s.io/karpenter@main && go mod tidy && go build ./... && go vet ./.
 | Nodes join with the `karpenter.sh/unregistered` taint | Differs since 2026-12-26: the pool has `karpenter.ksroot.com/unregistered:NoSchedule` instead, which the provider's node controller lifts after registration. VKE applies a pool's taints to all its nodes again while the pool grows, and core's taint, which is `NoExecute`, would evict their pods. Core accepts a node without its taint, and reports it with the event `UnregisteredTaintMissing`. Check on each upgrade that it still does (it does in v1.16.0), and that `scheduling.KnownEphemeralTaints`, to which the provider adds its taint, is still there (it is in v1.16.0) |
 | Something on the node removes startup taints | Left to the user's DaemonSets, as in core |
 | NodeClass reports `Ready`; `GetSupportedNodeClasses` lists it | Matches |
-| `RepairPolicies` has a default policy when node repair is on | Returns none, so the `NodeRepair` feature gate must stay off (documented) |
+| `RepairPolicies` has a default policy when node repair is on | Matches since 2026-12-29: `Ready=False` is the default policy, and `Ready=Unknown` has one of its own. The `NodeRepair` feature gate stays off by default |
