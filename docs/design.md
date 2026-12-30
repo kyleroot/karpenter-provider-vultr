@@ -210,7 +210,8 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
     - **`userData`** runs on a node's first boot.
     - **`vpcOnly`** pools are refused in a network without a NAT Gateway: 422 `VPC-only nodepools require a NAT Gateway`.
     - **Labels:** VKE sets the four the provider declares. Karpenter sets `node.kubernetes.io/instance-type` and `topology.kubernetes.io/region` at registration, before Vultr's cloud controller manager does.
-    - **A LoadBalancer Service** went on working while drift replaced its node: 63 of 66 requests were answered.
+    - **A LoadBalancer Service** with one pod went on working while drift replaced its node, except for at most 30 seconds: 63 of 66 requests were answered, and the other 3 followed one another ([#87](https://github.com/kyleroot/karpenter-provider-vultr/issues/87)). Karpenter evicted the pod at 18:46:53, and its replacement started at 18:47:10. That explains the first two failures. The third request was sent at 18:47:13, with the pod running, and timed out after 5 seconds; Calico reported the new node's network up at 18:47:18. That the missing network was the reason is likely, not proved: the request may also have been sent to the old node, whose removal finished at 18:47:07.
+    - **Nodes are Ready before their network is up.** On each of the ten Karpenter nodes watched that day, `NetworkUnavailable` became `False` (reason `CalicoIsUp`) 14 to 38 seconds after `Ready`, and until then the node did not have the condition at all, so Kubernetes put no taint on it. Karpenter therefore took the node as initialized, and evicted pods from the one it replaced. On nine of the ten a test pod started 5 to 17 seconds before Calico was up. Whether such a pod can be reached in that time was not measured (O25 in the test plan).
     - **Teardown** left nothing of the run. The run cost $1.68.
 12. **Finish the live suite, first release.**
 
