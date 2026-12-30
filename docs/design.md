@@ -212,7 +212,8 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
     - **Labels:** VKE sets the four the provider declares. Karpenter sets `node.kubernetes.io/instance-type` and `topology.kubernetes.io/region` at registration, before Vultr's cloud controller manager does.
     - **A LoadBalancer Service** went on working while drift replaced its node: 63 of 66 requests were answered.
     - **Teardown** left nothing of the run. The run cost $1.68.
-12. **Finish the live suite, first release.**
+12. **Finish the live suite, first alpha release (v0.1.0).** What it needs is in [Release stages](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/releases.md).
+13. **Beta.** Its criteria are on the same page.
 
 The spike cost about $1.50. Open work is tracked in the repository's GitHub issues.
 

@@ -9,6 +9,7 @@ What this project holds itself to. Read the relevant one before changing the thi
 | [Testing](testing.md) | Which kind of test each change needs, and the rules for runs against a real VKE cluster |
 | [Security and dependencies](security-and-dependencies.md) | Secrets, known vulnerabilities, pinned tools, dependency updates |
 | [Compatibility and API stability](compatibility-and-api-stability.md) | Karpenter and Kubernetes versions, what may change in `v1alpha1`, how claims about VKE are stated |
+| [Release stages](releases.md) | What alpha and beta mean, and what has to hold before each |
 
 ## The documentation site
 

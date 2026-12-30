@@ -20,6 +20,7 @@ Early development, not ready for production.
 - Since 2026-12-26 nodes of the same kind share a node pool. That run was its first on a real cluster.
 - There is no release yet. Test images of `main` are public, and the Helm chart is installed from a clone. See [Installation](installation.md).
 - The API (`karpenter.ksroot.com/v1alpha1`) may change.
+- What has to hold before a first alpha release, and before beta, is set out in [Release stages](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/releases.md).
 
 Open work is tracked in the [GitHub issues](https://github.com/kyleroot/karpenter-provider-vultr/issues).
 

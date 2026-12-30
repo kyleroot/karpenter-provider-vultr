@@ -87,7 +87,7 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S22 | `lifecycle-expiry` | passed (2026-12-30) | |
 | S23 | `gpu-scale-up-down` | not yet run | New 2026-12-25. **Not part of `make e2e`**: only `hack/e2e/gpu.sh` runs it, see [run A](#a-one-gpu-node). Its manifests go through Karpenter's scheduler in the integration suite. |
 
-One clean run of S01 to S22 on one commit is still wanted before a release.
+One clean run of S01 to S22 on one commit is still wanted before the first alpha release, and three before beta: see [Release stages](../../policies/releases.md).
 
 ## Observations
 
@@ -232,7 +232,7 @@ make e2e E2E_SELECTOR=versions=true
 hack/e2e/down.sh
 ```
 
-`versions=true` selects S01, S03, S07, S15, S17, S18 and S21: a node joining and leaving, taints, a volume, VKE's labels, a reboot, `userData`, and the kubelet's reservations. Those meet the node image, the kubelet, the CSI driver and the chart's permissions, which can differ by version. Consolidation, drift, expiry and limits are Karpenter's own logic against the Kubernetes API, and the integration suite runs them on each minor on every push. The full suite on both would take about two hours more, for perhaps $2.
+`versions=true` selects S01, S03, S07, S15, S17, S18 and S21: a node joining and leaving, taints, a volume, VKE's labels, a reboot, `userData`, and the kubelet's reservations. Those meet the node image, the kubelet, the CSI driver and the chart's permissions, which can differ by version. Consolidation, drift, expiry and limits are Karpenter's own logic against the Kubernetes API, and the integration suite runs them on each minor on every push. The full suite on both would take about two hours more, for perhaps $2; the clean runs that [beta](../../policies/releases.md#beta) asks for need the full suite on each version.
 
 **Cost:** for each version, two hours of the system node (2 × $0.027) and about ten small nodes for a started hour each (10 × $0.033 at most) = $0.39. A cluster with ten nodes left for a day: 24 × ($0.027 + 10 × $0.027) = $7.
 
