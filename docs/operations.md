@@ -57,6 +57,21 @@ VKE replaces every non-bare-metal node during a cluster upgrade: node IPs change
 2. Make sure workloads have PodDisruptionBudgets and can tolerate a rolling replacement.
 3. Upgrade at a quiet time and watch `kubectl get nodeclaims -w`.
 
+## Replacing unhealthy nodes
+
+Karpenter can replace a node that stays unhealthy. This is alpha in Karpenter and off by default; the chart value `settings.featureGates.nodeRepair=true` turns it on. **It has not yet been tested on a real cluster** (2026-12-29), only against a fake Vultr API.
+
+A node is replaced once its `Ready` condition has been `False` or `Unknown` for 30 minutes, which also covers a node that joined and never became ready. Its pods then get up to 10 minutes to leave, less if the NodePool's `terminationGracePeriod` is shorter. PodDisruptionBudgets and `karpenter.sh/do-not-disrupt` on a pod hold for that time and no longer. These times are not settings.
+
+- The annotation `karpenter.sh/do-not-repair: "true"` on a node keeps it from being replaced.
+- Karpenter replaces none while more than 20% of a NodePool's nodes, rounded up, are unhealthy.
+- A disruption budget limits these replacements only if its `reasons` include `Unhealthy`.
+
+Two things to know before turning it on:
+
+- Whether VKE replaces such a node by itself is not known. If it does, both could act on the same node. Nor is it known whether VKE agrees to delete a node in that state; if it refuses, see [Cleaning up by hand](#cleaning-up-by-hand).
+- Do not let Vultr's [cluster-autoheal](https://github.com/vultr/cluster-autoheal) act on Karpenter's nodes at the same time. By default it also acts after 30 minutes (its README, read 2026-12-29).
+
 ## Cost
 
 - Vultr bills instances by the hour. A node that lives ten minutes costs an hour.
@@ -103,7 +118,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 - A node pool whose instance never starts cannot be removed by Karpenter or through the API; Karpenter can only report it ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)).
 - No release: only test images of `main`, and the chart in the repository.
 - One region per cluster, no zones, on-demand only, x86 only.
-- No node auto-repair and no in-place reboot.
+- [Replacing unhealthy nodes](#replacing-unhealthy-nodes) is off by default and not yet tested on a real cluster. There is no in-place reboot.
 - GPU plans are off by default and not yet tested on VKE. See [Resources](resources.md#gpu-plans).
 - The kubelet cannot be configured; `spec.kubelet` only informs Karpenter's estimates.
 - The largest number of node pools a VKE cluster accepts is not known. Sixty were accepted in testing. Nor is the largest number of nodes in a pool; if VKE refuses to grow one, the provider creates another.

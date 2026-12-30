@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/awslabs/operatorpkg/status"
 	corev1 "k8s.io/api/core/v1"
@@ -261,10 +262,47 @@ func (c *CloudProvider) Reboot(_ context.Context, _ *karpv1.NodeClaim, _ string,
 	return cloudprovider.NewNodeRebootNotImplementedError()
 }
 
-// RepairPolicies returns none for now; the NodeRepair feature gate must stay
-// off until policies are defined.
+const (
+	// repairToleration is how long a node may be unhealthy before Karpenter
+	// replaces it. A node is not to be replaced while it may still become
+	// Ready by itself: it took two and a half to seven and a half minutes to
+	// join VKE in the live runs of 2026-11-30 and 2026-12-22. A replacement is
+	// billed for at least an hour, and Kubernetes by default evicts pods from
+	// such a node after five minutes, so waiting costs little. Vultr's own
+	// cluster-autoheal waits as long by default (its README, read 2026-12-29).
+	repairToleration = 30 * time.Minute
+	// repairDrain bounds how long repair waits for the pods to leave. Without
+	// a bound, a pod that may not be evicted, or that a silent kubelet never
+	// reports as stopped, would keep a broken node for ever. It is not zero,
+	// because a node may be cut off from the control plane while its pods
+	// still run, and PodDisruptionBudgets hold until it has passed.
+	repairDrain = 10 * time.Minute
+)
+
+// RepairPolicies names the conditions for which Karpenter replaces a node when
+// its NodeRepair feature gate is on: the kubelet says that the node is not
+// Ready, or has stopped reporting. Other conditions, such as memory pressure,
+// can pass, and are left alone. The action is never a reboot, see Reboot.
 func (c *CloudProvider) RepairPolicies() []cloudprovider.RepairPolicy {
-	return nil
+	return []cloudprovider.RepairPolicy{
+		{
+			// Without a ReasonRegex this is also the set's default policy, of
+			// which Karpenter requires exactly one.
+			ConditionType:          corev1.NodeReady,
+			ConditionStatus:        corev1.ConditionFalse,
+			TolerationDuration:     repairToleration,
+			TerminationGracePeriod: new(repairDrain),
+			Action:                 cloudprovider.ReplaceNode,
+		},
+		{
+			ConditionType:          corev1.NodeReady,
+			ConditionStatus:        corev1.ConditionUnknown,
+			ReasonRegex:            ".*",
+			TolerationDuration:     repairToleration,
+			TerminationGracePeriod: new(repairDrain),
+			Action:                 cloudprovider.ReplaceNode,
+		},
+	}
 }
 
 func (c *CloudProvider) Name() string {

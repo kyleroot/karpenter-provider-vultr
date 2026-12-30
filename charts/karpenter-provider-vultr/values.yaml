@@ -160,7 +160,8 @@ settings:
     # Setting this to true will enable spot replacement consolidation for both single and multi-node consolidation.
     spotToSpotConsolidation: false
     # -- nodeRepair is ALPHA and is disabled by default.
-    # Setting this to true will enable node repair.
+    # Setting this to true will replace a node that has not been Ready for 30 minutes.
+    # Not yet tested on a real cluster (2026-12-29).
     nodeRepair: false
     # -- podDeletionCostManagement is ALPHA and is disabled by default.
     # Setting this to true will enable Karpenter to manage pod-deletion-cost annotations
@@ -176,7 +177,7 @@ settings:
     # or add resources to them. Not yet tested on a real cluster (2026-12-26).
     nodeOverlay: false
     # Karpenter's other gates have no value here. ReservedCapacity: Vultr has no capacity reservations, so it changes
-    # nothing. TerminateFirstRepair: it needs nodeRepair, for which this provider has no repair policies.
+    # nothing. TerminateFirstRepair: it lets nodeRepair remove a node before its replacement is ready, not yet tried.
     # TerminateFirstDrift: it removes a node before its replacement is ready, not yet tried with this provider.
     # NodePoolDriftBackoff: it waits longer after each drift replacement that fails, not yet tried either.
     # InPlaceDrift: it reboots a drifted node where the provider can resolve the drift so, which this one never can.

@@ -37,7 +37,7 @@ The chart comes first, because it has never been installed on a cluster and ever
 | 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03, T05, O32 | Always, and also after a failure |
 | 9 | Write the results into this file, the README's status line and the design notes | | |
 
-If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 to O35 are not part of this run; most have [a run of their own](#further-runs).
+If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 to O36 are not part of this run; most have [a run of their own](#further-runs).
 
 **How long:** about an hour to an hour and a half for step 4, half an hour for step 6, an hour for step 7, and half an hour for steps 1, 3 and 8 together. These are estimates from the three and a half to four minutes a node took to register on 2026-12-22; no full run has been timed.
 
@@ -142,6 +142,7 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 | O27 | Do the [guides](../../docs/guides/_index.md) work as written? Apply each one's manifests in turn and do what the page says; take the "not yet tested live" line off a guide that held. | A few nodes for an hour or so, on top of the suite ([#36](https://github.com/kyleroot/karpenter-provider-vultr/issues/36)) |
 | O28 | Does a node of each family and size match what the provider predicts for it? | [Run B](#b-one-plan-of-each-family-and-size) ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15), [#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)) |
 | O29 | With `settings.featureGates.nodeOverlay=true`, does an overlay that makes another plan the cheapest change the plan launched, and does the node then stay? Does a resource added by an overlay work with a device plugin that offers it? | With O05, as it needs the chart: the NodeOverlay in [Resources](../../docs/resources.md#nodeoverlay), with an adjustment large enough to change the order, and one small pod. One or two nodes for half an hour, on top of the suite. The second part needs a device plugin and has no manifest yet ([#49](https://github.com/kyleroot/karpenter-provider-vultr/issues/49)) |
+| O36 | With `settings.featureGates.nodeRepair=true`, is a node that stays NotReady replaced after thirty minutes, once, and does VKE agree to delete it? Can their shared pool grow meanwhile, or is a second pool made for the replacement? | After O08, and only if VKE leaves such a node alone: halt the instance of a Karpenter node that runs a pod, as in O08, and watch the NodeClaims, the events and the pool's `nodes`. Two nodes for about an hour. It may leave a node or a pool that VKE refuses to delete ([#47](https://github.com/kyleroot/karpenter-provider-vultr/issues/47)) |
 
 ### What a run cannot produce at will
 
@@ -305,6 +306,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | Garbage collection of orphaned nodes and pools | State machine | S19, O21 |
 | Never touching pools the provider does not own | Properties in `vke` and `garbagecollection` | O09, O19 |
 | A lost create response; a controller restart mid-launch | State machine; integration "NodeClaim lifecycle" and "Controller restart" | O24 |
+| Replacing unhealthy nodes (`nodeRepair`) | Property in `pkg/cloudprovider`; integration "Node repair" | O08, O36 |
 | An instance replaced or destroyed behind Karpenter's back | Integration "NodeClaim lifecycle", on an assumption about VKE | O08, O22 |
 | Out-of-stock plans | Unit, with recorded responses; integration | Cannot be produced at will |
 | The Vultr API client: paging, retries, rate limits, decoding | Unit and fuzz in `pkg/vultr` | O04 |
