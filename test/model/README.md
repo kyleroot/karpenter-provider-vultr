@@ -2,9 +2,11 @@
 
 `SharedPools.tla` describes in [TLA+](https://lamport.azurewebsites.net/tla/tla.html) how the provider hands out and removes the nodes of shared node pools. TLC, the program that checks it, tries every order of events within small bounds. It is for faults of order: two calls that overlap, an answer that is lost, a controller that stops halfway.
 
-It checks the design, not the Go code. A fault it finds is checked against the code, and becomes a Go test. Nor does it say how VKE behaves: Karpenter and VKE may do anything the model allows, at any time, and what it does not allow is listed as an assumption at the top of the file.
+`Listings.tla` is a second model, for the opposite case: calls do not overlap, but what VKE lists is not what a pool has. A size or a node is listed late, VKE replaces an instance, a node stays `pending` for ever or never comes.
 
-Nothing in the build or in CI needs it. Run it by hand when `launch.go`, `remove.go`, `pool.go` or `look` in `vke.go` changes the order or the conditions of what it does, and change the model in the same pull request.
+They check the design, not the Go code. A fault they find is checked against the code, and becomes a Go test. Nor does it say how VKE behaves: Karpenter and VKE may do anything the model allows, at any time, and what it does not allow is listed as an assumption at the top of each file.
+
+Nothing in the build or in CI needs them. Run them by hand when `launch.go`, `remove.go`, `pool.go` or `look` in `vke.go` changes the order or the conditions of what it does, and change the models in the same pull request.
 
 ## Running it
 
@@ -14,7 +16,7 @@ It needs Java and `tla2tools.jar` from the [TLA+ releases](https://github.com/tl
 java -XX:+UseParallelGC -jar tla2tools.jar -workers auto -noGenerateSpecTE -metadir "$(mktemp -d)" -config plan.cfg SharedPools.tla
 ```
 
-`settles.cfg` and `settles-unclear.cfg` go with `Settles.tla`.
+`settles.cfg` and `settles-unclear.cfg` go with `Settles.tla`, and those that begin with `listings-` with `Listings.tla`.
 
 | Configuration | What it asks | Expected |
 |---|---|---|
@@ -25,6 +27,11 @@ java -XX:+UseParallelGC -jar tla2tools.jar -workers auto -noGenerateSpecTE -meta
 | `unclear` | Late requests and a late write | No error |
 | `settles` | One failure and one takeover: does everything settle in the end? | No error |
 | `settles-unclear` | The same with late requests and a late write | No error |
+| `listings-replaced` | VKE replaces an instance, and the controller starts again | No error |
+| `listings-late` | Sizes and nodes are listed late, and a node may never come | No error |
+| `listings-pending` | A node stays `pending` for ever, and the controller starts again | No error |
+| `listings-recycled-late` | VKE recycles a node and lists its replacement late | A NodeClaim is given the node that is about to go. Accepted, see below. |
+| `listings-settles` | One node is replaced, stays `pending` or never comes, and the controller starts again: does everything settle in the end? | No error |
 
 "No error" holds for the bounds in the configuration and under the assumptions, and for nothing else.
 
@@ -40,6 +47,28 @@ java -XX:+UseParallelGC -jar tla2tools.jar -workers auto -noGenerateSpecTE -meta
 | With `LeaveAlone` and only two nodes, one takeover, late requests and writes | No error in 180 million states; stopped after 50 minutes |
 
 A run that was stopped has tried every order up to some length, and not the longer ones.
+
+## What the second model showed
+
+Checked on 2026-12-30. It found nothing that takes a node from a NodeClaim, gives one node to two, shrinks a pool or leaves something behind for ever. Three things cost something, and were left as they are:
+
+- **A recycled node whose replacement is listed late** looks like any other node. If it is free, a NodeClaim may be given it, and Karpenter replaces that NodeClaim when the node goes. It takes a recycling and a late listing at once, or two recyclings in the seconds between a look and VKE's answer to a resize. VKE listed new nodes at once on 2026-12-26; a recycling has not been observed yet.
+- **VKE is slower than the provider waits**: a node is listed after more than 4 minutes, or becomes active after more than 15. The provider has asked for another one by then. The spare node is garbage collected.
+- **A recycled node is deleted while sizes are listed late**: a pool may be asked for the size it already has. That changes nothing, and the launch tries again.
+
+The assumption behind "no error" is B1 in `Listings.tla`: VKE has reported a change by the time the provider stops waiting for it. Without it (`Patient = FALSE`) only the second point came up, in smaller runs and in the last one below.
+
+Larger runs, with all that can go wrong unless it says otherwise. They check only that one node goes to one NodeClaim, that a used node stays and that no pool shrinks.
+
+| Larger run | Result |
+|---|---|
+| Two NodeClaims, three pools, five nodes; one thing goes wrong, late listings | No error; complete, 1.7 million states |
+| Two NodeClaims, four pools, six nodes; two things go wrong and a restart, nothing late | No error; complete, 2.8 million states |
+| Three NodeClaims, three pools, five nodes; one instance is replaced, late listings | No error in 30 million states; stopped after 15 minutes |
+| Two NodeClaims, three pools, five nodes; two instances are replaced, late listings and a restart | No error in 31 million states; stopped after 15 minutes |
+| Two NodeClaims, three pools, five nodes; one thing goes wrong, late listings, and VKE is slower than the provider waits | No error in 5 million states; stopped after 15 minutes |
+
+The three that were stopped ran before the last change to the model, which only took away orders of events that cannot happen.
 
 ## How it maps to the code
 
@@ -72,3 +101,22 @@ The files are in `pkg/providers/instance/vke/`.
 | `claim`, `registered`, `pool` | NodeClaims, Nodes and VKE's node pools |
 | `coreHas`, `oldWrites` | What `Create` returned and Karpenter has not recorded yet, by this controller and by one that has stopped |
 | `req`, `resp`, `late` | A request to VKE, its answer, and requests that may still take effect |
+
+For `Listings.tla`:
+
+| Step | Code |
+|---|---|
+| `Settle`, in every `Look` | `remember` and `settle` |
+| `Room` | `room` |
+| `Launch`, `Launched` | `serve` with `assign` and `provide`, up to the request to VKE and after its answer |
+| `Delete`, `Release`, `Removed` | `Delete`, `release`, `removeNode` and `deletePool` |
+| `GC`, `CollectNext`, `Collect` | Garbage collection's `Reconcile`, with `Machines` and `Collect` |
+
+| Variable | Code |
+|---|---|
+| `mem` | `Provider.memory`: the fields of `poolMemory`. `crowded` and `short` stand for `crowdedSince` and `shortSince`, `recent` for the times in `tried`, and `hold` for `startedAt` with `created`. |
+| `stuck` | The nodes for which `stuck` is true, from `Provider.pendingSince` |
+| `orphans` | `Controller.orphanSince` |
+| `pool` | VKE's node pools: `size` and `nodes` are what it lists, and the rest is what it does not say |
+
+The Go counterparts are `TestNodesMatchNodeClaims` (late listings, replaced and recycled nodes) and `TestNodesThatStayPendingOrNeverCome`.
