@@ -1,0 +1,60 @@
+# A model of the shared node pools
+
+`SharedPools.tla` describes in [TLA+](https://lamport.azurewebsites.net/tla/tla.html) how the provider hands out and removes the nodes of shared node pools. TLC, the program that checks it, tries every order of events within small bounds. It is for faults of order: two calls that overlap, an answer that is lost, a controller that stops halfway.
+
+It checks the design, not the Go code. A fault it finds is checked against the code, and becomes a Go test. Nor does it say how VKE behaves: Karpenter and VKE may do anything the model allows, at any time, and what it does not allow is listed as an assumption at the top of the file.
+
+Nothing in the build or in CI needs it. Run it by hand when `launch.go`, `remove.go`, `pool.go` or `look` in `vke.go` changes the order or the conditions of what it does, and change the model in the same pull request.
+
+## Running it
+
+It needs Java and `tla2tools.jar` from the [TLA+ releases](https://github.com/tlaplus/tlaplus/releases) (1.8.0 was used). In this directory:
+
+```sh
+java -XX:+UseParallelGC -jar tla2tools.jar -workers auto -noGenerateSpecTE -metadir "$(mktemp -d)" -config plan.cfg SharedPools.tla
+```
+
+`settles.cfg` and `settles-unclear.cfg` go with `Settles.tla`.
+
+| Configuration | What it asks | Expected |
+|---|---|---|
+| `overlap` | `look` as it was before 2026-12-30 | A node with two NodeClaims. Fixed; `look_test.go` has the Go tests. |
+| `late` | The code as it is, when VKE carries out a request after its error | A node in use goes ([#77](https://github.com/kyleroot/karpenter-provider-vultr/issues/77)) |
+| `takeover` | The code as it is, when the last write of a stopped controller lands after the next one has started | A node with two NodeClaims |
+| `plan` | A launch that changes to another plan, with two calls at once for one NodeClaim | No error |
+| `unclear` | Late requests and a late write, with a possible fix that is not in the code (`FixUnclear`) | No error |
+| `settles` | One failure and one takeover: does everything settle in the end? | No error |
+| `settles-unclear` | The same with late requests, a late write and the possible fix | No error |
+
+"No error" holds for the bounds in the configuration and under the assumptions, and for nothing else.
+
+`plan` and `unclear` have one NodeClaim, so that they end within a minute; `late` and `settles-unclear` take some minutes. With two NodeClaims, `unclear` has not been checked to the end: on 2026-12-30, with late requests and no takeover, 234 million states showed no error before the run was stopped.
+
+## How it maps to the code
+
+The files are in `pkg/providers/instance/vke/`.
+
+| Step | Code |
+|---|---|
+| `CreateStart` | `Create`, `enter` |
+| `LockLaunch`, `LockPool` | `lockLaunch`; `lock` in `release` and `Collect` |
+| `ListPools`, `ListNodes`, `ListClaims`, `Merge` | `look`: the listing of pools, `launchesNow` with the two lists of `Snapshot`, and the part under `mu`, with `remember` and `settle` |
+| `Reconsider` | `reconsider`, after its look |
+| `Serve`, `Served` | `serve` with `assign` and `provide`, up to the request to VKE and after its answer |
+| `CreateReturn` | The end of `Create`: `result`, unlock, `leave` |
+| `DeleteStart`, `DeleteLooked` | `Delete` up to `release` |
+| `GCStart`, `GCLooked` | Garbage collection's `Reconcile`, with `Machines` |
+| `Remove`, `Removed` | `release`, `removeNode`, `Collect` and `deletePool`, up to the request and after its answer |
+| `ExpectLapses` | `settle`, after `settleTime` |
+| `Settles` | Not in the code: part of the possible fix |
+
+| Variable | Code |
+|---|---|
+| `launch` | `Provider.launches`; `gen` stands for the identity of a `*launch` |
+| `tried`, `expect` | The fields of `poolMemory` |
+| `unsettled` | Not in the code: part of the possible fix |
+| `lock` | `Provider.locks` |
+| `view` | The `view` that `look` returns, and the local variables of a call |
+| `claim`, `registered`, `pool` | NodeClaims, Nodes and VKE's node pools |
+| `coreHas`, `oldWrites` | What `Create` returned and Karpenter has not recorded yet, by this controller and by one that has stopped |
+| `req`, `resp`, `late` | A request to VKE, its answer, and requests that may still take effect |
