@@ -39,6 +39,8 @@ case "$private" in true|false) ;; *) echo "E2E_PRIVATE_NODES is true or false, n
 command -v timeout >/dev/null || { echo "timeout (GNU coreutils) is needed; nothing was created" >&2; exit 2; }
 helm=${HELM:-$(command -v helm || echo "go run helm.sh/helm/v3/cmd/helm@v3.19.0")}
 mkdir -p "$state" && chmod 700 "$state"
+# Without these two, down.sh would go for the cluster with the default name.
+down=$(printf 'E2E_LABEL=%q E2E_STATE_DIR=%q hack/e2e/down.sh' "$label" "$state")
 
 # Before anything is created: is there an image to run?
 "$root/hack/e2e/image-exists.py" "ghcr.io/kyleroot/karpenter-provider-vultr:$tag"
@@ -62,7 +64,8 @@ failed() {
     echo "BRING-UP FAILED while $step (exit status $status). On the account under the name $label:"
     "$root/hack/cleanup-account.py" --prefix "$label" 2>&1 || true
     echo
-    echo "Anything listed above may be billing. Remove it with hack/e2e/down.sh."
+    echo "Anything listed above may be billing. Remove it with:"
+    echo "  $down"
     echo "A node pool that is not active cannot be deleted, nor can its cluster; down.sh says so if it stays that way."
   } >&2
   exit "$status"
@@ -130,7 +133,8 @@ Cluster $label is up and billing. For the tests:
   export KUBECONFIG=$state/kubeconfig
   export VKE_CLUSTER_ID=$cluster_id
   make e2e
-Then: hack/e2e/down.sh
+Then, and no other way, so that it is this cluster that goes:
+  $down
 MSG
 if [ -n "${GITHUB_ENV:-}" ]; then
   { echo "KUBECONFIG=$state/kubeconfig"; echo "VKE_CLUSTER_ID=$cluster_id"; } >> "$GITHUB_ENV"

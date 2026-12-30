@@ -659,6 +659,16 @@ exit 0
         status, _, calls = self.run_script("up.sh", E2E_PRIVATE_NODES="yes")
         self.assertEqual((status, calls), (2, ""))
 
+    def test_up_says_how_to_remove_this_cluster_and_no_other(self):
+        state = self.dir / "a state"
+        for status in ("0", "1"):
+            _, text, _ = self.run_script("up.sh", E2E_STATE_DIR=str(state), POOLS_STATUS=status)
+            line = next(l for l in text.splitlines() if l.strip().endswith("hack/e2e/down.sh"))
+            command = line[line.index("E2E_LABEL="):].replace("hack/e2e/down.sh", 'printf "%s|%s" "$E2E_LABEL" "$E2E_STATE_DIR"')
+            # What a shell makes of the line, without the settings of up.sh.
+            said = subprocess.run(["bash", "-c", command.replace(" printf", "; printf", 1)], text=True, capture_output=True, check=True).stdout
+            self.assertEqual(said, f"karpenter-test-x|{state}")
+
     GPU = {"KUBECONFIG": "config", "VKE_CLUSTER_ID": "cluster-1", "E2E_GPU_MAX_COST": "1"}
 
     def test_gpu_launches_nothing_without_a_limit_or_above_it(self):
@@ -1348,6 +1358,27 @@ class SurveyRun(unittest.TestCase):
         node = self.node()
         del node["metadata"]["managedFields"]
         self.assertEqual(survey_run.label_origins(node)["vke.vultr.com/gpu"], "not known")
+
+    def test_property_karpenter_may_set_the_type_and_region_and_no_other(self):
+        rng = random.Random(84)
+        first = ("node.kubernetes.io/instance-type", "topology.kubernetes.io/region")  # as on 2026-12-30
+        for _ in range(200):
+            origins = {name: rng.choice(["vke", "karpenter"]) for name in survey_run.VKE_LABELS}
+            node = self.node()
+            node["metadata"]["labels"].update(dict.fromkeys(origins, "x"))
+            node["metadata"]["managedFields"] = [
+                {"manager": manager, "fieldsV1": {"f:metadata": {"f:labels": {"f:" + n: {} for n in names}}}} for manager, names in (
+                    ("karp", ["karpenter.sh/registered", *(n for n, o in origins.items() if o == "karpenter")]),
+                    ("vke", [n for n, o in origins.items() if o == "vke"]))]
+            wrong = {n for n, o in origins.items() if o == "karpenter" and n not in first}
+            out = io.StringIO()
+            with mock.patch.object(survey_run.World, "look", lambda self, name: (None, node)), contextlib.redirect_stdout(out):
+                self.assertEqual(survey_run.main(["labels", "np"]), 1 if wrong else 0)
+            for name, origin in origins.items():
+                self.assertIn(f"{name}=x  set by: {origin}", out.getvalue())
+            said = " ".join(survey_run.differences(survey_run.measure(self.CLAIM, node)))
+            for name in origins:
+                self.assertEqual(f"label {name}:" in said, name in wrong)
 
     def test_the_report_names_what_was_predicted_wrongly(self):
         line = survey_run.measure(self.CLAIM, self.node(gpu_owner="karp"))
