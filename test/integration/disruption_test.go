@@ -559,6 +559,53 @@ var _ = Describe("Limits, daemons and storage", func() {
 		}
 	})
 
+	Context("beside VKE's calico-typha", func() {
+		// What the live run of 2026-12-30 showed on VKE v1.36.8: DaemonSets
+		// that ask for 350m CPU on each node, and calico-typha, a Deployment
+		// whose pods ask for 250m and are not planned for.
+		var typha *corev1.Pod
+
+		BeforeEach(func() {
+			small := []vultr.Plan{plan("vc2-1c-2gb", "vc2", 1, 2048, 0.014), plan("vc2-2c-2gb", "vc2", 2, 2048, 0.021)}
+			api.SetPlans(append(small, plans...))
+			Expect(instanceTypes.RefreshPlans(ctx)).To(Succeed())
+			ExpectApplied(ctx, env.Client, coretest.DaemonSet(coretest.DaemonSetOptions{PodOptions: coretest.PodOptions{
+				ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+					corev1.ResourceCPU: resource.MustParse("350m"), corev1.ResourceMemory: resource.MustParse("50Mi"),
+				}},
+			}}))
+			typha = pod("250m", "256Mi", nil)
+		})
+
+		It("launches a second node when the first has no room for it", func() {
+			_, node := launch(pod("250m", "256Mi", nil))
+			_, other := launch(typha)
+			Expect(other.Name).ToNot(Equal(node.Name))
+			Expect(api.Pools()).To(HaveLen(1))
+			Expect(poolPlans()).To(Equal([]string{"vc2-1c-2gb"}))
+		})
+
+		It("has room for it on the first node with the NodeClass in the documentation", func() {
+			documented := guideObject("../resources.md", "VultrNodeClass", "room-for-vke-pods", &v1alpha1.VultrNodeClass{})
+			nodeClass.Spec.Kubelet = documented.Spec.Kubelet
+			ExpectApplied(ctx, env.Client, nodeClass)
+
+			_, node := launch(pod("250m", "256Mi", nil))
+			_, other := launch(typha)
+			Expect(other.Name).To(Equal(node.Name))
+			Expect(poolPlans()).To(Equal([]string{"vc2-2c-2gb"}))
+		})
+
+		It("still launches the smallest plan for a pod that leaves room for it there", func() {
+			documented := guideObject("../resources.md", "VultrNodeClass", "room-for-vke-pods", &v1alpha1.VultrNodeClass{})
+			nodeClass.Spec.Kubelet = documented.Spec.Kubelet
+			ExpectApplied(ctx, env.Client, nodeClass)
+
+			launch(pod("200m", "256Mi", nil))
+			Expect(poolPlans()).To(Equal([]string{"vc2-1c-2gb"}))
+		})
+	})
+
 	storagePod := func(size string) *corev1.Pod {
 		return coretest.UnschedulablePod(coretest.PodOptions{ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceEphemeralStorage: resource.MustParse(size),

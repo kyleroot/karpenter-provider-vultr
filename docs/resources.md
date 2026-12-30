@@ -89,7 +89,7 @@ Tested against the fake Vultr API and with Karpenter's own consolidation in the 
 
 ### spec.kubelet
 
-`kubelet` **does not configure the kubelet**. VKE does that, and offers no way to change it. These fields tell Karpenter what your nodes reserve so that its estimate of what fits on a node matches reality. Leave them unset unless your nodes differ from stock VKE.
+`kubelet` **does not configure the kubelet**. VKE does that, and offers no way to change it. These fields tell Karpenter what your nodes reserve so that its estimate of what fits on a node matches reality. Leave them unset unless your nodes differ from stock VKE, or you want to [leave room for VKE's own pods](#room-for-vkes-own-pods).
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -99,6 +99,34 @@ Tested against the fake Vultr API and with Karpenter's own consolidation in the 
 | `evictionHard` | none | Hard eviction thresholds. Only `memory.available` and `nodefs.available` are understood, as a quantity (`100Mi`) or a percentage (`10%`). |
 
 The defaults are what VKE v1.36 nodes were measured to run with. If pods that Karpenter expected to fit stay pending, compare `kubectl describe node` with these values.
+
+#### Room for VKE's own pods
+
+VKE runs `calico-typha`, part of the cluster's network, as a Deployment. Its pods ask for 250m CPU and 256Mi memory, may run on any node, and have a higher priority than ordinary pods (`system-cluster-critical`). Karpenter sizes a new node for the pods that wait for it and for DaemonSets, so it does not count a `calico-typha` pod that arrives later. If there is no room, Kubernetes evicts one of your pods, and Karpenter may launch another node.
+
+This matters most on plans with 1 vCPU. Of the 800m CPU such a node has for pods, VKE's DaemonSets take 350m; `calico-typha` leaves 200m of the rest. In the live run of 2026-12-30 (VKE v1.36.8 in `ord`) it evicted running pods three times on such nodes. The run had one `calico-typha` pod with 2 nodes in the cluster, two with 3, and three with 4 to 8, never two on one node. Larger clusters have not been observed.
+
+There are two ways to avoid it. By default the provider does neither, because each makes some nodes more expensive, and in that run no more than three nodes at a time had a `calico-typha` pod.
+
+**Keep to larger plans.** Add a requirement to the NodePool: `karpenter.ksroot.com/instance-cpu`, operator `Gt`, value `"1"`. This is the simpler way. The smallest node then costs more: $15 a month for `vc2-2c-2gb` instead of $10 for `vc2-1c-2gb` (Vultr's list prices on 2026-12-30). A larger node that is filled to the brim can still be short of room.
+
+**Reserve the room on every new node.** Add what `calico-typha` asks for to the default `systemReserved`:
+
+```yaml
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: room-for-vke-pods
+spec:
+  kubelet:
+    systemReserved:
+      cpu: 350m       # 100m, and 250m for calico-typha
+      memory: 356Mi   # 100Mi, and 256Mi for calico-typha
+```
+
+Karpenter then plans each new node with that much to spare, whatever its size, and uses 1-vCPU plans only for pods that ask for up to 200m CPU in all. The cost is up to 250m CPU and 256Mi of every node, also of those that never run `calico-typha`. The room is kept only in Karpenter's plan: once the node is ready, Karpenter goes by what the node reports, and later pods may use it.
+
+Both follow from how Karpenter chooses plans. The reservation was tested with Karpenter's scheduler against the fake Vultr API; neither has been tried on a real cluster (2026-12-30).
 
 ### Status
 

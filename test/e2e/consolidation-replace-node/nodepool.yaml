@@ -16,6 +16,11 @@ spec:
         - key: karpenter.ksroot.com/instance-family
           operator: In
           values: ["vc2"]
+        # On a node with 1 vCPU there is no room for the pod beside VKE's
+        # calico-typha, and Karpenter launches a second node for that.
+        - key: karpenter.ksroot.com/instance-cpu
+          operator: Gt
+          values: ["1"]
       expireAfter: Never
       taints:
         - key: e2e.karpenter.ksroot.com/test
