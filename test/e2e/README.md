@@ -4,7 +4,7 @@ These run against a real VKE cluster with the chart installed in it. They check 
 
 **They spend money**, a dollar or two for the full suite, on whichever Vultr account the API key belongs to.
 
-**Status: first run on 2026-12-22** (VKE v1.36.8, controller run from a workstation rather than from the chart). Nine of thirteen scenarios passed; the other four were corrected afterwards and have not all been run to the end since, and `baseline-scale-up-down` has not yet passed as written. Details are in [the design page](../../docs/design.md). The path through `up.sh`, with the chart and image, has not been run.
+**Status: first run of the whole suite on 2026-12-30** (VKE v1.36.8 in `ord`, Karpenter 1.16, the chart installed by `up.sh`). It took an hour. Seventeen of 22 scenarios passed, and `drift-nodepool-template` when it was run again. Four have not passed: `drift-pool-altered` (a fault in the provider, not yet fixed), `consolidation-replace-node` (two small nodes where one is expected), `scheduling-vke-labels` (its expectation is to be corrected) and `scheduling-vpc-only` (the test cluster has no NAT Gateway). Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
 
 **[The live test plan](PLAN.md)** lists everything to be checked on a real cluster: these scenarios with their last results, the observations made by hand, and the order of a run.
 
@@ -37,8 +37,6 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `scheduling-tight-fit` | scheduling | | A pod that leaves little room on its plan runs on the first node launched for it |
 | `lifecycle-expiry` | lifecycle | | A node older than `expireAfter` is replaced, and is gone from Vultr too |
 | `gpu-scale-up-down` | gpu | | Only through `hack/e2e/gpu.sh`: a pod that asks for a GPU gets a GPU node and sees the GPU, an ordinary pod does not, and the node goes with the pod |
-
-Eight were added on 2026-12-23, pass the linter and have not yet been run: `scheduling-vke-labels`, `scheduling-vpc-only`, `lifecycle-node-reboot`, `nodeclass-user-data`, `lifecycle-orphan-pool`, `storage-volume-survives-replacement`, `scheduling-tight-fit` and `lifecycle-expiry`. The suite was adapted to shared node pools on 2026-12-26 and has not yet been run since.
 
 Selectors, for `make e2e E2E_SELECTOR=...`:
 
@@ -91,7 +89,7 @@ hack/e2e/metrics.py save ~/.local/state/karpenter-e2e/after.prom
 hack/e2e/metrics.py report ~/.local/state/karpenter-e2e/after.prom --since ~/.local/state/karpenter-e2e/before.prom
 ```
 
-Keep the report with the run's results. With `--strict` it exits with an error if any request to the Vultr API ended in a server error or without a response. This has not yet been used on a real run (written 2026-12-23).
+Keep the report with the run's results. With `--strict` it exits with an error if any request to the Vultr API ended in a server error or without a response.
 
 ### What the nodes were like
 
@@ -103,8 +101,6 @@ make e2e
 kill %1
 hack/e2e/record.py report ~/.local/state/karpenter-e2e/run.jsonl
 ```
-
-This has not yet been used on a real run (written 2026-12-24).
 
 ### Bringing up and tearing down
 

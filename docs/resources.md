@@ -58,7 +58,7 @@ spec:
 |---|---|---|---|
 | `tag` | string, up to 255 characters | Tag put on each node pool. VKE allows one tag per pool. | Replaces nodes (drift) |
 | `userData` | string, up to 64 KiB | Extra cloud-init in plain text, run on first boot. The provider base64-encodes it for the API. | Replaces nodes (drift) |
-| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. The VPC needs a [NAT Gateway](https://docs.vultr.com/how-to-deploy-a-vpc-only-vultr-kubernetes-engine-with-nat-gateway) for the nodes to reach the internet (Vultr's documentation, read 2026-12-26). Not yet tested on VKE. | Replaces nodes (drift) |
+| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. The VPC needs a [NAT Gateway](https://docs.vultr.com/how-to-deploy-a-vpc-only-vultr-kubernetes-engine-with-nat-gateway) for the nodes to reach the internet (Vultr's documentation, read 2026-12-26). Without one VKE refuses the node pool: 422 "VPC-only nodepools require a NAT Gateway" (seen on 2026-12-30, VKE v1.36.8 in `ord`). With one it is not yet tested. | Replaces nodes (drift) |
 | `poolReusePremiumPercent` | integer, 0 to 100 | How much more than the cheapest plan that fits a node may cost, in percent, if that lets it join an existing node pool. Default: 0. See [below](#specpoolreusepremiumpercent). | Affects new nodes and consolidation; not drift |
 | `kubelet` | object | What the nodes' kubelets reserve. See [below](#speckubelet). | Affects new scheduling decisions only |
 
@@ -189,7 +189,7 @@ Use these in NodePool requirements and in pod node selectors and affinities.
 | `topology.kubernetes.io/zone` | `ewr` | The region again: Vultr regions have no zones |
 | `karpenter.sh/nodepool` | `default` | Set by Karpenter |
 
-VKE sets labels of its own on every node. Karpenter has to know of them in advance: it sets aside room on a new node only for the DaemonSets whose node selector it can tell the node will match. The provider declares these, with the values seen on VKE v1.36.8 on 2026-12-22 (on `vc2` plans, in pools that were not VPC-only):
+VKE sets labels of its own on every node. Karpenter has to know of them in advance: it sets aside room on a new node only for the DaemonSets whose node selector it can tell the node will match. The provider declares these, with the values seen on VKE v1.36.8 on 2026-12-22 (on `vc2` plans, in pools that were not VPC-only) and again on 2026-12-30 (on a `vhf` plan):
 
 | Label | Declared as | Notes |
 |---|---|---|

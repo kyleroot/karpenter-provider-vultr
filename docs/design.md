@@ -47,7 +47,7 @@ Karpenter's scheduler and `cheapestCompatible` choose the plan first, at the pri
 3. **Hand out free nodes**, active ones first, to the NodeClaims that have waited longest. A node is free if no NodeClaim has it, it has never registered, and its deletion was never asked for, or VKE refused it. A node that has been used is not handed on.
 4. **Count what is coming:** nodes that a pool's size promises and that are not listed yet.
 5. **Grow a pool** for those still lacking, by one request for the whole batch. Of several pools that can grow, take the largest, so that small ones empty over time. The request states the size wanted, never a difference, so that repeating it adds nothing.
-6. **Create a pool** only if none can grow, with the whole batch as its quantity. The quota (`VKE_NODE_POOL_QUOTA`, off by default until the real cap is known) is checked here only, and exceeding it is a plain retryable error, never a capacity error.
+6. **Create a pool** only if none can grow (at present VKE refuses it if another of the same kind exists, see [milestone 11](#milestones)), with the whole batch as its quantity. The quota (`VKE_NODE_POOL_QUOTA`, off by default until the real cap is known) is checked here only, and exceeding it is a plain retryable error, never a capacity error.
 
 A pool cannot grow while its autoscaler is on; while a node of it has been pending for 15 minutes; while it has listed fewer nodes than its size for 4 minutes; for 10 minutes after VKE refused to grow it; or when its size has twice in a row not gone down after a deletion. If the reported size only trails a deletion made a moment ago, the provider waits instead of creating a pool.
 
@@ -118,7 +118,7 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
 - **Get / List:** the nodes of owned pools, one NodeClaim each. If VKE has replaced a node inside a pool, Get reports not-found so core retires the claim.
 - **GetInstanceTypes:** cached catalogue minus unavailable offerings.
 - **GetDriftStatus:** NodeClass hash mismatch, or a pool that has its autoscaler on or another plan than the NodeClaim's instance-type label names (both reported as `NodePoolAltered`). A pool's size is not drift: it changes with every launch. Drift is always resolved by a new node, never by a reboot.
-- **RepairPolicies:** a node whose `Ready` condition has been `False` or `Unknown` for 30 minutes is replaced, with at most 10 minutes for its pods to leave. Used only with core's `NodeRepair` gate, which is off by default. Thirty minutes is well beyond the time a node takes to join, and is what Vultr's cluster-autoheal waits by default (its README, read 2026-12-29). What VKE itself does with such a node is not yet known ([#47](https://github.com/kyleroot/karpenter-provider-vultr/issues/47)).
+- **RepairPolicies:** a node whose `Ready` condition has been `False` or `Unknown` for 30 minutes is replaced, with at most 10 minutes for its pods to leave. Used only with core's `NodeRepair` gate, which is off by default. Thirty minutes is well beyond the time a node takes to join, and is what Vultr's cluster-autoheal waits by default (its README, read 2026-12-29). VKE itself did nothing about a halted instance in the 30 minutes it was watched on 2026-12-30 ([#47](https://github.com/kyleroot/karpenter-provider-vultr/issues/47)).
 - **Reboot:** not implemented. VKE's "recycle" replaces the node: by Vultr's documentation (read 2026-12-26) it adds the new node, then drains and removes the old one. The instance itself could be rebooted through Vultr's instance API, which the provider does not use.
 - **Errors:** plan-unavailable maps to an insufficient-capacity error and a roughly 3-minute unavailable-offerings entry; unrecognised 400s are logged, not guessed at.
 - **Zone:** the region id is used as the zone value, as the Linode provider does. The Vultr CSI driver uses its own bare `region` key, so there is no collision.
@@ -127,14 +127,14 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
   - The provider's node controller (`pkg/controllers/node`) lifts that taint once core has registered the node, and again each time it returns. Between VKE's putting it back and the controller's lifting it, new pods stay off the node for a moment, and Karpenter's scheduler may see the node as tainted. The taint is declared to core as one that passes, so that a node which has it is not taken for unusable.
   - Core logs and reports with an event, `UnregisteredTaintMissing`, that a node registered without core's taint. This is expected.
   - Startup taints are not put on the pool, since VKE would restore them after their owner had removed them. Core adds them when it registers the node, while the provider's taint still keeps pods away.
-  - Still to check: whether a node reboot brings pool taints back.
+  - A reboot did not bring the taint back: it was not seen in the three minutes after one (2026-12-30, VKE v1.36.8 in `ord`). A pool taint removed by hand stayed away for the eight minutes in which the pool did not grow, and was back 1 minute 40 seconds after it began to. A taint that is not on the pool was never removed.
 
 ### Instance catalogue
 
 - Source: `GET /v2/plans` plus `GET /v2/regions/{id}/availability`, refreshed hourly and every 5 minutes respectively, serving the last good copy on failure.
 - Filter: at least 1 vCPU and 2 GB, on-demand deployable, available in the cluster's region, type in the allowlist (default `vc2`, `vhf`, `vhp`, `voc`; GPU `vcg` and `vdm` opt-in and not yet tested on VKE; `vx1` boots from block storage and is not offered).
 - Price: the region's `location_cost` hourly rate if present, else `hourly_cost`.
-- Capacity: plan vCPU, RAM less 5% VM overhead, 97% of the plan's disk, 110 pods. Reserved: 200m CPU and 200Mi memory on every plan, as VKE's kubelet is configured (measured on v1.36; plans above 4 GB not yet measured).
+- Capacity: plan vCPU, RAM less 5% VM overhead, 97% of the plan's disk, 110 pods. Reserved: 200m CPU and 200Mi memory on every plan, as VKE's kubelet is configured (measured on v1.36; estimates held on 2026-12-30 on a plan of 8 GB, larger ones not yet measured).
 - Every offering is `on-demand`.
 - Every instance type also carries `node.kubernetes.io/kube-proxy-ds-ready=true`, a label VKE sets on all its nodes and its kube-proxy DaemonSet selects on. Core sets aside room on a new node only for DaemonSets whose node selector it knows the node will match. Without this, kube-proxy's 100m CPU was left out, and a pod that only just fitted the chosen plan never ran while Karpenter launched one node after another for it (seen live on 2026-12-22). Three other labels VKE sets were added on 2026-12-23 with the values seen that day: `vultr.com/baremetal=false`, `vke.vultr.com/gpu=false` on plans without a GPU, and `vke.vultr.com/private-only-node=false` unless the NodeClass is VPC-only. What a GPU plan and a VPC-only pool get has not been observed, so the labels are declared absent there ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)).
 
@@ -194,8 +194,25 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
    - **Dates:** `date_created` of a pool, in listings and in the answer to a `PATCH`, was five hours earlier than the pool's creation although marked as UTC; in the answer to the creation it was right. The provider no longer uses it, and times pending pools itself.
    - **The cluster's own network** (VPC) was still there after `terraform destroy`, and was removed by hand. `hack/e2e/down.sh` does this now.
    - Creating the cluster took about 17 minutes; its system pool was active after about ten.
-10. **Shared node pools (built 2026-12-26)**, with state-machine properties. Tested against the fake API only; not yet run on a real cluster.
-11. **Finish the live suite, first release.**
+10. **Shared node pools (built 2026-12-26)**, with state-machine properties. First run on a real cluster on 2026-12-30, see below.
+11. **First run of the whole live suite (2026-12-30)** on VKE v1.36.8 in `ord`, with the chart installed in the cluster (one replica), Karpenter 1.16 and the image of commit `cf20d75`. That is before the change of the same day by which a pool is left alone for 2 minutes. Results:
+    - **Suite:** 17 of 22 scenarios passed in one hour, and NodePool template drift when run again. Each result is in the [test plan](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/PLAN.md#scenarios).
+    - **A fault in the provider, not yet fixed.** VKE wants the `label` of a node pool to be unique in its cluster: 422 `Cannot add NodePool: cannot have duplicate node pool labels`. The provider makes it from the plan and the pool key, so a second pool of the same kind gets the name of the first and is refused. Seen when a pool had been altered; from the code the same holds beside a pool that cannot grow. The launch was tried again without end (63 refusals in the suite), and Karpenter held back other replacements while its NodeClaim had no node. The fake API accepts duplicates, which is why no test showed it.
+    - **Requests:** 743 in that hour, none retried, none rate-limited, none ended in a server error. 587 listed the pools (0.16 seconds on average); 15 pools were created, and 10 times one was grown (0.4 seconds); 10 single nodes (2.2 seconds) and 15 pools (9 seconds) were deleted. 63 were refused with 422.
+    - **Wait for a node's id:** 2.1 seconds on average for 25 NodeClaims, all within 10.
+    - **Time to Ready:** 157 to 218 seconds in the suite, of which 116 to 172 until the node registered. `vc2-1c-2gb` in checks by hand: 226 to 301. Two nodes took 618 and 677 seconds to register, each the next one in a pool that had just lost an instance; the reason is not known.
+    - **Allocatable:** never estimated too high, on `vc2` plans of 1, 2 and 4 vCPUs, `vhf-2c-2gb` and `vhp-2c-2gb-amd`. A pod that only just fits its plan ran on the first node.
+    - **`calico-typha`**, one of VKE's own Deployments, lands on Karpenter's nodes without Karpenter planning for it (250m CPU, 256Mi, high priority). On nodes with 1 vCPU it preempted running pods and led to more nodes than were needed. A remedy is still to be chosen.
+    - **A destroyed instance** in an active pool was replaced by VKE within half a minute. Karpenter retired its NodeClaim after about 50 seconds and collected the new node some three minutes later.
+    - **A halted instance** was left as it was for the 30 minutes watched: Node NotReady, pool `active`, same instance.
+    - **VKE's own autoscaler** changed no pool in 30 minutes with five pods that nothing could take.
+    - **Block storage:** a volume followed its pod to the replacement node with its data. PersistentVolumes carry no node affinity.
+    - **`userData`** runs on a node's first boot.
+    - **`vpcOnly`** pools are refused in a network without a NAT Gateway: 422 `VPC-only nodepools require a NAT Gateway`.
+    - **Labels:** VKE sets the four the provider declares. Karpenter sets `node.kubernetes.io/instance-type` and `topology.kubernetes.io/region` at registration, before Vultr's cloud controller manager does.
+    - **A LoadBalancer Service** went on working while drift replaced its node: 63 of 66 requests were answered.
+    - **Teardown** left nothing of the run. The run cost $1.68.
+12. **Finish the live suite, first release.**
 
 The spike cost about $1.50. Open work is tracked in the repository's GitHub issues.
 
