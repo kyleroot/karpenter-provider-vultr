@@ -59,7 +59,7 @@ RESOURCES = ("cpu", "memory", "ephemeral-storage", "pods", "nvidia.com/gpu")
 VKE_LABELS = ("node.kubernetes.io/instance-type", "topology.kubernetes.io/region", "node.kubernetes.io/kube-proxy-ds-ready",
               "vke.vultr.com/gpu", "vke.vultr.com/private-only-node", "vultr.com/baremetal")
 # Of these, the ones Karpenter sets when the node registers, before Vultr's
-# cloud controller manager comes to them (seen 2026-12-30, VKE v1.36.8).
+# cloud controller manager comes to them (seen 2026-12-30, VKE v1.36.8 in ord).
 KARPENTER_FIRST = {"node.kubernetes.io/instance-type", "topology.kubernetes.io/region"}
 ERRORS = (OSError, http.client.HTTPException, ValueError, KeyError, subprocess.SubprocessError)
 

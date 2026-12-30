@@ -132,7 +132,7 @@ When teardown cannot finish (changed after the run of 2026-12-22, and since trie
 - Volumes and load balancers that have not gone are listed. They are Vultr resources of their own; `hack/cleanup-account.py --everything` shows whether they are still in the account.
 - If `terraform destroy` fails, the kubeconfig is put back, so the cluster can still be reached.
 - A cluster that VKE refuses to delete has its active node pools deleted, so that their nodes stop billing. What remains is an empty cluster and the pool that never became active, which only Vultr support can remove.
-- The script exits with an error and says what is left: each cluster, its node pools with their status and nodes, and Vultr's last answer to deleting them. It then lists the account's other instances, load balancers, volumes and VPCs, which it does not touch.
+- The script exits with an error and says what is left: each cluster, its node pools with their status and nodes, and Vultr's last answer to deleting them. It then lists the account's other instances, load balancers, volumes, NAT Gateways and VPCs, which it does not touch.
 
 The network that VKE makes for a cluster, named `VKE-Network-` and the cluster's id, stayed behind after `terraform destroy` on 2026-12-26. `down.sh` removes it once the cluster is gone, and no other. (Tried only against a stand-in for the API.)
 

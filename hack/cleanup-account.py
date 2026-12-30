@@ -10,7 +10,7 @@ Two scopes:
                 load balancers and block storage linked to them. Also the
                 networks (VPCs) whose description starts with --prefix, as
                 hack/test-cluster names its own, and their NAT Gateways.
-                These are deleted only once no such cluster is left.
+                These are deleted only once the cluster of that name is gone.
 
   --everything  Additionally every instance, load balancer, block storage
                 volume, NAT Gateway and VPC in the account. For an account used ONLY for
@@ -52,6 +52,10 @@ API = "https://api.vultr.com/v2"
 class APIError(Exception):
     """The API could not be asked what is there."""
 
+    def __init__(self, message, status=0):
+        super().__init__(message)
+        self.status = status
+
 
 class Vultr:
     def __init__(self, key):
@@ -87,8 +91,8 @@ class Vultr:
             sep = "&" if "?" in path else "?"
             status, body = self.call("GET", f"{path}{sep}per_page=500" + (f"&cursor={cursor}" if cursor else ""))
             if status != 200:
-                raise APIError(f"listing {path}: {answer(status, body)}")
-            items += body.get(key, [])
+                raise APIError(f"listing {path}: {answer(status, body)}", status)
+            items += body.get(key) or []
             cursor = body.get("meta", {}).get("links", {}).get("next", "")
             if not cursor:
                 return items
@@ -114,16 +118,27 @@ CLUSTER_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 def network(vultr, vpc, name):
     """A VPC and, before it, its NAT Gateways, which bill on their own."""
     path = f"/vpcs/{vpc['id']}"
-    gateways = vultr.list(path + "/nat-gateway", "nat_gateways")
+    try:
+        gateways = vultr.list(path + "/nat-gateway", "nat_gateways")
+    except APIError as err:
+        if err.status != 404:
+            raise
+        gateways = []  # the VPC has gone since it was listed
     return [("NAT gateway", g["id"], f"{g.get('label') or '(no label)'} in VPC {vpc['id']}", f"{path}/nat-gateway/{g['id']}")
             for g in gateways] + [("VPC", vpc["id"], name, path)]
 
 
 def find(vultr, prefix, everything, network_of=None):
     """What is in scope, as (what, id, name, path to delete it by). The path
-    is None for a network that a cluster in scope may still be using."""
+    is None for a network that a cluster is still using, going by its name:
+    the cluster's label, or the name VKE gives."""
     found = []
     clusters = vultr.list("/kubernetes/clusters", "vke_clusters")
+    used = {c.get("label") for c in clusters} | {"VKE-Network-" + c["id"] for c in clusters}
+
+    def held(vpc, name):
+        wait = vpc.get("description") and vpc["description"] in used
+        return [(*item, None if wait else path) for *item, path in network(vultr, vpc, name)]
     for cluster in clusters:
         if everything or cluster.get("label", "").startswith(prefix):
             pools = len(cluster.get("node_pools") or [])
@@ -133,7 +148,7 @@ def find(vultr, prefix, everything, network_of=None):
         for what, path, key, delete, name in KINDS:
             for r in vultr.list(path, key):
                 if what == "VPC":
-                    found += network(vultr, r, name(r))
+                    found += held(r, name(r))
                 else:
                     found.append((what, r["id"], name(r), delete.format(id=r["id"])))
     else:
@@ -143,8 +158,7 @@ def find(vultr, prefix, everything, network_of=None):
             if gone and description == "VKE-Network-" + network_of:
                 found += network(vultr, r, f"{description}, the network of a cluster that is gone")
             elif description.startswith(prefix):
-                needed = any(what == "cluster" for what, *_ in found)
-                found += [(*item, None if needed else path) for *item, path in network(vultr, r, description)]
+                found += held(r, description)
     return found
 
 
@@ -192,15 +206,17 @@ def report_rest(vultr, out):
     for what, path, key, _, name in KINDS:
         try:
             resources = vultr.list(path, key)
+            lines = [(w, rid, n) for r in resources for w, rid, n, _ in
+                     (network(vultr, r, name(r)) if what == "VPC" else [(what, r["id"], name(r), None)])]
         except APIError as err:
             out(f"  {what:<14} NOT KNOWN: {err}")
             empty = False
             continue
-        for r in resources:
-            out(f"  {what:<14} {r['id']}  {name(r)}")
+        for w, rid, n in lines:
+            out(f"  {w:<14} {rid}  {n}")
             empty = False
     if empty:
-        out("  nothing: no instance, load balancer, block storage volume or VPC")
+        out("  nothing: no instance, load balancer, block storage volume, NAT Gateway or VPC")
 
 
 def report_left(vultr, found, out, refused=None):
@@ -237,7 +253,7 @@ def report_left(vultr, found, out, refused=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--prefix", default="karpenter-test", help="cluster label prefix in scope (default: karpenter-test)")
-    parser.add_argument("--everything", action="store_true", help="also every instance, load balancer, volume and VPC; test-only accounts")
+    parser.add_argument("--everything", action="store_true", help="also every instance, load balancer, volume, NAT Gateway and VPC; test-only accounts")
     parser.add_argument("--network-of", metavar="CLUSTER_ID", help="also the private network VKE made for this cluster, once the cluster is gone")
     parser.add_argument("--delete", action="store_true", help="delete what is found; without it, only list")
     parser.add_argument("--wait", type=int, default=600, help="seconds to keep retrying until the account is clean (default: 600)")
@@ -269,8 +285,8 @@ def main():
     if not found:
         print("Nothing in scope.")
         return 0
-    for what, rid, name, _ in found:
-        print(f"{'would delete' if not args.delete else 'deleting':>12}  {what:<14} {rid}  {name}")
+    for what, rid, name, path in found:
+        print(f"{'would delete' if not args.delete else 'deleting' if path else 'later':>12}  {what:<14} {rid}  {name}")
         if what == "cluster" and not args.delete:
             pools = cluster_pools(vultr, rid)
             for line in ["its node pools could not be listed"] if pools is None else map(pool_line, pools):

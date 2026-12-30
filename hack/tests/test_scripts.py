@@ -55,6 +55,7 @@ class FakeVultr:
         self.vpcs = {}  # {id: description}
         self.refused_vpcs = set()
         self.gateways = {}  # {VPC id: {gateway id}}
+        self.vanished = set()  # VPCs still listed that are gone
 
     def _pools(self, cid):
         return [{"id": pid, "label": pid, "plan": "vc2-2c-4gb", "status": p["status"],
@@ -66,7 +67,11 @@ class FakeVultr:
         parts = path.split("?")[0].strip("/").split("/")
         if parts == ["vpcs"] and method == "GET":
             return 200, {"vpcs": [{"id": i, "description": d} for i, d in self.vpcs.items()]}
+        if parts == ["account"]:
+            return 200, {"account": {"email": "test@example.com"}}
         if parts[0] == "vpcs" and parts[2:3] == ["nat-gateway"]:
+            if parts[1] not in self.vpcs or parts[1] in self.vanished:
+                return 404, {"error": "not found"}
             there = self.gateways.get(parts[1], set())
             if method == "GET":
                 return 200, {"nat_gateways": [{"id": g, "label": "gw"} for g in sorted(there)]}
@@ -106,8 +111,7 @@ class FakeVultr:
             return 204, {}
         return 404, {"error": "not found"}
 
-    def list(self, path, key):
-        return self.call("GET", path)[1].get(key, [])
+    list = cleanup.Vultr.list
 
 
 class FakeTime:
@@ -330,7 +334,40 @@ class TestNetwork(unittest.TestCase):
         self.assertEqual((list(vultr.vpcs), vultr.gateways), (["net-1"], {"net-1": {"gw-1"}}))
         self.assertIn("gw-1", text.split("GAVE UP")[1])
 
-    def test_property_only_networks_with_the_prefix_go_and_never_before_the_clusters(self):
+    def test_another_cluster_that_is_stuck_does_not_keep_them(self):
+        vultr = FakeVultr({"c1": {"label": "karpenter-test-old", "pools": {"p": {"status": "pending", "nodes": 0}}}})
+        vultr.vpcs, vultr.gateways = {"net-1": "karpenter-test-new"}, {"net-1": {"gw-1"}}
+        self.run_main(vultr, "--delete", "--wait", "60")
+        self.assertEqual((vultr.vpcs, vultr.gateways), ({}, {"net-1": set()}))
+
+    def test_everything_has_the_gateways_too_and_waits_for_the_cluster(self):
+        for status, gone in (("active", True), ("pending", False)):
+            vultr = FakeVultr({"c1": {"label": "mine", "pools": {"p": {"status": status, "nodes": 0}}}})
+            vultr.vpcs = {"net-1": "mine", "net-2": "office"}
+            vultr.gateways = {"net-1": {"gw-1"}, "net-2": {"gw-2"}}
+            inner = vultr.list
+            vultr.list = lambda path, key: [] if key in ("instances", "load_balancers", "blocks") else inner(path, key)
+            with mock.patch.dict(os.environ, {"VULTR_TEST_ACCOUNT_EMAIL": "test@example.com"}):
+                _, text, _ = self.run_main(vultr, "--everything", "--delete", "--wait", "60")
+            self.assertIn("gw-1", text)
+            self.assertEqual(vultr.vpcs, {} if gone else {"net-1": "mine"})
+            self.assertEqual(vultr.gateways["net-1"], set() if gone else {"gw-1"})
+            self.assertEqual(vultr.gateways["net-2"], set())
+
+    def test_a_network_that_vanishes_while_it_is_looked_at_is_no_error(self):
+        vultr = FakeVultr({})
+        vultr.vpcs, vultr.vanished = {"net-1": "karpenter-test-e2e"}, {"net-1"}
+        status, text, _ = self.run_main(vultr, "--delete")
+        self.assertEqual(status, 0, text)
+
+    def test_the_rest_of_the_account_includes_its_gateways(self):
+        vultr = FakeVultr({"c1": {"label": "karpenter-test-e2e", "pools": {"p": {"status": "pending", "nodes": 0}}}})
+        vultr.vpcs, vultr.gateways = {"net-1": "office"}, {"net-1": {"gw-1"}}
+        _, text, _ = self.run_main(vultr, "--delete", "--wait", "0")
+        self.assertIn("gw-1", text.split("also holds")[1])
+        self.assertEqual(vultr.gateways, {"net-1": {"gw-1"}})
+
+    def test_property_only_networks_with_the_prefix_go_and_never_before_their_cluster(self):
         rng = random.Random(81)
         for _ in range(300):
             labels = ["karpenter-test-a", "karpenter-test-b", "karpenter-live", "x karpenter-test-a", "office", ""]
@@ -340,9 +377,9 @@ class TestNetwork(unittest.TestCase):
             vultr.gateways = {v: {f"gw-{v}"} for v in vultr.vpcs if rng.random() < 0.6}
             vpcs, gateways = dict(vultr.vpcs), {v: set(g) for v, g in vultr.gateways.items()}
             self.run_main(vultr, "--delete", "--wait", "60")
-            stuck = any(c["label"].startswith("karpenter-test") for c in vultr.clusters.values())
+            left = {c["label"] for c in vultr.clusters.values()}
             for v, description in vpcs.items():
-                if description.startswith("karpenter-test") and not stuck:
+                if description.startswith("karpenter-test") and description not in left:
                     self.assertNotIn(v, vultr.vpcs)
                     self.assertFalse(vultr.gateways.get(v))
                 else:
