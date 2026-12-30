@@ -14,7 +14,7 @@ kubectl get nodeclaims.karpenter.sh -o wide
 kubectl get nodes -l karpenter.ksroot.com/managed
 ```
 
-In Vultr, Karpenter's node pools are the ones with the label `karpenter.ksroot.com/managed`. Its value is `shared`, or `true` on pools made before 2026-12-26, which held one node each. A shared pool is named after its plan, followed by a part of its key, for example `vc2-2c-4gb-1f0c9a3e`. The same kind of node can have more than one pool.
+In Vultr, Karpenter's node pools are the ones with the label `karpenter.ksroot.com/managed`. Its value is `shared`, or `true` on pools made before 2026-12-26, which held one node each. A shared pool is named after its plan, followed by a part of its key, for example `vc2-2c-4gb-1f0c9a3e`. Pools of the same kind are named alike, and VKE at present accepts only one of them in a cluster: see [Known limits](#known-limits).
 
 ```sh
 curl -s -H "Authorization: Bearer $VULTR_API_KEY" \
@@ -45,7 +45,7 @@ Once, on 2026-12-22, a pool's instance never started and the pool stayed `pendin
 
 VKE also refuses to delete a pool whose status is `active` while a node of it is not (seen on 2026-12-22, VKE v1.36.8 in `ewr`: 403 "Cannot close Node Pool until all nodes are active"). Karpenter keeps trying. Once VKE has refused for half an hour, the NodeClaim gets a `NodePoolDeletionRefused` warning event with VKE's last answer, the controller's log names the pool, and the `karpenter_vultr_node_pool_oldest_refused_deletion_seconds` metric shows how long it has lasted. A pool with no NodeClaim is only in the log and the metric. Whether such a refusal can last has not been observed; if it does, ask Vultr support.
 
-Deleting the VKE cluster removes its node pools and instances. The API refuses to delete a cluster while one of its pools is `pending`. The network (VPC) that VKE made for the cluster can stay behind, as it did on 2026-12-26 after a `terraform destroy`; it is named `VKE-Network-` and the cluster's id. While the cluster's instances are still going, deleting it can answer 400 (seen 2026-12-30); try again after a moment. Load balancers and block storage volumes that workloads created are separate Vultr resources and keep billing until deleted.
+Deleting the VKE cluster removes its node pools and instances. The API refuses to delete a cluster while one of its pools is `pending`. The network (VPC) that VKE made for the cluster can stay behind, as it did on 2026-12-26 after a `terraform destroy`; it is named `VKE-Network-` and the cluster's id. While the cluster's instances are still going, deleting the network can answer 400 (seen on 2026-12-30, VKE v1.36.8 in `ord`); try again after a moment. Load balancers and block storage volumes that workloads created are separate Vultr resources and keep billing until deleted.
 
 ## Upgrading the cluster's Kubernetes version
 
@@ -69,7 +69,7 @@ A node is replaced once its `Ready` condition has been `False` or `Unknown` for 
 
 Two things to know before turning it on:
 
-- Whether VKE replaces such a node by itself is not known. If it does, both could act on the same node. Nor is it known whether VKE agrees to delete a node in that state; if it refuses, see [Cleaning up by hand](#cleaning-up-by-hand).
+- VKE left a halted instance alone for the 30 minutes it was watched (once, on 2026-12-30, VKE v1.36.8 in `ord`). Whether it replaces such a node later is not known; if it does, both could act on the same node. Nor is it known whether VKE agrees to delete a node in that state; if it refuses, see [Cleaning up by hand](#cleaning-up-by-hand).
 - Do not let Vultr's [cluster-autoheal](https://github.com/vultr/cluster-autoheal) act on Karpenter's nodes at the same time. By default it also acts after 30 minutes (its README, read 2026-12-29).
 
 ## Cost
@@ -109,8 +109,9 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 | An `UnregisteredTaintMissing` event on each new NodeClaim | Expected. Karpenter looks for its own taint, and this provider uses another. See [Architecture](architecture.md#from-pending-pod-to-node). |
 | Karpenter's nodes briefly carry `karpenter.ksroot.com/unregistered:NoSchedule`, about once a minute | Expected while their pool grows: VKE applies the pool's taints again and Karpenter lifts this one. Running pods stay. If it does not go, the controller is not running. |
 | New nodes take about 2 minutes longer just after an upgrade or restart of the controller | Expected if they belong in a node pool that was there before. The new controller leaves such pools alone for 2 minutes, in case the one before it was still changing them. The same happens to one pool after the log says "no clear answer" about it. |
-| Karpenter creates a second pool of the same plan | The pools are for different taints or VultrNodeClass settings, or the first cannot grow: a node of it is stuck, VKE refused, or its autoscaler is on. The controller's log says when VKE refuses. |
-| Karpenter creates a pool for every batch of nodes, and the log says "VKE refused to grow a node pool" each time | VKE refuses every growth, not one pool's. If its answer in the log is a 403, the API key's user may lack the permission to change node pools. What Vultr answers to such a key has not yet been observed. `karpenter_vultr_api_requests_total{operation="resize_node_pool"}` counts the answers by status. |
+| Karpenter creates a second pool of the same plan | The pools are for different taints or VultrNodeClass settings. |
+| New nodes of one kind are not launched, and the log says "cannot have duplicate node pool labels" | The pool of that kind cannot grow (a node of it is stuck, VKE refused, or its autoscaler is on) or was altered, and VKE refuses a second one. This is a fault in the provider: see [Known limits](#known-limits). |
+| Karpenter tries to create a pool for every batch of nodes, and the log says "VKE refused to grow a node pool" each time | VKE refuses every growth, not one pool's. If its answer in the log is a 403, the API key's user may lack the permission to change node pools. What Vultr answers to such a key has not yet been observed. `karpenter_vultr_api_requests_total{operation="resize_node_pool"}` counts the answers by status. |
 
 ## Known limits
 

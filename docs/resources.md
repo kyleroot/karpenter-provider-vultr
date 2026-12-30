@@ -189,7 +189,7 @@ Use these in NodePool requirements and in pod node selectors and affinities.
 | `topology.kubernetes.io/zone` | `ewr` | The region again: Vultr regions have no zones |
 | `karpenter.sh/nodepool` | `default` | Set by Karpenter |
 
-VKE sets labels of its own on every node. Karpenter has to know of them in advance: it sets aside room on a new node only for the DaemonSets whose node selector it can tell the node will match. The provider declares these, with the values seen on VKE v1.36.8 on 2026-12-22 (on `vc2` plans, in pools that were not VPC-only) and again on 2026-12-30 (on a `vhf` plan):
+VKE sets labels of its own on every node. Karpenter has to know of them in advance: it sets aside room on a new node only for the DaemonSets whose node selector it can tell the node will match. The provider declares these, with the values seen on VKE v1.36.8 on 2026-12-22 (on `vc2` plans, in pools that were not VPC-only) and again on 2026-12-30 (on a `vhf` plan, in `ord`):
 
 | Label | Declared as | Notes |
 |---|---|---|
