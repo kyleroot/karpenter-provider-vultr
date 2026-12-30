@@ -16,7 +16,7 @@ Fair ==
        /\ SF_vars(LockPool(x)) /\ WF_vars(ListPools(x)) /\ WF_vars(ListNodes(x)) /\ WF_vars(ListClaims(x))
        /\ WF_vars(Merge(x)) /\ WF_vars(Remove(x)) /\ WF_vars(Removed(x)) /\ WF_vars(VkeDoes(x))
   /\ WF_vars(GCStart) /\ WF_vars(GCLooked) /\ SF_vars(GCPicks)
-  /\ \A p \in Pools : WF_vars(ExpectLapses(p)) /\ WF_vars(Settles(p))
+  /\ \A p \in Pools : WF_vars(ExpectLapses(p)) /\ WF_vars(RefusalLapses(p)) /\ WF_vars(Settles(p))
   /\ WF_vars(\E r \in late : VkeDoesLate(r) \/ VkeNeverDoes(r))
   /\ WF_vars(\E w \in oldWrites : OldWriteLands(w))
 FairSpec == Spec /\ Fair

@@ -41,17 +41,20 @@ The files are in `pkg/providers/instance/vke/`.
 | `ListPools`, `ListNodes`, `ListClaims`, `Merge` | `look`: the listing of pools, `launchesNow` with the two lists of `Snapshot`, and the part under `mu`, with `remember` and `settle` |
 | `Reconsider` | `reconsider`, after its look |
 | `Serve`, `Served` | `serve` with `assign` and `provide`, up to the request to VKE and after its answer |
+| `Refused` | `provide`, when VKE refuses to grow a pool: the next pool, or a new one |
 | `CreateReturn` | The end of `Create`: `result`, unlock, `leave` |
 | `DeleteStart`, `DeleteLooked` | `Delete` up to `release` |
 | `GCStart`, `GCLooked` | Garbage collection's `Reconcile`, with `Machines` |
 | `Remove`, `Removed` | `release`, `removeNode`, `Collect` and `deletePool`, up to the request and after its answer |
 | `ExpectLapses` | `settle`, after `settleTime` |
+| `RefusalLapses` | `room`, after `refusedGrowth` |
 | `Settles` | Not in the code: part of the possible fix |
 
 | Variable | Code |
 |---|---|
 | `launch` | `Provider.launches`; `gen` stands for the identity of a `*launch` |
 | `tried`, `expect` | The fields of `poolMemory` |
+| `refused` | The pools whose `poolMemory` has a `refusedAt` that still counts |
 | `unsettled` | Not in the code: part of the possible fix |
 | `lock` | `Provider.locks` |
 | `view` | The `view` that `look` returns, and the local variables of a call |

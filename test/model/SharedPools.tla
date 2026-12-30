@@ -16,7 +16,7 @@
 
    Left out: pending and stuck nodes, the 4-minute and 30-minute limits, the
    autoscaler, the quota, recycling, pools that keep their size, pools of
-   earlier versions, and the premium.                                       *)
+   earlier versions, the premium, and an answer that names another pool.    *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -54,6 +54,7 @@ VARIABLES
   launch,    \* p.launches: [on, act, node, key, unsure, err, gen]
   tried,     \* poolMemory.tried, of all pools
   expect,    \* poolMemory.expect, 0 for nothing
+  refused,   \* pools with a poolMemory.refusedAt that has not lapsed
   unsettled, \* only with FixUnclear: 1 a resize had no clear answer, so the
              \* pool is not grown; 2 its deletion had none, so its nodes are not
              \* handed out either; 3 the controller has just started and did not
@@ -65,7 +66,7 @@ VARIABLES
   faults, crashes, shrunk, twice
 
 outside == <<claim, registered, pool, nextNode, late, coreHas, oldWrites, faults, crashes, shrunk, twice>>
-memory  == <<launch, tried, expect, unsettled>>
+memory  == <<launch, tried, expect, refused, unsettled>>
 calls   == <<pc, view, req, resp>>
 vars    == <<outside, memory, lock, calls>>
 
@@ -82,7 +83,10 @@ NoSeen   == [pools |-> [p \in Pools |-> NoPool], reg |-> {},
              copy |-> [c \in Claims |-> NoLaunch], tried |-> {},
              unsettled |-> [p \in Pools |-> 0], holder |-> [n \in Nodes |-> None]]
 NoView   == [seen |-> NoSeen, what |-> "none", n |-> None, p |-> None,
-             key |-> None, plan |-> None, gen |-> 0, waiting |-> {}]
+             key |-> None, plan |-> None, gen |-> 0, waiting |-> {},
+             \* Read before the request and used after its answer: the sizes
+             \* of the pools concerned, and whether another may grow soon
+             size |-> [p \in Pools |-> 0], soon |-> FALSE]
 
 Init ==
   /\ claim = [c \in Claims |-> [st |-> "none", id |-> None]]
@@ -90,7 +94,7 @@ Init ==
   /\ pool = [p \in Pools |-> NoPool]
   /\ coreHas = [c \in Claims |-> None]
   /\ launch = [c \in Claims |-> NoLaunch]
-  /\ tried = {} /\ expect = [p \in Pools |-> 0] /\ unsettled = [p \in Pools |-> 0]
+  /\ tried = {} /\ refused = {} /\ expect = [p \in Pools |-> 0] /\ unsettled = [p \in Pools |-> 0]
   /\ lock = [k \in Kinds |-> None]
   /\ pc = [x \in Procs |-> "idle"] /\ view = [x \in Procs |-> NoView]
   /\ req = [x \in Procs |-> NoReq] /\ resp = [x \in Procs |-> NoResp]
@@ -121,8 +125,8 @@ Free(v, p) == IF Unsettled(v, p) >= 2 THEN {}
               ELSE {n \in v.pools[p].nodes : v.holder[n] = None /\ n \notin v.reg /\ n \notin tried \cup v.tried}
 Coming(v, p) == Max(0, Size(v, p) - Cardinality(v.pools[p].nodes))
 \* room().canGrow and room().wait
-CanGrow(v, p) == v.pools[p].size <= Size(v, p) /\ Unsettled(v, p) = 0
-Waits(v, p)   == v.pools[p].size > Size(v, p) \/ Unsettled(v, p) > 0
+CanGrow(v, p) == p \notin refused /\ v.pools[p].size <= Size(v, p) /\ Unsettled(v, p) = 0
+Waits(v, p)   == (p \notin refused /\ v.pools[p].size > Size(v, p)) \/ Unsettled(v, p) > 0
 RECURSIVE Sum(_, _)
 Sum(f, T) == IF T = {} THEN 0 ELSE LET e == CHOOSE e \in T : TRUE IN f[e] + Sum(f, T \ {e})
 
@@ -141,7 +145,7 @@ CreateStart(x, k) ==
      /\ view' = [view EXCEPT ![x] = [NoView EXCEPT !.what = IF other THEN "reconsider" ELSE "create",
                                        !.key = IF l.on THEN l.key ELSE k, !.plan = k, !.gen = l.gen]]
      /\ Goto(x, "lock")
-     /\ UNCHANGED <<outside, tried, expect, unsettled, lock, req, resp>>
+     /\ UNCHANGED <<outside, tried, expect, refused, unsettled, lock, req, resp>>
 
 \* CloudProvider.Delete -> Provider.Delete; core calls it only with an id
 DeleteStart(x) ==
@@ -180,7 +184,7 @@ LockLaunch(x) ==
         \/ /\ IF view[x].what = "create" THEN ~(Mine(x) /\ l.err # "none") ELSE ~settled
            /\ view' = [view EXCEPT ![x].key = k]
            /\ lock' = [lock EXCEPT ![k] = x] /\ Goto(x, "list2") /\ UNCHANGED launch
-     /\ UNCHANGED <<outside, tried, expect, unsettled, req, resp>>
+     /\ UNCHANGED <<outside, tried, expect, refused, unsettled, req, resp>>
 
 \* p.lock(lockKey(pool)), in release() and Collect()
 LockPool(x) ==
@@ -225,13 +229,15 @@ Merge(x) ==
          holders(n) == {c \in Claims : v.claims[c].id = n}
               \cup {c \in Claims : launch[c].on /\ launch[c].node = n /\ ~drop(c) /\ v.claims[c].id = None}
               \cup {c \in Claims : v.copy[c].on /\ v.copy[c].node = n /\ ~gone(c) /\ v.claims[c].id = None}
-     IN /\ launch' = [c \in Claims |-> IF drop(c) THEN [NoLaunch EXCEPT !.gen = launch[c].gen] ELSE launch[c]]
+     IN \* No call is under way for a launch that is dropped, so gen can stay.
+        /\ launch' = [c \in Claims |-> IF drop(c) THEN [NoLaunch EXCEPT !.gen = launch[c].gen] ELSE launch[c]]
         /\ view' = [view EXCEPT ![x].seen =
               IF pc[x] = "merge1" /\ view[x].what = "delete" THEN [NoSeen EXCEPT !.pools = v.pools]
               ELSE [v EXCEPT !.copy = NoSeen.copy, !.holder =
                 [n \in Nodes |-> IF holders(n) = {} THEN None ELSE CHOOSE c \in holders(n) : TRUE]]]
         /\ tried' = {n \in tried : PoolOf(v, n) # {} \/ (FixUnclear /\ n \notin v.tried)}
         /\ expect' = [p \in Pools |-> IF p \notin Up(v) \/ v.pools[p].size = expect[p] THEN 0 ELSE expect[p]]
+        /\ refused' = refused \cap Up(v)
         /\ unsettled' = [p \in Pools |-> IF p \in Up(v) \/ v.unsettled[p] = 0 THEN unsettled[p] ELSE 0]
   /\ Goto(x, IF pc[x] = "merge1" THEN "decide1" ELSE "decide2")
   /\ UNCHANGED <<outside, lock, req, resp>>
@@ -239,13 +245,17 @@ Merge(x) ==
 \* settle(): what is expected of a pool's size lapses after settleTime
 ExpectLapses(p) ==
   /\ expect[p] # 0 /\ expect' = [expect EXCEPT ![p] = 0]
-  /\ UNCHANGED <<outside, launch, tried, unsettled, lock, calls>>
+  /\ UNCHANGED <<outside, launch, tried, refused, unsettled, lock, calls>>
+\* room(): a pool that VKE refused to grow may be asked again after refusedGrowth
+RefusalLapses(p) ==
+  /\ p \in refused /\ refused' = refused \ {p}
+  /\ UNCHANGED <<outside, launch, tried, expect, unsettled, lock, calls>>
 \* FixUnclear: the provider has waited long enough (A4)
 Settles(p) ==
   /\ unsettled[p] # 0 /\ oldWrites = {} /\ \A r \in late : r.p # p
   /\ \A x \in Procs : ~(pc[x] = "wait" /\ req[x].p = p)
   /\ unsettled' = [unsettled EXCEPT ![p] = 0]
-  /\ UNCHANGED <<outside, launch, tried, expect, lock, calls>>
+  /\ UNCHANGED <<outside, launch, tried, expect, refused, lock, calls>>
 
 ----------------------------------------------------------------------------
 (* launch.go *)
@@ -275,7 +285,7 @@ Reconsider(x) ==
                   ELSE [a EXCEPT ![c].unsure = FALSE, ![c].key = IF a[c].node = None THEN view[x].plan ELSE @]
   /\ view' = [view EXCEPT ![x].seen = NoSeen, ![x].what = "create"]
   /\ Unlock(x) /\ Goto(x, "lock")
-  /\ UNCHANGED <<outside, tried, expect, unsettled, req, resp>>
+  /\ UNCHANGED <<outside, tried, expect, refused, unsettled, req, resp>>
 
 \* serve(): assign(), then what provide() decides
 Serve(x) ==
@@ -292,14 +302,42 @@ Serve(x) ==
      IN /\ launch' = a[1]
         /\ IF Cardinality(ws) <= coming \/ (grow = {} /\ \E p \in SameKind(v, k) : Waits(w, p))
            THEN Goto(x, "return") /\ UNCHANGED req /\ view' = [view EXCEPT ![x].seen = NoSeen]
-           ELSE /\ Goto(x, "wait") /\ view' = [view EXCEPT ![x].seen = w, ![x].waiting = ws]
+           ELSE /\ Goto(x, "wait")
+                /\ view' = [view EXCEPT ![x].seen = w, ![x].waiting = ws,
+                     ![x].size = [p \in Pools |-> IF p \in grow THEN Size(w, p) ELSE 0],
+                     ![x].soon = grow # {} /\ \E p \in SameKind(v, k) : Waits(w, p)]
                 /\ req' = [req EXCEPT ![x] =
                      IF grow # {}
                      THEN [op |-> "resize", p |-> largest, n |-> None, size |-> Size(w, largest) + lacking, kind |-> k]
                      ELSE [op |-> "create", p |-> None, n |-> None, size |-> lacking, kind |-> k]]
-  /\ UNCHANGED <<outside, tried, expect, unsettled, lock, resp>>
+  /\ UNCHANGED <<outside, tried, expect, refused, unsettled, lock, resp>>
 
-\* serve() after VKE's answer to provide()/createPool()
+\* provide(): VKE refuses to grow a pool, and not for want of the plan.  The
+\* next one is tried, by what was read before the first; after the last, a pool
+\* is created, unless one may be grown soon.
+Refused(x) ==
+  /\ pc[x] = "wait" /\ view[x].what = "create" /\ resp[x].r = "refused" /\ req[x].op = "resize"
+  /\ refused' = refused \cup {req[x].p}
+  /\ LET size == [view[x].size EXCEPT ![req[x].p] = 0]
+         lacking == req[x].size - view[x].size[req[x].p]
+         grow == {p \in Pools : size[p] > 0}
+         largest == CHOOSE p \in grow : \A o \in grow : size[p] >= size[o]
+         ws == view[x].waiting
+         calm == [d \in Claims |-> IF d \in ws THEN [launch[d] EXCEPT !.unsure = FALSE] ELSE launch[d]]
+     IN IF grow = {} /\ view[x].soon
+        THEN /\ launch' = Assigned(calm, view[x].seen, view[x].key)[1]
+             /\ Goto(x, "return") /\ req' = [req EXCEPT ![x] = NoReq]
+             /\ view' = [view EXCEPT ![x].seen = NoSeen, ![x].waiting = {}, ![x].size = NoView.size, ![x].soon = FALSE]
+        ELSE /\ view' = [view EXCEPT ![x].size = size]
+             /\ req' = [req EXCEPT ![x] =
+                  IF grow # {} THEN [op |-> "resize", p |-> largest, n |-> None, size |-> size[largest] + lacking, kind |-> view[x].key]
+                  ELSE [op |-> "create", p |-> None, n |-> None, size |-> lacking, kind |-> view[x].key]]
+             /\ UNCHANGED <<launch, pc>>
+  /\ resp' = [resp EXCEPT ![x] = NoResp]
+  /\ UNCHANGED <<outside, tried, expect, unsettled, lock>>
+
+\* serve() after VKE's answer to provide()/createPool().  A refusal here is one
+\* that ends the attempt: the plan is not available, or creating was refused.
 Served(x) ==
   /\ pc[x] = "wait" /\ view[x].what = "create" /\ resp[x].r # "none"
   /\ LET c == Of(x)
@@ -317,9 +355,9 @@ Served(x) ==
         /\ unsettled' = IF FixUnclear /\ r = "error" /\ resized
                         THEN [unsettled EXCEPT ![req[x].p] = Max(@, 1)] ELSE unsettled
   /\ Goto(x, "return")
-  /\ view' = [view EXCEPT ![x].seen = NoSeen, ![x].waiting = {}]
+  /\ view' = [view EXCEPT ![x].seen = NoSeen, ![x].waiting = {}, ![x].size = NoView.size, ![x].soon = FALSE]
   /\ req' = [req EXCEPT ![x] = NoReq] /\ resp' = [resp EXCEPT ![x] = NoResp]
-  /\ UNCHANGED <<outside, tried, lock>>
+  /\ UNCHANGED <<outside, tried, refused, lock>>
 
 \* The end of Create: result(), unlock, leave().  Without a node it returns
 \* ErrPending or an error, and core calls it again.
@@ -332,7 +370,7 @@ CreateReturn(x) ==
      /\ twice' = (twice \/ ((LateWrites => crashes = 0) /\ n # None /\ had \notin {None, n} /\ \E p \in Pools : had \in pool[p].nodes))
      /\ launch' = IF Mine(x) THEN [launch EXCEPT ![c].act = @ - 1] ELSE launch
      /\ Unlock(x) /\ End(x)
-     /\ UNCHANGED <<claim, registered, pool, nextNode, late, oldWrites, faults, crashes, shrunk, tried, expect, unsettled>>
+     /\ UNCHANGED <<claim, registered, pool, nextNode, late, oldWrites, faults, crashes, shrunk, tried, expect, refused, unsettled>>
 
 ----------------------------------------------------------------------------
 (* remove.go *)
@@ -347,7 +385,7 @@ DeleteLooked(x) ==
              /\ launch' = IF launch[x].on THEN [launch EXCEPT ![x] = Forgotten(@)] ELSE launch
         ELSE /\ Goto(x, "lock") /\ UNCHANGED launch
              /\ view' = [view EXCEPT ![x].seen = NoSeen, ![x].key = v.pools[CHOOSE p \in ps : TRUE].kind]
-  /\ UNCHANGED <<outside, tried, expect, unsettled, lock, req, resp>>
+  /\ UNCHANGED <<outside, tried, expect, refused, unsettled, lock, req, resp>>
 
 \* Machines() and Reconcile: choose something that no NodeClaim has and that is
 \* not to be kept.  Collect()'s own first look adds nothing and is left out.
@@ -381,7 +419,8 @@ Remove(x) ==
                         \/ v.holder[n] \notin {None, x}
          ask(op) == /\ req' = [req EXCEPT ![x] = [op |-> op, p |-> p, n |-> n, size |-> 0, kind |-> None]]
                     /\ Goto(x, "wait") /\ UNCHANGED <<resp, lock>>
-                    /\ view' = [view EXCEPT ![x].seen = [NoSeen EXCEPT !.pools[p] = v.pools[p]]]
+                    /\ view' = [view EXCEPT ![x].seen = [NoSeen EXCEPT !.tried = tried \cap {n}],
+                                            ![x].size[p] = Size(v, p)]
          stop == Unlock(x) /\ End(x) /\ UNCHANGED tried
      IN IF n = None
         THEN IF v.pools[p].st = "up" /\ nodes = {} THEN ask("delpool") /\ UNCHANGED tried ELSE stop
@@ -391,19 +430,21 @@ Remove(x) ==
         ELSE IF last THEN ask("delpool") /\ UNCHANGED tried
         ELSE IF unclear THEN stop
         ELSE ask("delnode") /\ tried' = tried \cup {n}
-  /\ UNCHANGED <<outside, launch, expect, unsettled>>
+  /\ UNCHANGED <<outside, launch, expect, refused, unsettled>>
 
 \* removeNode()/deletePool() after VKE's answer
 Removed(x) ==
   /\ pc[x] = "wait" /\ view[x].what \in {"delete", "collect"} /\ resp[x].r # "none"
   /\ LET p == req[x].p
      IN /\ expect' = IF resp[x].r = "ok" /\ req[x].op = "delnode"
-                     THEN [expect EXCEPT ![p] = Max(1, Size(view[x].seen, p) - 1)] ELSE expect
+                     THEN [expect EXCEPT ![p] = Max(1, view[x].size[p] - 1)] ELSE expect
         /\ unsettled' = IF FixUnclear /\ resp[x].r = "error" /\ req[x].op = "delpool"
                         THEN [unsettled EXCEPT ![p] = Max(@, 2)] ELSE unsettled
-        /\ tried' = IF resp[x].r = "refused" THEN tried \ {req[x].n} ELSE tried
+        \* Refused, so the node is not going; but after an earlier attempt
+        \* whose answer was lost, it still may be.
+        /\ tried' = IF resp[x].r = "refused" THEN tried \ ({req[x].n} \ view[x].seen.tried) ELSE tried
   /\ Unlock(x) /\ End(x)
-  /\ UNCHANGED <<outside, launch>>
+  /\ UNCHANGED <<outside, launch, refused>>
 
 ----------------------------------------------------------------------------
 (* Environment: Karpenter core and users *)
@@ -494,7 +535,7 @@ VkeDoesLate(r) ==
        /\ unsettled' = IF FixUnclear /\ r.op = "create" /\ crashes > 0
                        THEN [unsettled EXCEPT ![who] = 3] ELSE unsettled
   /\ late' = late \ {r}
-  /\ UNCHANGED <<claim, registered, coreHas, oldWrites, faults, crashes, twice, launch, tried, expect, lock, calls>>
+  /\ UNCHANGED <<claim, registered, coreHas, oldWrites, faults, crashes, twice, launch, tried, expect, refused, lock, calls>>
 \* or never, after all
 VkeNeverDoes(r) ==
   /\ late' = late \ {r}
@@ -507,7 +548,7 @@ Takeover ==
   /\ oldWrites' = IF LateWrites THEN oldWrites \cup {<<c, coreHas[c]>> : c \in {d \in Claims : coreHas[d] # None}} ELSE {}
   /\ coreHas' = [c \in Claims |-> None]
   /\ launch' = [c \in Claims |-> NoLaunch]
-  /\ tried' = {} /\ expect' = [p \in Pools |-> 0] /\ lock' = [k \in Kinds |-> None]
+  /\ tried' = {} /\ refused' = {} /\ expect' = [p \in Pools |-> 0] /\ lock' = [k \in Kinds |-> None]
   /\ unsettled' = [p \in Pools |-> IF FixUnclear /\ pool[p].st = "up" THEN 3 ELSE 0]
   /\ pc' = [x \in Procs |-> "idle"] /\ view' = [x \in Procs |-> NoView]
   /\ req' = [x \in Procs |-> NoReq] /\ resp' = [x \in Procs |-> NoResp]
@@ -517,11 +558,11 @@ Takeover ==
 Provider ==
   \/ \E x \in Callers : \/ \E k \in Kinds : CreateStart(x, k)
                         \/ DeleteStart(x) \/ LockLaunch(x) \/ Reconsider(x) \/ Serve(x)
-                        \/ Served(x) \/ CreateReturn(x) \/ DeleteLooked(x)
+                        \/ Refused(x) \/ Served(x) \/ CreateReturn(x) \/ DeleteLooked(x)
   \/ GCStart \/ GCLooked
   \/ \E x \in Procs : LockPool(x) \/ ListPools(x) \/ ListNodes(x) \/ ListClaims(x)
                       \/ Merge(x) \/ Remove(x) \/ Removed(x)
-  \/ \E p \in Pools : ExpectLapses(p) \/ Settles(p)
+  \/ \E p \in Pools : ExpectLapses(p) \/ RefusalLapses(p) \/ Settles(p)
 Environment ==
   \/ \E c \in Claims : CoreCreates(c) \/ CoreDeletes(c) \/ CoreRecords(c)
                        \/ CoreFinalizes(c) \/ CoreRegisters(c)
