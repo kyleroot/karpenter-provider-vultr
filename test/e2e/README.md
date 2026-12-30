@@ -37,6 +37,8 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `scheduling-tight-fit` | scheduling | | A pod that leaves little room on its plan runs on the first node launched for it |
 | `lifecycle-expiry` | lifecycle | | A node older than `expireAfter` is replaced, and is gone from Vultr too |
 | `gpu-scale-up-down` | gpu | | Only through `hack/e2e/gpu.sh`: a pod that asks for a GPU gets a GPU node and sees the GPU, an ordinary pod does not, and the node goes with the pod |
+| `overlay-price` | overlay | | Only through `hack/e2e/overlay.sh`: a NodeOverlay that makes a dearer plan the cheaper one changes the plan launched, and the node stays; a NodePool it does not name gets the other plan |
+| `overlay-resource` | overlay | | Only through `hack/e2e/overlay.sh`: a pod that asks for a resource no plan has launches nothing until a NodeOverlay adds it; the node then offers it through a device plugin, and the pod runs |
 
 Selectors, for `make e2e E2E_SELECTOR=...`:
 
@@ -82,6 +84,10 @@ E2E_GPU_MAX_COST=1 hack/e2e/gpu.sh
 ### A cluster upgrade
 
 `hack/e2e/upgrade.py` starts an upgrade of the test cluster's Kubernetes version and records what happens to its nodes, with the manifests in `upgrade/`. It is not a Chainsaw scenario, because an upgrade cannot be undone or repeated on the same cluster. **It spends money**, since VKE replaces nodes. Follow run E in [the plan](PLAN.md#e-a-cluster-upgrade). (Written 2026-12-30, and tried only against stand-ins.)
+
+### NodeOverlays
+
+`make e2e` runs with the feature gates as they are by default, so it leaves out the two overlay scenarios. On a cluster made by `up.sh`, and after the suite, `hack/e2e/overlay.sh` checks that their two plans are in stock, turns `settings.featureGates.nodeOverlay` on, runs them, removes their nodes and turns the gate off again, whatever happens. (Written 2026-12-30, not yet run on VKE.)
 
 ### What the run did on Vultr's side
 
@@ -145,7 +151,7 @@ In GitHub Actions the `e2e` workflow does the same. It starts only by hand, and 
 ## Writing a test
 
 1. **One folder per scenario**, named `<category>-<what>`, with its manifests beside its `chainsaw-test.yaml`. `common/` is only for what several scenarios share.
-2. **Labels:** every test has `all: "true"` and exactly one `category`; the GPU test has no `all`, so that it runs only when asked for. Add `versions: "true"` to a test whose outcome could depend on the Kubernetes version. Add `smoke: "true"` only to a test that belongs in the quick run.
+2. **Labels:** every test has `all: "true"` and exactly one `category`; the GPU and overlay tests have no `all`, so that they run only when asked for. Add `versions: "true"` to a test whose outcome could depend on the Kubernetes version. Add `smoke: "true"` only to a test that belongs in the quick run.
 3. **Each test creates its own NodePool**, named `e2e-<something>`, and its workloads select it with `karpenter.sh/nodepool`. That is what lets tests run side by side. The shared VultrNodeClass `e2e` is created by `up.sh`; a test that changes a NodeClass makes its own.
 4. **Every test NodePool carries the taint** `e2e.karpenter.ksroot.com/test=true:NoSchedule` and a CPU limit. The taint keeps stray pods off test nodes; the limit caps what a broken test can spend. (The GPU NodePool has the taint `nvidia.com/gpu` instead, which NVIDIA's DaemonSets tolerate.)
 5. **Check Vultr's side** as well as the cluster's where it matters, with `hack/e2e/pools.py`.

@@ -1,0 +1,8 @@
+# Ready only if the controller runs with the NodeOverlay feature gate.
+apiVersion: karpenter.sh/v1alpha1
+kind: NodeOverlay
+metadata:
+  name: e2e-overlay-price
+status:
+  (conditions[?type == 'Ready']):
+    - status: "True"

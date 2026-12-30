@@ -1,0 +1,29 @@
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: e2e-overlay-resource
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.ksroot.com
+        kind: VultrNodeClass
+        name: e2e
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["vc2-2c-2gb", "vhf-2c-2gb"]
+      expireAfter: Never
+      taints:
+        - key: e2e.karpenter.ksroot.com/test
+          value: "true"
+          effect: NoSchedule
+  # The most this test can ever cost.
+  limits:
+    cpu: "4"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 30s

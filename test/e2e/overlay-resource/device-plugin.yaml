@@ -1,0 +1,58 @@
+# The sample device plugin of the Kubernetes project (Apache-2.0), which its
+# own node tests use. It offers two made-up devices as example.com/resource;
+# the name is fixed in the image. The source is test/images/sample-device-plugin
+# in kubernetes/kubernetes.
+#
+# The kubelet has a socket in the directory below. The plugin makes its own
+# beside it, so it needs that directory from the host, and to be root, which
+# owns it. It needs no privileged mode and no capability.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: e2e-overlay-device-plugin
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: e2e-overlay-device-plugin
+  template:
+    metadata:
+      labels:
+        app: e2e-overlay-device-plugin
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      nodeSelector:
+        karpenter.sh/nodepool: e2e-overlay-resource
+      tolerations:
+        - key: e2e.karpenter.ksroot.com/test
+          operator: Exists
+      containers:
+        - name: device-plugin
+          image: registry.k8s.io/e2e-test-images/sample-device-plugin:1.8.0@sha256:2227c6949af186356919c2e63c35d68f07f4722d810e55cd97c7850e368d080d
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: device-plugins
+              mountPath: /var/lib/kubelet/device-plugins
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: device-plugins
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+            type: Directory
+        # Where it makes a file for each device it hands out.
+        - name: tmp
+          emptyDir: {}

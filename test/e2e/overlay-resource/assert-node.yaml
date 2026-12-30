@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Node
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-overlay-resource
+    karpenter.sh/initialized: "true"
+    node.kubernetes.io/instance-type: vhf-2c-2gb
+status:
+  capacity:
+    example.com/resource: "2"
+  allocatable:
+    example.com/resource: "2"
