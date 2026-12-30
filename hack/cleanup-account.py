@@ -7,10 +7,13 @@ Two scopes:
 
   default       VKE clusters whose label starts with --prefix (default
                 "karpenter-test"), deleted together with the node pools,
-                load balancers and block storage linked to them.
+                load balancers and block storage linked to them. Also the
+                networks (VPCs) whose description starts with --prefix, as
+                hack/test-cluster names its own, and their NAT Gateways.
+                These are deleted only once no such cluster is left.
 
   --everything  Additionally every instance, load balancer, block storage
-                volume and VPC in the account. For an account used ONLY for
+                volume, NAT Gateway and VPC in the account. For an account used ONLY for
                 testing. It refuses to run unless VULTR_TEST_ACCOUNT_EMAIL is
                 set and equals the email of the account the key belongs to,
                 so that it cannot empty the wrong account by mistake.
@@ -108,7 +111,17 @@ KINDS = [
 CLUSTER_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+def network(vultr, vpc, name):
+    """A VPC and, before it, its NAT Gateways, which bill on their own."""
+    path = f"/vpcs/{vpc['id']}"
+    gateways = vultr.list(path + "/nat-gateway", "nat_gateways")
+    return [("NAT gateway", g["id"], f"{g.get('label') or '(no label)'} in VPC {vpc['id']}", f"{path}/nat-gateway/{g['id']}")
+            for g in gateways] + [("VPC", vpc["id"], name, path)]
+
+
 def find(vultr, prefix, everything, network_of=None):
+    """What is in scope, as (what, id, name, path to delete it by). The path
+    is None for a network that a cluster in scope may still be using."""
     found = []
     clusters = vultr.list("/kubernetes/clusters", "vke_clusters")
     for cluster in clusters:
@@ -119,11 +132,19 @@ def find(vultr, prefix, everything, network_of=None):
     if everything:
         for what, path, key, delete, name in KINDS:
             for r in vultr.list(path, key):
-                found.append((what, r["id"], name(r), delete.format(id=r["id"])))
-    elif network_of and all(cluster["id"] != network_of for cluster in clusters):
+                if what == "VPC":
+                    found += network(vultr, r, name(r))
+                else:
+                    found.append((what, r["id"], name(r), delete.format(id=r["id"])))
+    else:
+        gone = network_of and all(cluster["id"] != network_of for cluster in clusters)
         for r in vultr.list("/vpcs", "vpcs"):
-            if r.get("description") == "VKE-Network-" + network_of:
-                found.append(("VPC", r["id"], f"{r['description']}, the network of a cluster that is gone", f"/vpcs/{r['id']}"))
+            description = r.get("description") or ""
+            if gone and description == "VKE-Network-" + network_of:
+                found += network(vultr, r, f"{description}, the network of a cluster that is gone")
+            elif description.startswith(prefix):
+                needed = any(what == "cluster" for what, *_ in found)
+                found += [(*item, None if needed else path) for *item, path in network(vultr, r, description)]
     return found
 
 
@@ -264,6 +285,8 @@ def main():
     while True:
         refused, unknown = {}, None
         for what, rid, name, path in found:
+            if path is None:
+                continue  # a cluster may still need it; next time round
             status, body = vultr.call("DELETE", path)
             if status not in (200, 204, 404):
                 refused[rid] = answer(status, body)

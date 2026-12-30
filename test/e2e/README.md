@@ -65,6 +65,8 @@ The image is public, so pulling it needs no login. If `GHCR_TOKEN` and `GHCR_USE
 
 Set `E2E_REGION` to make the cluster in another region than `ewr`.
 
+The cluster's system node has no public address. It calls out through a NAT Gateway, whose one address is what the API key's access control list has to admit: `up.sh` prints it before it installs the chart. The gateway bills by itself until `down.sh` has run. Karpenter's nodes have public addresses unless their VultrNodeClass says `vpcOnly: true`, as in `scheduling-vpc-only`. `E2E_PRIVATE_NODES=false` makes a cluster without the gateway, as before; `scheduling-vpc-only` cannot pass there. (Written 2026-12-30, not yet tried on Vultr.)
+
 ### GPU and other plans
 
 `make e2e` never launches a GPU node. On a cluster made by `up.sh`, `hack/e2e/gpu.sh` runs the one scenario that does, up to a cost you give it, and removes the node whatever happens. (Written 2026-12-25, and tried only against stand-ins.)
@@ -108,7 +110,7 @@ hack/e2e/record.py report ~/.local/state/karpenter-e2e/run.jsonl
 
 `up.sh` creates the cluster on the newest patch of VKE v1.36, the minor last tested live, as Vultr lists it at that moment. Set `E2E_KUBERNETES` to another minor (`v1.37`) or to a full version to change that. `make e2e` writes its JUnit report to `reports/`, which git ignores.
 
-**Always run `down.sh`**, even after a failure. It deletes the Deployments, volume claims and load balancers in the `default` namespace and Karpenter's NodePools, waits up to fifteen minutes for the nodes and five more for the volumes and load balancers, destroys the cluster, and then deletes any cluster in the account whose name starts with the test cluster's label. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
+**Always run `down.sh`**, even after a failure. It deletes the Deployments, volume claims and load balancers in the `default` namespace and Karpenter's NodePools, waits up to fifteen minutes for the nodes and five more for the volumes and load balancers, destroys the cluster, and then deletes any cluster in the account whose name starts with the test cluster's label, and after it any network so named, with its NAT Gateway. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
 
 Every wait in both scripts has a limit, in seconds, that an environment variable changes. The Vultr API calls and `kubectl` requests in between have timeouts of their own.
 

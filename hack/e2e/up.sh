@@ -9,6 +9,8 @@
 #                               (default ~/.local/state/karpenter-e2e)
 #           E2E_LABEL           cluster name (default karpenter-test-e2e)
 #           E2E_REGION          Vultr region (default ewr)
+#           E2E_PRIVATE_NODES   false for a system node with a public address
+#                               and no NAT Gateway (default true)
 #           E2E_IMAGE_TAG       controller image tag (default sha-<commit>, the
 #                               tag the image workflow gives the checked-out
 #                               commit)
@@ -28,10 +30,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 state=${E2E_STATE_DIR:-$HOME/.local/state/karpenter-e2e}
 label=${E2E_LABEL:-karpenter-test-e2e}
+private=${E2E_PRIVATE_NODES:-true}
 tag=${E2E_IMAGE_TAG:-sha-$(git -C "$root" rev-parse HEAD | cut -c1-7)}
 apply_limit=${E2E_APPLY_LIMIT:-1800}
 pool_limit=${E2E_POOL_LIMIT:-900}
 node_limit=${E2E_NODE_LIMIT:-900}
+case "$private" in true|false) ;; *) echo "E2E_PRIVATE_NODES is true or false, not '$private'; nothing was created" >&2; exit 2 ;; esac
 command -v timeout >/dev/null || { echo "timeout (GNU coreutils) is needed; nothing was created" >&2; exit 2; }
 helm=${HELM:-$(command -v helm || echo "go run helm.sh/helm/v3/cmd/helm@v3.19.0")}
 mkdir -p "$state" && chmod 700 "$state"
@@ -40,7 +44,7 @@ mkdir -p "$state" && chmod 700 "$state"
 "$root/hack/e2e/image-exists.py" "ghcr.io/kyleroot/karpenter-provider-vultr:$tag"
 
 tf=(terraform -chdir="$root/hack/test-cluster")
-vars=(-state="$state/terraform.tfstate" -var "label=$label" -var "region=${E2E_REGION:-ewr}" -var "kubeconfig_path=$state/kubeconfig")
+vars=(-state="$state/terraform.tfstate" -var "label=$label" -var "region=${E2E_REGION:-ewr}" -var "private_nodes=$private" -var "kubeconfig_path=$state/kubeconfig")
 # Vultr retires VKE versions every few weeks; ask what is offered now.
 version=$("$root/hack/vke-version.py" "${E2E_KUBERNETES:-v1.36}")
 echo "creating cluster $label on VKE $version"
@@ -77,6 +81,12 @@ if [ "$applied" -ne 0 ]; then
   exit "$applied"
 fi
 cluster_id=$("${tf[@]}" output -state="$state/terraform.tfstate" -raw cluster_id)
+if [ "$private" = true ]; then
+  address=$("${tf[@]}" output -state="$state/terraform.tfstate" -raw outbound_address)
+  monthly=$("${tf[@]}" output -state="$state/terraform.tfstate" -raw nat_gateway_monthly)
+  echo "The nodes call out from $address, through a NAT Gateway for which Vultr states \$$monthly a month."
+  echo "The API key's access control list has to admit that address, or the controller cannot start its work."
+fi
 export KUBECONFIG="$state/kubeconfig"
 
 # A pool that never becomes active blocks the teardown, so VKE's own view of

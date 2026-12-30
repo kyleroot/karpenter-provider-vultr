@@ -54,6 +54,7 @@ class FakeVultr:
         self.calls = []
         self.vpcs = {}  # {id: description}
         self.refused_vpcs = set()
+        self.gateways = {}  # {VPC id: {gateway id}}
 
     def _pools(self, cid):
         return [{"id": pid, "label": pid, "plan": "vc2-2c-4gb", "status": p["status"],
@@ -65,8 +66,16 @@ class FakeVultr:
         parts = path.split("?")[0].strip("/").split("/")
         if parts == ["vpcs"] and method == "GET":
             return 200, {"vpcs": [{"id": i, "description": d} for i, d in self.vpcs.items()]}
+        if parts[0] == "vpcs" and parts[2:3] == ["nat-gateway"]:
+            there = self.gateways.get(parts[1], set())
+            if method == "GET":
+                return 200, {"nat_gateways": [{"id": g, "label": "gw"} for g in sorted(there)]}
+            if parts[3] not in there:
+                return 404, {"error": "not found"}
+            there.remove(parts[3])
+            return 204, {}
         if parts[0] == "vpcs" and method == "DELETE":
-            if parts[1] in self.refused_vpcs:
+            if parts[1] in self.refused_vpcs or self.gateways.get(parts[1]):
                 return 409, {"error": "in use"}
             return (204, {}) if self.vpcs.pop(parts[1], None) is not None else (404, {"error": "not found"})
         if parts[:2] != ["kubernetes", "clusters"]:
@@ -179,7 +188,7 @@ class CleanupRun(unittest.TestCase):
 
         def flaky(path, key):
             lists.append(path)
-            if len(lists) > 1:
+            if len(lists) > 2:  # the clusters and the networks, once
                 raise cleanup.APIError("listing " + path + ": no answer: timed out")
             return inner(path, key)
         vultr.list = flaky
@@ -290,6 +299,55 @@ class ClusterNetwork(unittest.TestCase):
             else:
                 self.assertLessEqual(gone, {"VKE-Network-" + target})
                 self.assertNotIn("VKE-Network-" + target, vultr.vpcs.values())
+
+
+class TestNetwork(unittest.TestCase):
+    """The network and NAT Gateway that hack/test-cluster makes for private
+    nodes: they bill, and go once their cluster has gone."""
+
+    run_main = CleanupRun.run_main
+
+    def test_they_go_after_the_cluster_and_the_gateway_first(self):
+        vultr = FakeVultr({"c1": {"label": "karpenter-test-e2e", "pools": {}}})
+        vultr.vpcs = {"net-1": "karpenter-test-e2e", "net-2": "office"}
+        vultr.gateways = {"net-1": {"gw-1"}, "net-2": {"gw-2"}}
+        status, text, _ = self.run_main(vultr)
+        self.assertEqual(status, 1)
+        self.assertIn("gw-1", text)
+        self.assertNotIn("gw-2", text)
+        self.assertFalse([c for c in vultr.calls if c[0] == "DELETE"])
+        status, text, _ = self.run_main(vultr, "--delete")
+        self.assertEqual(status, 0, text)
+        self.assertEqual([c[1] for c in vultr.calls if c[0] == "DELETE"],
+                         ["/kubernetes/clusters/c1/delete-with-linked-resources", "/vpcs/net-1/nat-gateway/gw-1", "/vpcs/net-1"])
+        self.assertEqual((vultr.vpcs, vultr.gateways["net-2"]), ({"net-2": "office"}, {"gw-2"}))
+
+    def test_a_cluster_that_cannot_be_deleted_keeps_them_and_they_are_named(self):
+        vultr = FakeVultr({"c1": {"label": "karpenter-test-e2e", "pools": {"p": {"status": "pending", "nodes": 0}}}})
+        vultr.vpcs, vultr.gateways = {"net-1": "karpenter-test-e2e"}, {"net-1": {"gw-1"}}
+        status, text, _ = self.run_main(vultr, "--delete", "--wait", "60")
+        self.assertEqual(status, 1)
+        self.assertEqual((list(vultr.vpcs), vultr.gateways), (["net-1"], {"net-1": {"gw-1"}}))
+        self.assertIn("gw-1", text.split("GAVE UP")[1])
+
+    def test_property_only_networks_with_the_prefix_go_and_never_before_the_clusters(self):
+        rng = random.Random(81)
+        for _ in range(300):
+            labels = ["karpenter-test-a", "karpenter-test-b", "karpenter-live", "x karpenter-test-a", "office", ""]
+            vultr = FakeVultr({f"c{i}": {"label": rng.choice(labels), "pools": {"p": {"status": rng.choice(["active", "active", "pending"]), "nodes": 1}}}
+                               for i in range(rng.randint(0, 3))})
+            vultr.vpcs = {f"net-{i}": rng.choice(labels) for i in range(rng.randint(0, 5))}
+            vultr.gateways = {v: {f"gw-{v}"} for v in vultr.vpcs if rng.random() < 0.6}
+            vpcs, gateways = dict(vultr.vpcs), {v: set(g) for v, g in vultr.gateways.items()}
+            self.run_main(vultr, "--delete", "--wait", "60")
+            stuck = any(c["label"].startswith("karpenter-test") for c in vultr.clusters.values())
+            for v, description in vpcs.items():
+                if description.startswith("karpenter-test") and not stuck:
+                    self.assertNotIn(v, vultr.vpcs)
+                    self.assertFalse(vultr.gateways.get(v))
+                else:
+                    self.assertIn(v, vultr.vpcs)
+                    self.assertEqual(vultr.gateways.get(v), gateways.get(v))
 
 
 class CleanupAccount(unittest.TestCase):
@@ -516,6 +574,8 @@ class Shell(unittest.TestCase):
     # `apply` or `destroy` run until it is interrupted.
     TERRAFORM = """echo "terraform $*" >>"$CALLS"
 case " $* " in
+  *" outbound_address "*) echo 192.0.2.7; exit 0 ;;
+  *" nat_gateway_monthly "*) echo 12; exit 0 ;;
   *" output "*) echo "${CLUSTER_ID-cluster-1}"; exit 0 ;;
   *" state list "*) echo "${OLD_CLUSTER:-}"; exit 0 ;;
   *" $HANG "*) trap 'echo interrupted >>"$CALLS"; exit 1' INT; while :; do sleep 0.1; done ;;
@@ -585,6 +645,19 @@ exit 0
         for env, want in (({}, "ewr"), ({"E2E_REGION": "lhr"}, "lhr")):
             _, _, calls = self.run_script("up.sh", **env)
             self.assertRegex(calls, rf"terraform .* apply .*-var region={want} ")
+
+    def test_up_makes_private_nodes_unless_told_otherwise(self):
+        status, text, calls = self.run_script("up.sh")
+        self.assertEqual(status, 0, text)
+        self.assertRegex(calls, r"terraform .* apply .*-var private_nodes=true ")
+        self.assertIn("call out from 192.0.2.7", text)
+        self.assertIn("$12 a month", text)
+        status, text, calls = self.run_script("up.sh", E2E_PRIVATE_NODES="false")
+        self.assertEqual(status, 0, text)
+        self.assertRegex(calls, r"terraform .* apply .*-var private_nodes=false ")
+        self.assertNotIn("call out from", text)
+        status, _, calls = self.run_script("up.sh", E2E_PRIVATE_NODES="yes")
+        self.assertEqual((status, calls), (2, ""))
 
     GPU = {"KUBECONFIG": "config", "VKE_CLUSTER_ID": "cluster-1", "E2E_GPU_MAX_COST": "1"}
 
