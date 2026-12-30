@@ -156,4 +156,63 @@ var _ = Describe("Node repair", func() {
 		Expect(cmd).ToNot(BeNil())
 		Expect(cmd.Candidates[0].TerminationGracePeriod).To(HaveValue(Equal(10 * time.Minute)))
 	})
+
+	// What Operations says of core's own rules, so that a new version of core
+	// that changes them is noticed.
+	It("leaves alone a node annotated do-not-repair", func() {
+		_, node := launch(pod("1500m", "1Gi", nil))
+		settle()
+		node = ExpectExists(ctx, env.Client, node)
+		node.Annotations = map[string]string{karpv1.DoNotRepairAnnotationKey: "true"}
+		ExpectApplied(ctx, env.Client, node)
+		report(node, corev1.NodeReady, corev1.ConditionFalse)
+		env.Clock.Step(due)
+		Expect(disrupt()).To(BeNil())
+
+		node = ExpectExists(ctx, env.Client, node)
+		node.Annotations = nil
+		Expect(env.Client.Update(ctx, node)).To(Succeed())
+		ExpectReconcileSucceeded(ctx, nodeState, client.ObjectKeyFromObject(node))
+		Expect(disrupt()).ToNot(BeNil())
+	})
+
+	It("replaces none while more than a fifth of a NodePool's nodes are unhealthy", func() {
+		_, first := launch(pod("1500m", "1Gi", nil))
+		_, second := launch(pod("1500m", "1Gi", nil))
+		settle()
+		// A fifth of two nodes, rounded up, is one.
+		report(first, corev1.NodeReady, corev1.ConditionFalse)
+		report(second, corev1.NodeReady, corev1.ConditionFalse)
+		env.Clock.Step(due)
+		Expect(disrupt()).To(BeNil())
+
+		report(second, corev1.NodeReady, corev1.ConditionTrue)
+		Expect(disrupt()).ToNot(BeNil())
+	})
+
+	It("keeps to a disruption budget only if the budget names Unhealthy", func() {
+		nodePool.Spec.Disruption.Budgets = []karpv1.Budget{{Nodes: "0", Reasons: []karpv1.DisruptionReason{karpv1.DisruptionReasonUnhealthy}}}
+		ExpectApplied(ctx, env.Client, nodePool)
+		_, node := launch(pod("1500m", "1Gi", nil))
+		settle()
+		report(node, corev1.NodeReady, corev1.ConditionFalse)
+		env.Clock.Step(due)
+		Expect(disrupt()).To(BeNil())
+
+		nodePool.Spec.Disruption.Budgets = []karpv1.Budget{{Nodes: "0"}}
+		ExpectApplied(ctx, env.Client, nodePool)
+		Expect(disrupt()).ToNot(BeNil())
+	})
+
+	It("lets a NodePool's shorter termination grace period cut the ten minutes", func() {
+		nodePool.Spec.Template.Spec.TerminationGracePeriod = &metav1.Duration{Duration: 3 * time.Minute}
+		ExpectApplied(ctx, env.Client, nodePool)
+		_, node := launch(pod("1500m", "1Gi", nil))
+		settle()
+		report(node, corev1.NodeReady, corev1.ConditionFalse)
+		env.Clock.Step(due)
+		cmd := disrupt()
+		Expect(cmd).ToNot(BeNil())
+		Expect(cmd.Candidates[0].TerminationGracePeriod).To(HaveValue(Equal(3 * time.Minute)))
+	})
 })
