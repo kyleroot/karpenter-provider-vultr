@@ -243,14 +243,14 @@ If [run E](#e-a-cluster-upgrade) is agreed to as well, take v1.37 first and v1.3
 
 Written on 2026-12-30 for O16 ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)); not yet run. It upgrades one cluster twice while Karpenter's nodes run pods: from v1.35 to v1.36, where every budget lets pods move, and from v1.36 to v1.37, where one budget lets none move. An upgrade cannot be undone, so nothing else can be tested on that cluster afterwards.
 
-**What is known.** Vultr's [upgrade guide](https://docs.vultr.com/products/compute/kubernetes/management/upgrade) (read 2026-12-30) says that VKE replaces the worker nodes during an upgrade, that their addresses change and their data is lost, and that it can take several minutes. A [support page](https://docs.vultr.com/support/products/compute/kubernetes/how-does-vultr-kubernetes-engine-cluster-handle-upgrades) (read the same day) says that the user has to upgrade the worker nodes. Neither describes the order, draining, or what happens when an upgrade fails. The [changelog](https://docs.vultr.com/products/compute/kubernetes/changelog) has "Adjust PDB check during cluster upgrades" for v1.35.5+2 and v1.36.1+2 (2026-06-25). On 2026-12-30 the API offered v1.37.4+1, and nothing else, to a cluster on v1.36.8+1 in `ewr`.
+**What is known.** Vultr's [upgrade guide](https://docs.vultr.com/products/compute/kubernetes/management/upgrade) (read 2026-12-30) says that VKE replaces the worker nodes during an upgrade, that their addresses change and their data is lost, and that it can take several minutes. A [support page](https://docs.vultr.com/support/products/compute/kubernetes/how-does-vultr-kubernetes-engine-cluster-handle-upgrades) (read the same day) says that the user has to upgrade the worker nodes. Neither describes the order, draining, or what happens when an upgrade fails. The [changelog](https://docs.vultr.com/products/compute/kubernetes/changelog) has "Adjust PDB check during cluster upgrades" for v1.35.5+2 and v1.36.1+2 (2026-06-25). On 2026-12-30 the API offered v1.37.4+1, and nothing else, to a cluster on v1.36.8+1 in `ewr`. Its node pool had a field `allow_forced_replacement`, which was `false`. What it does was not found in the pages read, nor in Vultr's Go client, Terraform documentation or command-line reference. By its name it may decide question c. The provider does not set it; the report shows it for each pool.
 
 **What it is to answer**
 
 | | Question | Read from |
 |---|---|---|
 | a | Does VKE replace the worker nodes, in every pool, Karpenter's too? In which order, how many at a time, and is the new node there before the old one goes? | The report: instances and pool sizes |
-| b | Are nodes cordoned and drained first? Does VKE keep to a budget of one pod at a time? | The report: `cordoned`, and the fewest ready pods of `e2e-upgrade`; the events |
+| b | Are nodes cordoned and drained first? Does VKE keep to a budget of one pod at a time? | The report: `cordoned`, and the worst count of ready pods of `e2e-upgrade`; the events |
 | c | What does VKE do about a budget that allows none: refuse to start, wait, or go on after a time? | The second upgrade |
 | d | Does anything of Karpenter's hold VKE back? The NodePool has a disruption budget of 0, and one pod has `karpenter.sh/do-not-disrupt` | The report: when the node of `e2e-upgrade-held` goes in the first upgrade |
 | e | Does Karpenter take on the nodes that VKE puts in place, or launch its own beside them? Does its garbage collection remove one that VKE still needs? | The report: NodeClaims made, instances at most; the controller's log |
@@ -276,11 +276,11 @@ Written on 2026-12-30 for O16 ([#10](https://github.com/kyleroot/karpenter-provi
 
 #### What to keep from it
 
-The controller's log goes with its node, and events are kept for a short time only. Each loop starts again after the API server or the controller has been away; a line may appear twice, and what a pod wrote in its last seconds can be missing.
+The controller's log goes with its node, and events are kept for a short time only. Each loop starts again after the API server or the controller has been away, and every five minutes in case a connection has gone silent. So lines appear twice (`sort -u` helps), and what a pod wrote in its last seconds can be missing.
 
 ```sh
-while :; do kubectl -n karpenter logs deploy/karpenter --follow --timestamps --since=20s; sleep 5; done >> <state dir>/upgrade-controller.log 2>&1 &
-while :; do kubectl get events -A --watch-only -o wide; sleep 5; done >> <state dir>/upgrade-events.log 2>&1 &
+while :; do timeout 300 kubectl -n karpenter logs deploy/karpenter --follow --timestamps --since=310s; sleep 5; done >> <state dir>/upgrade-controller.log 2>&1 &
+while :; do timeout 300 kubectl get events -A --watch -o wide; sleep 5; done >> <state dir>/upgrade-events.log 2>&1 &
 ```
 
 The controller's metrics start at zero with each new pod, so the counts from before its node was replaced are lost. The log has the changes it asked of VKE.

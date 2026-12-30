@@ -1464,7 +1464,7 @@ class Upgrade(unittest.TestCase):
         return {"label": "karpenter-test-x", "version": version, "status": status, "node_pools": [
             {"id": "p1", "label": "system", "status": "active", "node_quantity": 1, "nodes": [{"id": "s", "status": "active"}]},
             {"id": "p2", "label": "vc2-x", "status": pool, "node_quantity": len(nodes) if size is None else size,
-             "labels": {pools.MANAGED: "shared"}, "nodes": [{"id": n, "status": "active"} for n in nodes]}]}
+             "allow_forced_replacement": False, "labels": {pools.MANAGED: "shared"}, "nodes": [{"id": n, "status": "active"} for n in nodes]}]}
 
     def objects(self, version="v1.36.8", nodes=("s", "a", "b"), claims=("a", "b"), up=2, cordoned=()):
         ready = [{"type": "Ready", "status": "True"}]
@@ -1511,7 +1511,9 @@ class Upgrade(unittest.TestCase):
 
     def test_start_tells_a_refusal_from_a_lost_answer_and_repeats_neither(self):
         refusal = urllib.error.HTTPError("u", 409, "x", {}, io.BytesIO(b"a budget is in the way"))
-        for error, words in ((refusal, "a budget is in the way"), (TimeoutError("slow"), "NO CLEAR ANSWER")):
+        broken = urllib.error.HTTPError("u", 502, "x", {}, io.BytesIO(b"bad gateway"))
+        for error, words in ((refusal, "refused the upgrade with HTTP 409: a budget is in the way"), (TimeoutError("slow"), "NO CLEAR ANSWER"),
+                             (broken, "NO CLEAR ANSWER (HTTP 502: bad gateway)"), (json.JSONDecodeError("cut short", "{", 1), "NO CLEAR ANSWER")):
             status, text, posted = self.start({"": {"vke_cluster": self.cloud(self.OLD)}, "/available-upgrades": {"available_upgrades": [self.NEW]}, "/upgrades": error})
             self.assertEqual((status, len(posted)), (1, 1))
             self.assertIn(words, text)
@@ -1574,11 +1576,20 @@ class Upgrade(unittest.TestCase):
         ], out)
         text = out.getvalue()
         for line in ("10  instance c in vc2-x: active", "10  the cluster does not answer", "50  the cluster answers again", "50  Node n-a: gone",
-                     "50  Deployment web: 1 of 2 ready", "instances: 3 at first, 4 at most", "NodeClaims: 2 at first, 1 made since",
-                     "Deployment web: never fewer than 1 of 2", "the cluster left 1 time(s) without an answer, the longest for 40 s",
+                     "50  Deployment web: 1 of 2 ready",
+                     "0  pool vc2-x (p2): active size=2 allow_forced_replacement=False", "instances: 3 at first, 4 at most", "NodeClaims: 2 at first, 1 made since",
+                     "Deployment web: at worst 1 of 2", "the cluster left 1 time(s) without an answer, the longest for 40 s",
                      "Vultr left 0 time(s)"):
             self.assertIn(line, text)
         self.assertNotIn("10  Node", text)  # no answer is not taken for nodes that went
+
+    def test_the_worst_is_the_most_pods_missing_also_after_scaling(self):
+        looks = [self.seen(at) for at in range(3)]
+        for look, web in zip(looks, ([3, 3], [3, 4], [4, 4])):
+            look["kube"]["deployments"]["web"] = web
+        out = io.StringIO()
+        upgrade.report(looks, out)
+        self.assertIn("Deployment web: at worst 3 of 4", out.getvalue())
 
     def test_property_the_report_names_every_instance_and_never_fails(self):
         rng = random.Random(10)

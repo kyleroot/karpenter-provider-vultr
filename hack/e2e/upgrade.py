@@ -76,10 +76,13 @@ def start(version, label):
     asked = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
         call("POST", "/upgrades", {"upgrade_version": version})
-    except urllib.error.HTTPError as err:
-        print(f"{asked} VKE answered HTTP {err.code}: {err.read().decode(errors='replace')[:500]}", file=sys.stderr)
-        return 1
-    except (OSError, http.client.HTTPException) as err:
+    except (OSError, http.client.HTTPException, ValueError) as err:
+        if isinstance(err, urllib.error.HTTPError):
+            answer = f"HTTP {err.code}: {err.read().decode(errors='replace')[:500]}"
+            if err.code < 500:
+                print(f"{asked} VKE refused the upgrade with {answer}", file=sys.stderr)
+                return 1
+            err = answer
         print(f"{asked} NO CLEAR ANSWER ({err}). The upgrade may have started: look at the cluster, and do not ask again yet.", file=sys.stderr)
         return 1
     print(f"{asked} VKE accepted the upgrade from {cluster.get('version')} to {version}")
@@ -90,7 +93,7 @@ def reduce_cluster(cluster):
     """Keep what the report needs of VKE's answer."""
     return {"status": cluster.get("status"), "version": cluster.get("version"), "pools": {
         p["id"]: {"label": p.get("label"), "status": p.get("status"), "size": p.get("node_quantity"),
-                  "managed": bool(vke.managed([p])), "nodes": {n["id"]: n.get("status") for n in p.get("nodes") or []}}
+                  "forced": p.get("allow_forced_replacement"), "managed": bool(vke.managed([p])), "nodes": {n["id"]: n.get("status") for n in p.get("nodes") or []}}
         for p in cluster.get("node_pools") or []}}
 
 
@@ -212,7 +215,7 @@ def flat(seen):
     if seen["vke"] is not None:
         out["cluster"] = f"{seen['vke']['status']} {seen['vke']['version']}"
         for i, p in seen["vke"]["pools"].items():
-            out[f"pool {p['label']} ({i})"] = f"{p['status']} size={p['size']}"
+            out[f"pool {p['label']} ({i})"] = f"{p['status']} size={p['size']} allow_forced_replacement={p['forced']}"
             out.update({f"instance {n} in {p['label']}": status for n, status in p["nodes"].items()})
     if seen["kube"] is not None:
         for name, n in seen["kube"]["nodes"].items():
@@ -259,7 +262,7 @@ def report(looks, out=sys.stdout):
         known = now
         if seen["kube"] is not None:
             for name, (up, want) in seen["kube"]["deployments"].items():
-                least[name] = min(least.get(name, (up, want)), (up, want))
+                least[name] = min(least.get(name, (up, want)), (up, want), key=lambda x: (x[0] - x[1], x[0]))
             first_claims = set(seen["kube"]["claims"]) if first_claims is None else first_claims
             claims |= set(seen["kube"]["claims"])
         if seen["vke"] is not None:
@@ -272,7 +275,7 @@ def report(looks, out=sys.stdout):
     if first_claims is not None:
         p(f"  NodeClaims: {len(first_claims)} at first, {len(claims - first_claims)} made since")
     for name, (up, want) in sorted(least.items()):
-        p(f"  Deployment {name}: never fewer than {up} of {want} pods ready")
+        p(f"  Deployment {name}: at worst {up} of {want} pods ready")
     for who, called in (("vke", "Vultr"), ("kube", "the cluster")):
         gaps = silent[who] + ([end - quiet[who]] if quiet[who] is not None else [])
         p(f"  {called} left {len(gaps)} time(s) without an answer, the longest for {max(gaps, default=0)} s")
