@@ -53,6 +53,14 @@ A pool cannot grow while its autoscaler is on; while a node of it has been pendi
 
 NodeClaims that arrive while a pool grows begin again at step 2, and find either a free node or a pool to grow further. After a clear refusal (out of stock, quota, any 4xx) the launch is forgotten and the next attempt may choose another plan. After a lost or unclear answer it is remembered, and the next attempt first looks for a node of the first kind.
 
+**A pool is left alone for 2 minutes** when a request about it may still take effect. Launches that need such a pool wait for it, and do not get a pool of their own. This was added on 2026-12-30, after a [model of the shared pools](https://github.com/kyleroot/karpenter-provider-vultr/tree/main/test/model) had shown what could go wrong without it:
+
+- After a resize that ended in an error of the server or the connection, the pool is not grown. A resize names the size wanted, so one that is carried out late would undo a larger one made meanwhile, and VKE would choose the node to remove. Nodes the pool already has are handed out.
+- After the deletion of a pool that ended so, its nodes are not handed out either.
+- After the controller has started, neither is done with any pool that it has not created itself. The controller before it may have asked for a change, or given a node to a NodeClaim that does not say so yet.
+
+Whether VKE ever carries out a request after its error is not known ([#77](https://github.com/kyleroot/karpenter-provider-vultr/issues/77)). The 2 minutes are therefore a choice and not a measurement: they are well above the 17 seconds that deleting a pool took at most (2026-11-30), and well below the 5 minutes that core gives a launch. A request that VKE carries out later than that could still do harm.
+
 #### Pool reuse premium
 
 Decided on 2026-12-26: the cheapest plan is the default, and `spec.poolReusePremiumPercent` of the NodeClass lets a user pay up to that much more to reuse a pool. In `pkg/cloudprovider/reuse.go`, with a premium of N percent:
@@ -80,14 +88,14 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
 
 **A pool that lists more nodes than its size** has a node that is about to go: one that VKE is recycling, with its replacement beside it, or one whose deletion was asked for before a restart. Which of them it is cannot be told, so none is handed out or collected while both are listed, nor for 2 minutes after. A launch that grows such a pool takes the new nodes from VKE's answer. This relies on VKE listing a new node at once, as it did on 2026-12-26: one that is asked for and not listed would make up for the one too many. Recycling itself has not yet been observed (O32 and O34 in the [test plan](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/PLAN.md) are open).
 
-**After a restart** only the memory is lost, not the ownership. What can go wrong then: if a launch is tried again with another plan than before, the first node is left over until garbage collection takes it.
+**After a restart** only the memory is lost, not the ownership, and the pools found are left alone for 2 minutes (see [Selection](#selection)). What can go wrong then: if a launch is tried again with another plan than before, the first node is left over until garbage collection takes it.
 
 ### Repository layout (about 4k lines excluding tests)
 
 - `cmd/controller/main.go`: wiring, following `kwok/main.go` in core.
 - `pkg/apis/v1alpha1/`: `VultrNodeClass` type, status, labels; generated CRDs.
 - `pkg/operator/options/`: flags and environment.
-- `pkg/vultr/`: narrow `API` interface with its own small HTTP client, custom plans decode, shared rate limiter (API allows about 30 requests/s) and retry. A 429 with a `Retry-After` in seconds waits that long, up to 30 seconds, when it is longer than the backoff. It does not use govultr: the provider needs only nine endpoints, needs HTTP status codes that govultr's delete calls do not return, and must not retry a pool creation that may have taken effect.
+- `pkg/vultr/`: narrow `API` interface with its own small HTTP client, custom plans decode, shared rate limiter (API allows about 30 requests/s) and retry. A 429 with a `Retry-After` in seconds waits that long, up to 30 seconds, when it is longer than the backoff. It does not use govultr: the provider needs only nine endpoints, needs HTTP status codes that govultr's delete calls do not return, and must not repeat a change that may have taken effect: after an error of the server or the connection only reads are repeated, so that the provider knows of every unclear answer.
 - `pkg/providers/instance/`: the interface, plus `vke/` (`launch.go`: which pool a node comes from; `remove.go`: removing nodes and pools; `pool.go`: what kind of node a pool is for and what it has to offer; `cluster.go`: which nodes are taken).
 - `pkg/providers/instancetype/`: catalogue, filtering, capacity and overhead, pricing.
 - `pkg/cache/`: unavailable-offerings cache.

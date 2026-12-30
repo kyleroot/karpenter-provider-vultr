@@ -56,7 +56,7 @@ All of them begin `karpenter_vultr_`. Their labels take values from small fixed 
 |---|---|---|---|
 | `karpenter_vultr_api_requests_total` | counter | `operation`, `status` | Requests sent to the Vultr API, one for each attempt. `status` is the HTTP status code, or `error` when no usable response arrived. |
 | `karpenter_vultr_api_request_duration_seconds` | histogram | `operation` | How long each attempt took. Waiting for the client's own rate limit, or before a retry, is not included. |
-| `karpenter_vultr_api_retries_total` | counter | `operation` | Requests sent again after a rate-limit response (429), a server error or a transport error. |
+| `karpenter_vultr_api_retries_total` | counter | `operation` | Requests sent again after a rate-limit response (429) or, if they only read, after a server error or a transport error. |
 
 `operation` is one of `list_plans`, `list_available_plans`, `get_cluster`, `list_node_pools`, `get_node_pool`, `create_node_pool`, `resize_node_pool`, `delete_node_pool`, `delete_node`.
 

@@ -53,6 +53,10 @@ const (
 	// before it is deleted. It gives a restarted controller the time to
 	// launch its NodeClaims again, which then take such nodes.
 	GracePeriod = 2 * time.Minute
+	// An earlier controller may have given a node to a NodeClaim that does
+	// not say so yet, so nothing goes before the provider hands nodes out.
+	// This does not compile if it could.
+	_ = uint64(GracePeriod - vke.LeaveAlone)
 	// StuckAfter is how long a node or pool may stay pending before it is
 	// reported as stuck. A pool was seen active within a minute of its creation,
 	// and one that never became active was still pending after 25 minutes

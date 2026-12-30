@@ -125,7 +125,7 @@ var _ = BeforeEach(func() {
 	instanceTypes = instancetype.NewProvider(api, instancetype.Options{Region: region})
 	Expect(instanceTypes.RefreshPlans(ctx)).To(Succeed())
 	vkePools = vke.NewProvider(api, vke.NewCluster(env.Client), clock.RealClock{}, vke.Options{
-		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
+		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond, LeaveAlone: time.Nanosecond,
 	})
 	cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
 	shown = cloudprovider.ShowReusePrices(cloudProvider, cloudProvider)

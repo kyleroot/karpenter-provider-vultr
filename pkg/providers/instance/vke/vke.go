@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,14 @@ const (
 	settleTime = 2 * time.Minute
 	// refusedGrowth is how long a pool that VKE refused to grow is left.
 	refusedGrowth = 10 * time.Minute
+	// LeaveAlone is how long a pool is left alone when a request about it may
+	// still take effect: after an answer that was not clear, and after the
+	// start for every pool that an earlier controller may still be changing.
+	// VKE took up to 17 seconds to delete a pool (2026-11-30), and the client
+	// waits a minute for an answer. Whether, and for how long, VKE goes on
+	// with a request after its error is not known. A launch waits meanwhile,
+	// so this must stay well below the five minutes core gives it.
+	LeaveAlone = 2 * time.Minute
 )
 
 // Options configures the VKE provider.
@@ -81,6 +90,9 @@ type Options struct {
 	// anything is changed, so that the launches Karpenter makes together
 	// become one resize or one new pool.
 	Gather time.Duration
+	// LeaveAlone is how long a pool is left alone after an answer that was
+	// not clear, and after the start. The default is the constant of the same name.
+	LeaveAlone time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -92,6 +104,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.Gather <= 0 {
 		o.Gather = time.Second
+	}
+	if o.LeaveAlone <= 0 {
+		o.LeaveAlone = LeaveAlone
 	}
 	return o
 }
@@ -153,6 +168,13 @@ type Provider struct {
 	launches map[string]*launch
 	// memory is what is remembered of each pool, by pool id.
 	memory map[string]*poolMemory
+	// unclear are the pools with a request that may still take effect, by
+	// id. Only time ends that, and not a listing without the pool: another
+	// look may be going by an older one.
+	unclear map[string]unclear
+	// startedAt is when the pools were first looked at. A replica that is
+	// not the leader does not look at them.
+	startedAt time.Time
 	// pendingSince is when each node or pool was first seen not active, by
 	// id. VKE's own dates are not used for this: its pool listing gave them
 	// five hours early on 2026-12-26.
@@ -171,7 +193,7 @@ func NewProvider(api vultr.API, cluster Cluster, clk clock.Clock, opts Options) 
 	return &Provider{
 		api: api, cluster: cluster, opts: opts.withDefaults(), clock: clk,
 		locks: map[string]*sync.Mutex{}, launches: map[string]*launch{}, memory: map[string]*poolMemory{},
-		pendingSince: map[string]time.Time{}, refusals: map[string]string{}, unlisted: map[string]time.Time{},
+		pendingSince: map[string]time.Time{}, refusals: map[string]string{}, unlisted: map[string]time.Time{}, unclear: map[string]unclear{},
 	}
 }
 
@@ -198,6 +220,38 @@ type view struct {
 	// wanting are the uids of the NodeClaims that have no instance and are
 	// not being deleted.
 	wanting map[string]bool
+	// before is what the provider remembered before the pools were listed.
+	before before
+}
+
+// before is what the provider remembered at the start of a look. The listing
+// is no older than that, so it shows whether a pool or node known by then is
+// gone; about one that has become known since it says nothing.
+type before struct {
+	at time.Time
+	// starting says that the provider had started less than LeaveAlone ago.
+	starting bool
+	unclear  map[string]unclear
+	// tried are the nodes whose deletion had been asked for, by the ids of
+	// all the pools known.
+	tried map[string]map[string]time.Time
+}
+
+func (p *Provider) rememberedNow() before {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.clock.Now()
+	if p.startedAt.IsZero() {
+		p.startedAt = now
+	}
+	b := before{
+		at: now, starting: now.Sub(p.startedAt) < p.opts.LeaveAlone,
+		unclear: maps.Clone(p.unclear), tried: make(map[string]map[string]time.Time, len(p.memory)),
+	}
+	for id, m := range p.memory {
+		b.tried[id] = maps.Clone(m.tried)
+	}
+	return b
 }
 
 // look reads the pools and then the cluster. In that order, a node that is in
@@ -208,17 +262,19 @@ type view struct {
 // out by then is taken, although another look may since have seen it recorded
 // and forgotten the launch. And a launch that has come or been given a node
 // since is not forgotten because the NodeClaims, read before, do not show it.
+// The same goes for what is remembered of the pools: see before.
 func (p *Provider) look(ctx context.Context) (*view, error) {
+	remembered := p.rememberedNow()
 	pools, err := p.api.ListNodePools(ctx, p.opts.ClusterID)
 	if err != nil {
 		return nil, fmt.Errorf("listing node pools: %w", err)
 	}
-	before := p.launchesNow()
+	launches := p.launchesNow()
 	snapshot, err := p.cluster.Snapshot(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing nodeclaims and nodes: %w", err)
 	}
-	v := &view{pools: pools, Snapshot: snapshot, holder: map[string]Claim{}, wanting: map[string]bool{}}
+	v := &view{pools: pools, Snapshot: snapshot, holder: map[string]Claim{}, wanting: map[string]bool{}, before: remembered}
 	exists := map[string]Claim{}
 	for _, c := range snapshot.Claims {
 		exists[c.UID] = c
@@ -232,7 +288,7 @@ func (p *Provider) look(ctx context.Context) (*view, error) {
 		claim.InstanceID, claim.Deleting = nodeID, deleting
 		v.holder[nodeID] = claim
 	}
-	for uid, b := range before {
+	for uid, b := range launches {
 		if c, ok := exists[uid]; ok && c.InstanceID == "" && b.nodeID != "" {
 			hold(b.claim, b.nodeID, c.Deleting)
 		}
@@ -243,7 +299,7 @@ func (p *Provider) look(ctx context.Context) (*view, error) {
 		c, ok := exists[uid]
 		// Done, no longer wanted, or gone.
 		over := c.InstanceID != "" || c.Deleting && l.nodeID == "" || !ok
-		b, known := before[uid]
+		b, known := launches[uid]
 		unchanged := known && b.launch == l && b.nodeID == l.nodeID
 		if over && unchanged && l.active == 0 {
 			delete(p.launches, uid)
@@ -253,7 +309,7 @@ func (p *Provider) look(ctx context.Context) (*view, error) {
 			hold(l.claim, l.nodeID, c.Deleting)
 		}
 	}
-	p.remember(pools)
+	p.remember(pools, remembered)
 	return v, nil
 }
 

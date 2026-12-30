@@ -368,6 +368,14 @@ func (p *Provider) deletePool(ctx context.Context, poolID string) error {
 		p.setRefusal(poolID, answer(err))
 		return fmt.Errorf("node pool %s: %w", poolID, ErrPending)
 	}
+	if !isClear(err) {
+		log.FromContext(ctx).Info("no clear answer when deleting a node pool; its nodes will not be used for a while", "node-pool-id", poolID, "error", err.Error())
+		p.mu.Lock()
+		u := p.unclear[poolID]
+		u.deletion = p.clock.Now().Add(p.opts.LeaveAlone)
+		p.unclear[poolID] = u
+		p.mu.Unlock()
+	}
 	return fmt.Errorf("deleting node pool %s: %w", poolID, err)
 }
 

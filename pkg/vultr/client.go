@@ -73,7 +73,7 @@ func (e *APIError) Is(target error) bool {
 }
 
 // Client talks to the Vultr API over HTTP. It limits its own request rate
-// and retries rate-limited and server-error responses.
+// and retries rate-limited requests, and reads after a server error.
 type Client struct {
 	baseURL string
 	apiKey  string
@@ -307,9 +307,10 @@ func (c *Client) pages(ctx context.Context, operation, path string, decode func(
 
 // do issues a request and hands a successful response body to decode, which
 // may be nil. Rate-limited responses are always retried, since the request
-// was not processed. Server errors and transport errors are retried for
-// every method except POST: after such a failure a POST may have taken
-// effect, and repeating it could create a duplicate.
+// was not processed. Server errors and transport errors are retried only when
+// reading: after such a failure a change may have taken effect or may do so
+// yet. The caller has to know that, and a second attempt that succeeds would
+// hide it.
 func (c *Client) do(ctx context.Context, operation, method, path string, query url.Values, body any, decode func(io.Reader) error) error {
 	u := c.baseURL + path
 	if len(query) > 0 {
@@ -362,10 +363,10 @@ func retryable(method string, err error) bool {
 		if apiErr.StatusCode == http.StatusTooManyRequests {
 			return true
 		}
-		return apiErr.StatusCode >= 500 && method != http.MethodPost
+		return apiErr.StatusCode >= 500 && method == http.MethodGet
 	}
 	var transport *transportError
-	return errors.As(err, &transport) && method != http.MethodPost
+	return errors.As(err, &transport) && method == http.MethodGet
 }
 
 // transportError marks a failure to get any response.
