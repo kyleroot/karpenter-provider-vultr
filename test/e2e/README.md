@@ -87,7 +87,7 @@ E2E_GPU_MAX_COST=1 hack/e2e/gpu.sh
 
 ### NodeOverlays
 
-`make e2e` runs with the feature gates as they are by default, so it leaves out the two overlay scenarios. On a cluster made by `up.sh`, and after the suite, `hack/e2e/overlay.sh` checks that their two plans are in stock, turns `settings.featureGates.nodeOverlay` on, runs them, removes their nodes and turns the gate off again, whatever happens. (Written 2026-12-30, not yet run on VKE.)
+`make e2e` runs with the feature gates as they are by default, so it leaves out the two overlay scenarios. On a cluster made by `up.sh`, and after the suite, `hack/e2e/overlay.sh` checks the stock and the prices of their two plans, turns `settings.featureGates.nodeOverlay` on, runs them, removes their nodes and turns the gate off again, whatever happens. (Written 2026-12-30, not yet run on VKE.)
 
 ### What the run did on Vultr's side
 

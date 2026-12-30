@@ -31,11 +31,12 @@ spec:
             file: assert-nodes.yaml
         - assert:
             file: assert-ready.yaml
-        # The label is what Karpenter put on the node. This is VKE's word.
+        # The label is what Karpenter put on the node. This is VKE's word,
+        # leaving out nodes of other scenarios that no NodeClaim has yet.
         - script:
             content: |
-              ../../../hack/e2e/pools.py --nodepool e2e-overlay-price --expect 1 --wait 0 | grep -F '(vhf-2c-2gb,' &&
-                ../../../hack/e2e/pools.py --nodepool e2e-overlay-control --expect 1 --wait 0 | grep -F '(vc2-2c-2gb,'
+              ../../../hack/e2e/pools.py --nodepool e2e-overlay-price --expect 1 --wait 0 | grep -v 'no NodeClaim has it' | grep -F '(vhf-2c-2gb,' &&
+                ../../../hack/e2e/pools.py --nodepool e2e-overlay-control --expect 1 --wait 0 | grep -v 'no NodeClaim has it' | grep -F '(vc2-2c-2gb,'
     # Consolidation looks 30 seconds after the last pod came or went. If it
     # saw Vultr's prices, it would replace the dearer node.
     - name: the nodes stay
@@ -43,7 +44,7 @@ spec:
         - script:
             content: |
               set -e
-              claims() { kubectl get nodeclaims -l 'karpenter.sh/nodepool in (e2e-overlay-price,e2e-overlay-control)' -o name; }
+              claims() { kubectl get nodeclaims -l 'karpenter.sh/nodepool in (e2e-overlay-price,e2e-overlay-control)' -o name | sort; }
               before=$(claims)
               test "$(echo "$before" | wc -l)" -eq 2
               start=$(date +%s)

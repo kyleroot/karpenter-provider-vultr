@@ -4,7 +4,7 @@
 # See test/e2e/PLAN.md, O29.
 #
 # The feature gate is off by default, and the rest of the suite is to be run
-# as users have it. So this checks that both plans are in stock, turns the
+# as users have it. So this checks both plans' stock and prices, turns the
 # gate on for as long as the scenarios take, and whatever happens removes
 # their nodes and overlays and turns it off again. Each change of the gate
 # restarts the controller: do not run it beside other scenarios. The exit
@@ -23,9 +23,14 @@ helm=${HELM:-$(command -v helm || echo "go run helm.sh/helm/v3/cmd/helm@v3.19.0"
 command -v timeout >/dev/null || { echo "timeout (GNU coreutils) is needed; nothing was launched" >&2; exit 2; }
 
 # If the cheaper plan were out of stock, the dearer one would be launched
-# without any overlay.
+# without any overlay. And prices differ by region: vhf must be the dearer
+# one here, and the cheaper one with the overlay's 50% off.
 region=$(kubectl get vultrnodeclass e2e -o jsonpath='{.status.region}')
-"$root/hack/e2e/survey.py" --region "$region" --plans "$plans"
+survey=$("$root/hack/e2e/survey.py" --region "$region" --plans "$plans") || { echo "$survey"; exit 1; }
+echo "$survey"
+awk -F'[$/]' '/^ *vc2-2c-2gb / { vc2 = $2 + 0 } /^ *vhf-2c-2gb / { vhf = $2 + 0 }
+  END { exit !(vc2 > 0 && vhf > vc2 && vhf / 2 < vc2) }' <<<"$survey" ||
+  { echo "the prices in $region do not suit the overlay-price scenario; nothing was launched" >&2; exit 1; }
 
 gate() {
   $helm upgrade karpenter "$root/charts/karpenter-provider-vultr" --namespace karpenter --reuse-values \
@@ -39,8 +44,11 @@ finish() {
   echo "removing the nodes and the overlays"
   kubectl -n default delete deployments.apps "${nodepools[@]}" --ignore-not-found --timeout=1m
   kubectl delete nodepools.karpenter.sh "${nodepools[@]}" --ignore-not-found --wait=false
+  # One limit for the three together: a node nobody has fails each of them.
+  deadline=$((SECONDS + ${E2E_OVERLAY_REMOVE_LIMIT:-900}))
   for nodepool in "${nodepools[@]}"; do
-    if ! "$root/hack/e2e/pools.py" --nodepool "$nodepool" --expect 0 --wait "${E2E_OVERLAY_REMOVE_LIMIT:-900}"; then
+    left=$((deadline - SECONDS))
+    if ! "$root/hack/e2e/pools.py" --nodepool "$nodepool" --expect 0 --wait $((left > 0 ? left : 0)); then
       echo "A NODE OF $nodepool IS LEFT, AND BILLS BY THE HOUR. Run hack/e2e/down.sh when the run is over." >&2
       status=1
     fi

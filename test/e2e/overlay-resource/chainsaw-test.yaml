@@ -44,7 +44,7 @@ spec:
             file: assert-ready.yaml
         # One node, and of that plan by VKE's word too.
         - script:
-            content: ../../../hack/e2e/pools.py --nodepool e2e-overlay-resource --expect 1 --wait 0 | grep -F '(vhf-2c-2gb,'
+            content: ../../../hack/e2e/pools.py --nodepool e2e-overlay-resource --expect 1 --wait 0 | grep -v 'no NodeClaim has it' | grep -F '(vhf-2c-2gb,'
       catch:
         - script:
             content: |

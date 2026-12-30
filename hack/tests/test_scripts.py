@@ -648,7 +648,7 @@ exit 0
         self.write("hack/e2e/image-exists.py", '#!/usr/bin/env bash\necho "image $*" >>"$CALLS"\nexit "${IMAGE_STATUS:-0}"\n')
         self.write("hack/vke-version.py", "#!/usr/bin/env bash\necho v1.36.8+1\n")
         self.write("hack/e2e/pools.py", '#!/usr/bin/env bash\necho "pools $*" >>"$CALLS"\necho "POOLS $VKE_CLUSTER_ID"\nexit "${POOLS_STATUS:-0}"\n')
-        self.write("hack/e2e/survey.py", '#!/usr/bin/env bash\necho "survey $*" >>"$CALLS"\nexit "${SURVEY_STATUS:-0}"\n')
+        self.write("hack/e2e/survey.py", '#!/usr/bin/env bash\necho "survey $*" >>"$CALLS"\necho "$SURVEY_OUT"\nexit "${SURVEY_STATUS:-0}"\n')
         self.write("bin/make", '#!/usr/bin/env bash\necho "make $*" >>"$CALLS"\nexit "${MAKE_STATUS:-0}"\n')
         self.write("hack/cleanup-account.py", '#!/usr/bin/env bash\necho "cleanup $*" >>"$CALLS"\necho "WHAT IS LEFT"\nexit "${CLEANUP_STATUS:-1}"\n')
 
@@ -736,7 +736,22 @@ exit 0
                 "pools --nodepool e2e-gpu --expect 0", "allowedPlanTypes= ")]
             self.assertEqual(order, sorted(order))
 
-    OVERLAY = {"KUBECONFIG": "config", "VKE_CLUSTER_ID": "cluster-1"}
+    @staticmethod
+    def overlay_prices(vc2, vhf):
+        """What the real survey.py prints for the two plans."""
+        plans = [{"id": f"{family}-2c-2gb", "type": family, "vcpu_count": 2, "ram": 2048, "disk": 1, "deploy_ondemand": True,
+                  "storage_type": "local_storage", "hourly_cost": 9, "location_cost": {"ord": {"hourly_cost": cost}}}
+                 for family, cost in (("vc2", vc2), ("vhf", vhf))]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            survey.main(["--region", "ord", "--plans", "vc2-2c-2gb,vhf-2c-2gb"],
+                        fetch=lambda path: {"plans": plans} if path.startswith("/plans") else {"available_plans": [p["id"] for p in plans]})
+        return out.getvalue()
+
+    @property
+    def OVERLAY(self):
+        return {"KUBECONFIG": "config", "VKE_CLUSTER_ID": "cluster-1", "SURVEY_OUT": self.overlay_prices(0.021, 0.025)}
+
     OVERLAY_NODEPOOLS = ("e2e-overlay-price", "e2e-overlay-control", "e2e-overlay-resource")
 
     def test_overlay_changes_nothing_if_a_plan_is_out_of_stock(self):
@@ -745,6 +760,22 @@ exit 0
         self.assertIn("survey --region ord --plans vc2-2c-2gb,vhf-2c-2gb\n", calls)
         for command in ("helm", "make", "delete"):
             self.assertNotIn(command, calls)
+
+    def test_overlay_changes_nothing_if_the_prices_do_not_suit(self):
+        for vc2, vhf in ((0.025, 0.021), (0.025, 0.025), (0.02, 0.04), (0.02, 0.05)):
+            status, out, calls = self.run_script("overlay.sh", **{**self.OVERLAY, "SURVEY_OUT": self.overlay_prices(vc2, vhf)})
+            self.assertEqual(status, 1)
+            self.assertIn("do not suit", out)
+            for command in ("helm", "make", "delete"):
+                self.assertNotIn(command, calls)
+
+    def test_overlay_has_one_limit_for_all_the_nodes_to_go(self):
+        self.write("hack/e2e/pools.py", '#!/usr/bin/env bash\necho "pools $*" >>"$CALLS"\nsleep 2\nexit 1\n')
+        _, _, calls = self.run_script("overlay.sh", E2E_OVERLAY_REMOVE_LIMIT="3", **self.OVERLAY)
+        waits = [int(w) for w in re.findall(r"^pools .*--wait (\d+)", calls, re.M)]
+        self.assertEqual(len(waits), 3)
+        self.assertGreater(waits[0], waits[1])
+        self.assertEqual(waits[2], 0)
 
     def test_overlay_knows_what_the_scenarios_make(self):
         script = (HACK / "e2e/overlay.sh").read_text()
