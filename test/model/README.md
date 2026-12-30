@@ -28,7 +28,16 @@ java -XX:+UseParallelGC -jar tla2tools.jar -workers auto -noGenerateSpecTE -meta
 
 "No error" holds for the bounds in the configuration and under the assumptions, and for nothing else.
 
-`plan` and `unclear` have one NodeClaim, so that they end within a minute; `late` and `settles-unclear` take some minutes. With two NodeClaims, `unclear` has not been checked to the end: on 2026-12-30, with late requests and no takeover, 234 million states showed no error before the run was stopped.
+`plan` and `unclear` have one NodeClaim, so that they end within a minute; `late` and `settles-unclear` take some minutes. One NodeClaim never makes a pool grow, so larger runs were made on 2026-12-30 with two NodeClaims, two pools, three nodes and one fault or takeover:
+
+| Larger run | Result |
+|---|---|
+| The code as it is, one takeover, nothing late | No error; complete, 71 million states |
+| The code as it is, one fault, nothing late | No error in 148 million states; stopped after 50 minutes, close to the end |
+| The possible fix, one fault, late requests | No error in 152 million states; stopped after 50 minutes |
+| The possible fix, one takeover, late requests and writes | No error in 145 million states; stopped after 50 minutes |
+
+A run that was stopped has tried every order up to some length, and not the longer ones.
 
 ## How it maps to the code
 
