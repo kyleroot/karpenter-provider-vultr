@@ -23,7 +23,8 @@ spec:
             file: assert-node.yaml
     # Karpenter writes the labels it expects onto the node when it registers,
     # so the assertion above holds even where VKE sets another value. This
-    # looks at who set each one, and fails if it was Karpenter.
+    # looks at who set each one, and fails if it was Karpenter, except for
+    # the instance type and the region, which Karpenter is the first to set.
     - name: VKE itself set the labels
       try:
         - script:

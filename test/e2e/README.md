@@ -4,7 +4,7 @@ These run against a real VKE cluster with the chart installed in it. They check 
 
 **They spend money**, a dollar or two for the full suite, on whichever Vultr account the API key belongs to.
 
-**Status: first run of the whole suite on 2026-12-30** (VKE v1.36.8 in `ord`, Karpenter 1.16, the chart installed by `up.sh`). It took an hour. Seventeen of 22 scenarios passed, and `drift-nodepool-template` when it was run again. Four have not passed: `drift-pool-altered` (a fault in the provider, fixed since; the scenario has not yet been run again), `consolidation-replace-node` (two small nodes where one is expected), `scheduling-vke-labels` (its expectation is to be corrected) and `scheduling-vpc-only` (the test cluster has no NAT Gateway). Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
+**Status: first run of the whole suite on 2026-12-30** (VKE v1.36.8 in `ord`, Karpenter 1.16, the chart installed by `up.sh`). It took an hour. Seventeen of 22 scenarios passed, and `drift-nodepool-template` when it was run again. Four have not passed: `drift-pool-altered` (a fault in the provider, fixed since; the scenario has not yet been run again), `consolidation-replace-node` (two small nodes where one is expected), `scheduling-vke-labels` (its expectation was wrong, and has been corrected since) and `scheduling-vpc-only` (the test cluster had no NAT Gateway). Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
 
 **[The live test plan](PLAN.md)** lists everything to be checked on a real cluster: these scenarios with their last results, the observations made by hand, and the order of a run.
 
@@ -65,6 +65,8 @@ The image is public, so pulling it needs no login. If `GHCR_TOKEN` and `GHCR_USE
 
 Set `E2E_REGION` to make the cluster in another region than `ewr`.
 
+The cluster's system node has no public address. It calls out through a NAT Gateway, whose one address is what the API key's access control list has to admit: `up.sh` prints it before it installs the chart. The gateway bills by itself until `down.sh` has run. Karpenter's nodes have public addresses unless their VultrNodeClass says `vpcOnly: true`, as in `scheduling-vpc-only`. `E2E_PRIVATE_NODES=false` makes a cluster without the gateway, as before; `scheduling-vpc-only` cannot pass there. (Written 2026-12-30, not yet tried on Vultr.)
+
 ### GPU and other plans
 
 `make e2e` never launches a GPU node. On a cluster made by `up.sh`, `hack/e2e/gpu.sh` runs the one scenario that does, up to a cost you give it, and removes the node whatever happens. (Written 2026-12-25, and tried only against stand-ins.)
@@ -108,7 +110,7 @@ hack/e2e/record.py report ~/.local/state/karpenter-e2e/run.jsonl
 
 `up.sh` creates the cluster on the newest patch of VKE v1.36, the minor last tested live, as Vultr lists it at that moment. Set `E2E_KUBERNETES` to another minor (`v1.37`) or to a full version to change that. `make e2e` writes its JUnit report to `reports/`, which git ignores.
 
-**Always run `down.sh`**, even after a failure. It deletes the Deployments, volume claims and load balancers in the `default` namespace and Karpenter's NodePools, waits up to fifteen minutes for the nodes and five more for the volumes and load balancers, destroys the cluster, and then deletes any cluster in the account whose name starts with the test cluster's label. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
+**Always run `down.sh`**, even after a failure. It deletes the Deployments, volume claims and load balancers in the `default` namespace and Karpenter's NodePools, waits up to fifteen minutes for the nodes and five more for the volumes and load balancers, destroys the cluster, and then deletes any cluster in the account whose name starts with the test cluster's label, and after it any network so named, with its NAT Gateway. If it reports that something is left, read what it says: it names what is left and whether it may still be billing.
 
 Every wait in both scripts has a limit, in seconds, that an environment variable changes. The Vultr API calls and `kubectl` requests in between have timeouts of their own.
 
@@ -130,7 +132,7 @@ When teardown cannot finish (changed after the run of 2026-12-22, and since trie
 - Volumes and load balancers that have not gone are listed. They are Vultr resources of their own; `hack/cleanup-account.py --everything` shows whether they are still in the account.
 - If `terraform destroy` fails, the kubeconfig is put back, so the cluster can still be reached.
 - A cluster that VKE refuses to delete has its active node pools deleted, so that their nodes stop billing. What remains is an empty cluster and the pool that never became active, which only Vultr support can remove.
-- The script exits with an error and says what is left: each cluster, its node pools with their status and nodes, and Vultr's last answer to deleting them. It then lists the account's other instances, load balancers, volumes and VPCs, which it does not touch.
+- The script exits with an error and says what is left: each cluster, its node pools with their status and nodes, and Vultr's last answer to deleting them. It then lists the account's other instances, load balancers, volumes, NAT Gateways and VPCs, which it does not touch.
 
 The network that VKE makes for a cluster, named `VKE-Network-` and the cluster's id, stayed behind after `terraform destroy` on 2026-12-26. `down.sh` removes it once the cluster is gone, and no other. (Tried only against a stand-in for the API.)
 

@@ -58,6 +58,9 @@ RESOURCES = ("cpu", "memory", "ephemeral-storage", "pods", "nvidia.com/gpu")
 # What VKE sets on a node by itself, and the provider predicts.
 VKE_LABELS = ("node.kubernetes.io/instance-type", "topology.kubernetes.io/region", "node.kubernetes.io/kube-proxy-ds-ready",
               "vke.vultr.com/gpu", "vke.vultr.com/private-only-node", "vultr.com/baremetal")
+# Of these, the ones Karpenter sets when the node registers, before Vultr's
+# cloud controller manager comes to them (seen 2026-12-30, VKE v1.36.8 in ord).
+KARPENTER_FIRST = {"node.kubernetes.io/instance-type", "topology.kubernetes.io/region"}
 ERRORS = (OSError, http.client.HTTPException, ValueError, KeyError, subprocess.SubprocessError)
 
 
@@ -90,6 +93,11 @@ def label_origins(node):
         else:
             out[name] = "karpenter" if owners[name] & karpenter else "vke"
     return out
+
+
+def not_vkes(origins):
+    """The labels that Karpenter set though VKE was expected to."""
+    return [name for name, origin in origins.items() if origin == "karpenter" and name not in KARPENTER_FIRST]
 
 
 def is_true(object_, condition):
@@ -437,10 +445,11 @@ def differences(line):
                 found.append(f"{field} {r}: expected {line['predicted'][field].get(r)}, has {line['actual'][field].get(r) or 'none'}")
             elif real and field == "allocatable" and guess < 0.9 * real:
                 found.append(f"{field} {r}: expected only {line['predicted'][field].get(r) or 'none'} of {line['actual'][field].get(r)}")
+    unset = not_vkes({name: origin for name, (_, origin) in line["labels"].items()})
     for name, (value, origin) in line["labels"].items():
-        if origin == "karpenter":
+        if name in unset:
             found.append(f"label {name}: VKE did not set it to {value}")
-        elif origin != "vke":
+        elif origin not in ("vke", "karpenter"):
             found.append(f"label {name}: {origin}")
     return found
 
@@ -502,7 +511,7 @@ def main(argv=None):
         origins = label_origins(node)
         for name, origin in origins.items():
             print(f"  {name}={(node['metadata'].get('labels') or {}).get(name)}  set by: {origin}")
-        return 1 if "karpenter" in origins.values() else 0
+        return 1 if not_vkes(origins) else 0
     if not args.plans and args.max_hourly is None:
         parser.error("say which plans: --plans or --max-hourly")
     key, cluster = os.environ.get("VULTR_API_KEY", "").strip(), os.environ.get("VKE_CLUSTER_ID", "").strip()

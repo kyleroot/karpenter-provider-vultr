@@ -54,6 +54,8 @@ class FakeVultr:
         self.calls = []
         self.vpcs = {}  # {id: description}
         self.refused_vpcs = set()
+        self.gateways = {}  # {VPC id: {gateway id}}
+        self.vanished = set()  # VPCs still listed that are gone
 
     def _pools(self, cid):
         return [{"id": pid, "label": pid, "plan": "vc2-2c-4gb", "status": p["status"],
@@ -65,8 +67,20 @@ class FakeVultr:
         parts = path.split("?")[0].strip("/").split("/")
         if parts == ["vpcs"] and method == "GET":
             return 200, {"vpcs": [{"id": i, "description": d} for i, d in self.vpcs.items()]}
+        if parts == ["account"]:
+            return 200, {"account": {"email": "test@example.com"}}
+        if parts[0] == "vpcs" and parts[2:3] == ["nat-gateway"]:
+            if parts[1] not in self.vpcs or parts[1] in self.vanished:
+                return 404, {"error": "not found"}
+            there = self.gateways.get(parts[1], set())
+            if method == "GET":
+                return 200, {"nat_gateways": [{"id": g, "label": "gw"} for g in sorted(there)]}
+            if parts[3] not in there:
+                return 404, {"error": "not found"}
+            there.remove(parts[3])
+            return 204, {}
         if parts[0] == "vpcs" and method == "DELETE":
-            if parts[1] in self.refused_vpcs:
+            if parts[1] in self.refused_vpcs or self.gateways.get(parts[1]):
                 return 409, {"error": "in use"}
             return (204, {}) if self.vpcs.pop(parts[1], None) is not None else (404, {"error": "not found"})
         if parts[:2] != ["kubernetes", "clusters"]:
@@ -97,8 +111,7 @@ class FakeVultr:
             return 204, {}
         return 404, {"error": "not found"}
 
-    def list(self, path, key):
-        return self.call("GET", path)[1].get(key, [])
+    list = cleanup.Vultr.list
 
 
 class FakeTime:
@@ -179,7 +192,7 @@ class CleanupRun(unittest.TestCase):
 
         def flaky(path, key):
             lists.append(path)
-            if len(lists) > 1:
+            if len(lists) > 2:  # the clusters and the networks, once
                 raise cleanup.APIError("listing " + path + ": no answer: timed out")
             return inner(path, key)
         vultr.list = flaky
@@ -290,6 +303,88 @@ class ClusterNetwork(unittest.TestCase):
             else:
                 self.assertLessEqual(gone, {"VKE-Network-" + target})
                 self.assertNotIn("VKE-Network-" + target, vultr.vpcs.values())
+
+
+class TestNetwork(unittest.TestCase):
+    """The network and NAT Gateway that hack/test-cluster makes for private
+    nodes: they bill, and go once their cluster has gone."""
+
+    run_main = CleanupRun.run_main
+
+    def test_they_go_after_the_cluster_and_the_gateway_first(self):
+        vultr = FakeVultr({"c1": {"label": "karpenter-test-e2e", "pools": {}}})
+        vultr.vpcs = {"net-1": "karpenter-test-e2e", "net-2": "office"}
+        vultr.gateways = {"net-1": {"gw-1"}, "net-2": {"gw-2"}}
+        status, text, _ = self.run_main(vultr)
+        self.assertEqual(status, 1)
+        self.assertIn("gw-1", text)
+        self.assertNotIn("gw-2", text)
+        self.assertFalse([c for c in vultr.calls if c[0] == "DELETE"])
+        status, text, _ = self.run_main(vultr, "--delete")
+        self.assertEqual(status, 0, text)
+        self.assertEqual([c[1] for c in vultr.calls if c[0] == "DELETE"],
+                         ["/kubernetes/clusters/c1/delete-with-linked-resources", "/vpcs/net-1/nat-gateway/gw-1", "/vpcs/net-1"])
+        self.assertEqual((vultr.vpcs, vultr.gateways["net-2"]), ({"net-2": "office"}, {"gw-2"}))
+
+    def test_a_cluster_that_cannot_be_deleted_keeps_them_and_they_are_named(self):
+        vultr = FakeVultr({"c1": {"label": "karpenter-test-e2e", "pools": {"p": {"status": "pending", "nodes": 0}}}})
+        vultr.vpcs, vultr.gateways = {"net-1": "karpenter-test-e2e"}, {"net-1": {"gw-1"}}
+        status, text, _ = self.run_main(vultr, "--delete", "--wait", "60")
+        self.assertEqual(status, 1)
+        self.assertEqual((list(vultr.vpcs), vultr.gateways), (["net-1"], {"net-1": {"gw-1"}}))
+        self.assertIn("gw-1", text.split("GAVE UP")[1])
+
+    def test_another_cluster_that_is_stuck_does_not_keep_them(self):
+        vultr = FakeVultr({"c1": {"label": "karpenter-test-old", "pools": {"p": {"status": "pending", "nodes": 0}}}})
+        vultr.vpcs, vultr.gateways = {"net-1": "karpenter-test-new"}, {"net-1": {"gw-1"}}
+        self.run_main(vultr, "--delete", "--wait", "60")
+        self.assertEqual((vultr.vpcs, vultr.gateways), ({}, {"net-1": set()}))
+
+    def test_everything_has_the_gateways_too_and_waits_for_the_cluster(self):
+        for status, gone in (("active", True), ("pending", False)):
+            vultr = FakeVultr({"c1": {"label": "mine", "pools": {"p": {"status": status, "nodes": 0}}}})
+            vultr.vpcs = {"net-1": "mine", "net-2": "office"}
+            vultr.gateways = {"net-1": {"gw-1"}, "net-2": {"gw-2"}}
+            inner = vultr.list
+            vultr.list = lambda path, key: [] if key in ("instances", "load_balancers", "blocks") else inner(path, key)
+            with mock.patch.dict(os.environ, {"VULTR_TEST_ACCOUNT_EMAIL": "test@example.com"}):
+                _, text, _ = self.run_main(vultr, "--everything", "--delete", "--wait", "60")
+            self.assertIn("gw-1", text)
+            self.assertEqual(vultr.vpcs, {} if gone else {"net-1": "mine"})
+            self.assertEqual(vultr.gateways["net-1"], set() if gone else {"gw-1"})
+            self.assertEqual(vultr.gateways["net-2"], set())
+
+    def test_a_network_that_vanishes_while_it_is_looked_at_is_no_error(self):
+        vultr = FakeVultr({})
+        vultr.vpcs, vultr.vanished = {"net-1": "karpenter-test-e2e"}, {"net-1"}
+        status, text, _ = self.run_main(vultr, "--delete")
+        self.assertEqual(status, 0, text)
+
+    def test_the_rest_of_the_account_includes_its_gateways(self):
+        vultr = FakeVultr({"c1": {"label": "karpenter-test-e2e", "pools": {"p": {"status": "pending", "nodes": 0}}}})
+        vultr.vpcs, vultr.gateways = {"net-1": "office"}, {"net-1": {"gw-1"}}
+        _, text, _ = self.run_main(vultr, "--delete", "--wait", "0")
+        self.assertIn("gw-1", text.split("also holds")[1])
+        self.assertEqual(vultr.gateways, {"net-1": {"gw-1"}})
+
+    def test_property_only_networks_with_the_prefix_go_and_never_before_their_cluster(self):
+        rng = random.Random(81)
+        for _ in range(300):
+            labels = ["karpenter-test-a", "karpenter-test-b", "karpenter-live", "x karpenter-test-a", "office", ""]
+            vultr = FakeVultr({f"c{i}": {"label": rng.choice(labels), "pools": {"p": {"status": rng.choice(["active", "active", "pending"]), "nodes": 1}}}
+                               for i in range(rng.randint(0, 3))})
+            vultr.vpcs = {f"net-{i}": rng.choice(labels) for i in range(rng.randint(0, 5))}
+            vultr.gateways = {v: {f"gw-{v}"} for v in vultr.vpcs if rng.random() < 0.6}
+            vpcs, gateways = dict(vultr.vpcs), {v: set(g) for v, g in vultr.gateways.items()}
+            self.run_main(vultr, "--delete", "--wait", "60")
+            left = {c["label"] for c in vultr.clusters.values()}
+            for v, description in vpcs.items():
+                if description.startswith("karpenter-test") and description not in left:
+                    self.assertNotIn(v, vultr.vpcs)
+                    self.assertFalse(vultr.gateways.get(v))
+                else:
+                    self.assertIn(v, vultr.vpcs)
+                    self.assertEqual(vultr.gateways.get(v), gateways.get(v))
 
 
 class CleanupAccount(unittest.TestCase):
@@ -516,6 +611,8 @@ class Shell(unittest.TestCase):
     # `apply` or `destroy` run until it is interrupted.
     TERRAFORM = """echo "terraform $*" >>"$CALLS"
 case " $* " in
+  *" outbound_address "*) echo 192.0.2.7; exit 0 ;;
+  *" nat_gateway_monthly "*) echo 12; exit 0 ;;
   *" output "*) echo "${CLUSTER_ID-cluster-1}"; exit 0 ;;
   *" state list "*) echo "${OLD_CLUSTER:-}"; exit 0 ;;
   *" $HANG "*) trap 'echo interrupted >>"$CALLS"; exit 1' INT; while :; do sleep 0.1; done ;;
@@ -585,6 +682,29 @@ exit 0
         for env, want in (({}, "ewr"), ({"E2E_REGION": "lhr"}, "lhr")):
             _, _, calls = self.run_script("up.sh", **env)
             self.assertRegex(calls, rf"terraform .* apply .*-var region={want} ")
+
+    def test_up_makes_private_nodes_unless_told_otherwise(self):
+        status, text, calls = self.run_script("up.sh")
+        self.assertEqual(status, 0, text)
+        self.assertRegex(calls, r"terraform .* apply .*-var private_nodes=true ")
+        self.assertIn("call out from 192.0.2.7", text)
+        self.assertIn("$12 a month", text)
+        status, text, calls = self.run_script("up.sh", E2E_PRIVATE_NODES="false")
+        self.assertEqual(status, 0, text)
+        self.assertRegex(calls, r"terraform .* apply .*-var private_nodes=false ")
+        self.assertNotIn("call out from", text)
+        status, _, calls = self.run_script("up.sh", E2E_PRIVATE_NODES="yes")
+        self.assertEqual((status, calls), (2, ""))
+
+    def test_up_says_how_to_remove_this_cluster_and_no_other(self):
+        state = self.dir / "a state"
+        for status in ("0", "1"):
+            _, text, _ = self.run_script("up.sh", E2E_STATE_DIR=str(state), POOLS_STATUS=status)
+            line = next(l for l in text.splitlines() if l.strip().endswith("hack/e2e/down.sh"))
+            command = line[line.index("E2E_LABEL="):].replace("hack/e2e/down.sh", 'printf "%s|%s" "$E2E_LABEL" "$E2E_STATE_DIR"')
+            # What a shell makes of the line, without the settings of up.sh.
+            said = subprocess.run(["bash", "-c", command.replace(" printf", "; printf", 1)], text=True, capture_output=True, check=True).stdout
+            self.assertEqual(said, f"karpenter-test-x|{state}")
 
     GPU = {"KUBECONFIG": "config", "VKE_CLUSTER_ID": "cluster-1", "E2E_GPU_MAX_COST": "1"}
 
@@ -1275,6 +1395,27 @@ class SurveyRun(unittest.TestCase):
         node = self.node()
         del node["metadata"]["managedFields"]
         self.assertEqual(survey_run.label_origins(node)["vke.vultr.com/gpu"], "not known")
+
+    def test_property_karpenter_may_set_the_type_and_region_and_no_other(self):
+        rng = random.Random(84)
+        first = ("node.kubernetes.io/instance-type", "topology.kubernetes.io/region")  # as on 2026-12-30
+        for _ in range(200):
+            origins = {name: rng.choice(["vke", "karpenter"]) for name in survey_run.VKE_LABELS}
+            node = self.node()
+            node["metadata"]["labels"].update(dict.fromkeys(origins, "x"))
+            node["metadata"]["managedFields"] = [
+                {"manager": manager, "fieldsV1": {"f:metadata": {"f:labels": {"f:" + n: {} for n in names}}}} for manager, names in (
+                    ("karp", ["karpenter.sh/registered", *(n for n, o in origins.items() if o == "karpenter")]),
+                    ("vke", [n for n, o in origins.items() if o == "vke"]))]
+            wrong = {n for n, o in origins.items() if o == "karpenter" and n not in first}
+            out = io.StringIO()
+            with mock.patch.object(survey_run.World, "look", lambda self, name: (None, node)), contextlib.redirect_stdout(out):
+                self.assertEqual(survey_run.main(["labels", "np"]), 1 if wrong else 0)
+            for name, origin in origins.items():
+                self.assertIn(f"{name}=x  set by: {origin}", out.getvalue())
+            said = " ".join(survey_run.differences(survey_run.measure(self.CLAIM, node)))
+            for name in origins:
+                self.assertEqual(f"label {name}:" in said, name in wrong)
 
     def test_the_report_names_what_was_predicted_wrongly(self):
         line = survey_run.measure(self.CLAIM, self.node(gpu_owner="karp"))
