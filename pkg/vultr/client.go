@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -42,6 +43,7 @@ const (
 	defaultBurst             = 10
 	maxAttempts              = 4
 	maxErrorBody             = 4 << 10
+	maxResponseBody          = 16 << 20
 	maxPages                 = 100
 	maxRetryAfter            = 30 * time.Second
 )
@@ -110,14 +112,31 @@ func NewClient(apiKey string, opts ...ClientOption) *Client {
 		baseURL: DefaultBaseURL,
 		apiKey:  apiKey,
 		// Deleting a node pool took up to 17 seconds on the live API.
-		http:    &http.Client{Timeout: 60 * time.Second},
+		http: &http.Client{
+			Timeout: 60 * time.Second,
+			// Do not follow redirects automatically so the bearer API key
+			// is never forwarded to another host or unexpected endpoint.
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		limiter: rate.NewLimiter(defaultRequestsPerSecond, defaultBurst),
-		backoff: func(n int) time.Duration { return time.Duration(n) * 500 * time.Millisecond },
+		backoff: defaultBackoff,
 	}
 	for _, o := range opts {
 		o(c)
 	}
 	return c
+}
+
+// defaultBackoff returns capped exponential backoff with jitter for retry n (1-based).
+func defaultBackoff(n int) time.Duration {
+	if n < 1 {
+		n = 1
+	}
+	base := 500 * time.Millisecond * time.Duration(1<<min(n-1, 4))
+	half := base / 2
+	return half + rand.N(half)
 }
 
 func (c *Client) ListPlans(ctx context.Context) ([]Plan, error) {
@@ -260,6 +279,7 @@ func decodeInto(v any) func(io.Reader) error {
 // decode returns the cursor of the next page, or "" on the last one.
 func (c *Client) pages(ctx context.Context, operation, path string, decode func(io.Reader) (next string, err error)) error {
 	cursor := ""
+	seen := map[string]struct{}{}
 	for range maxPages {
 		q := url.Values{"per_page": {"500"}}
 		if cursor != "" {
@@ -276,6 +296,10 @@ func (c *Client) pages(ctx context.Context, operation, path string, decode func(
 		if next == "" {
 			return nil
 		}
+		if _, dup := seen[next]; dup {
+			return fmt.Errorf("vultr api: listing %s returned repeated cursor", path)
+		}
+		seen[next] = struct{}{}
 		cursor = next
 	}
 	return fmt.Errorf("vultr api: listing %s did not end after %d pages", path, maxPages)
@@ -386,7 +410,14 @@ func (c *Client) doOnce(ctx context.Context, method, u string, payload []byte, d
 	if decode == nil {
 		return resp.StatusCode, nil
 	}
-	if err := decode(resp.Body); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	if err != nil {
+		return 0, &transportError{err}
+	}
+	if len(body) > maxResponseBody {
+		return 0, fmt.Errorf("vultr api: response body exceeds %d bytes", maxResponseBody)
+	}
+	if err := decode(bytes.NewReader(body)); err != nil {
 		return 0, err
 	}
 	return resp.StatusCode, nil

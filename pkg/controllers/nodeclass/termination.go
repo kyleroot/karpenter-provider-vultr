@@ -21,6 +21,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	controllerruntime "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -70,7 +71,12 @@ func (c *Termination) Reconcile(ctx context.Context, nodeClass *v1alpha1.VultrNo
 
 	if nodeClass.DeletionTimestamp.IsZero() {
 		if controllerutil.AddFinalizer(nodeClass, TerminationFinalizer) {
-			return reconcile.Result{}, client.IgnoreNotFound(c.kubeClient.Patch(ctx, nodeClass, client.MergeFrom(stored)))
+			if err := c.kubeClient.Patch(ctx, nodeClass, client.MergeFromWithOptions(stored, client.MergeFromWithOptimisticLock{})); err != nil {
+				if apierrors.IsConflict(err) {
+					return reconcile.Result{Requeue: true}, nil
+				}
+				return reconcile.Result{}, client.IgnoreNotFound(err)
+			}
 		}
 		return reconcile.Result{}, nil
 	}
@@ -94,7 +100,13 @@ func (c *Termination) Reconcile(ctx context.Context, nodeClass *v1alpha1.VultrNo
 	}
 
 	controllerutil.RemoveFinalizer(nodeClass, TerminationFinalizer)
-	return reconcile.Result{}, client.IgnoreNotFound(c.kubeClient.Patch(ctx, nodeClass, client.MergeFrom(stored)))
+	if err := c.kubeClient.Patch(ctx, nodeClass, client.MergeFromWithOptions(stored, client.MergeFromWithOptimisticLock{})); err != nil {
+		if apierrors.IsConflict(err) {
+			return reconcile.Result{Requeue: true}, nil
+		}
+		return reconcile.Result{}, client.IgnoreNotFound(err)
+	}
+	return reconcile.Result{}, nil
 }
 
 // nodeClaimsUsing returns the names of the NodeClaims that refer to the

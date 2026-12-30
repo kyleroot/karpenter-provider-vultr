@@ -42,11 +42,18 @@ func NewUnavailableOfferings(clk clock.Clock, ttl time.Duration) *UnavailableOff
 	return &UnavailableOfferings{clock: clk, ttl: ttl, expires: map[string]time.Time{}}
 }
 
-// MarkUnavailable marks the plan out of stock for the TTL, starting now.
+// MarkUnavailable marks the plan out of stock for the TTL, starting now,
+// and drops any entries that have already expired.
 func (u *UnavailableOfferings) MarkUnavailable(plan string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.expires[plan] = u.clock.Now().Add(u.ttl)
+	now := u.clock.Now()
+	for k, expiry := range u.expires {
+		if !now.Before(expiry) {
+			delete(u.expires, k)
+		}
+	}
+	u.expires[plan] = now.Add(u.ttl)
 }
 
 // IsUnavailable reports whether the plan is currently marked out of stock.

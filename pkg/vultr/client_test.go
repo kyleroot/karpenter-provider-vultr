@@ -243,3 +243,55 @@ func TestOnlyInvalidPlanResponsesAreUnavailablePlans(t *testing.T) {
 		}
 	})
 }
+
+func TestListPlansStopsImmediatelyOnRepeatedCursor(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		fmt.Fprint(w, `{"plans":[{"id":"a"}],"meta":{"links":{"next":"again"}}}`)
+	})
+	err := func() error {
+		_, err := c.ListPlans(context.Background())
+		return err
+	}()
+	if err == nil || !strings.Contains(err.Error(), "repeated cursor") {
+		t.Fatalf("err = %v, want repeated cursor error", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("made %d calls, want 2", calls.Load())
+	}
+}
+
+func TestClientDoesNotFollowRedirects(t *testing.T) {
+	var targetHit atomic.Bool
+	c := newTestClient(t, "secret", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			targetHit.Store(true)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		// A same-host redirect is the case where Go would otherwise keep
+		// the Authorization header.
+		http.Redirect(w, r, "/target", http.StatusFound)
+	})
+	_, err := c.ListAvailablePlans(context.Background(), "ewr")
+	var apiErr *vultr.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusFound {
+		t.Fatalf("err = %v, want a 302 APIError", err)
+	}
+	if targetHit.Load() {
+		t.Fatal("client followed redirect and could have leaked Authorization header")
+	}
+}
+
+func TestClientRejectsOversizedResponseBody(t *testing.T) {
+	const oversized = (16 << 20) + 1
+	c := newTestClient(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"available_plans":["` + strings.Repeat("a", oversized) + `"]}`))
+	})
+	_, err := c.ListAvailablePlans(context.Background(), "ewr")
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("err = %v, want oversized response error", err)
+	}
+}

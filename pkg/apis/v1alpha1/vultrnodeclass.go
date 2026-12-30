@@ -36,6 +36,7 @@ type VultrNodeClassSpec struct {
 	Tag *string `json:"tag,omitempty"`
 	// UserData is extra cloud-init, in plain text, that VKE adds to each
 	// node's user data. It runs on first boot only.
+	// +kubebuilder:validation:MaxLength=65536
 	// +optional
 	UserData *string `json:"userData,omitempty"`
 	// VPCOnly launches nodes without a public IPv4 address, reachable only on
