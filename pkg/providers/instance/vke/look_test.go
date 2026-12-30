@@ -159,7 +159,7 @@ func TestOverlappingLooks(t *testing.T) {
 				machines()
 			}
 		}
-		f.watch(func() {
+		meanwhile := func() {
 			if depth == 3 {
 				return
 			}
@@ -168,7 +168,8 @@ func TestOverlappingLooks(t *testing.T) {
 			for range rapid.IntRange(0, 3).Draw(t, "steps meanwhile") {
 				step()
 			}
-		})
+		}
+		f.watch(meanwhile).beforeSnapshot = meanwhile
 		for range rapid.IntRange(1, 8).Draw(t, "steps") {
 			step()
 		}
