@@ -1,0 +1,40 @@
+# For run E in ../PLAN.md, a cluster upgrade. Not a Chainsaw scenario: an
+# upgrade cannot be undone or repeated on the same cluster.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: e2e-upgrade
+spec:
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.ksroot.com
+        kind: VultrNodeClass
+        name: e2e
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: karpenter.ksroot.com/instance-family
+          operator: In
+          values: ["vc2", "vhf"]
+        # On 1 vCPU, VKE's calico-typha pods lead to extra nodes, which would
+        # be mistaken for an effect of the upgrade.
+        - key: karpenter.ksroot.com/instance-cpu
+          operator: In
+          values: ["2"]
+      expireAfter: Never
+      taints:
+        - key: e2e.karpenter.ksroot.com/test
+          value: "true"
+          effect: NoSchedule
+  # The most this run can ever launch: ten nodes.
+  limits:
+    cpu: "20"
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 30s
+    # Karpenter itself disrupts nothing here, so whatever replaces a node is
+    # VKE, or Karpenter's answer to VKE.
+    budgets:
+      - nodes: "0"

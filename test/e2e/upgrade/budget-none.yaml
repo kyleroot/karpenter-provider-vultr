@@ -1,0 +1,12 @@
+# For the second upgrade of run E: a budget that lets no pod go. It can hold
+# the upgrade up for as long as it is there, so delete it when the plan says.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: e2e-upgrade-held
+  namespace: default
+spec:
+  maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: e2e-upgrade-held

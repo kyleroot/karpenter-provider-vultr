@@ -1,0 +1,83 @@
+# Three pods that refuse to share a node, so three nodes of one VKE node pool,
+# with a budget that lets one pod be away at a time.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-upgrade
+  namespace: default
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: e2e-upgrade
+  template:
+    metadata:
+      labels:
+        app: e2e-upgrade
+    spec:
+      terminationGracePeriodSeconds: 5
+      nodeSelector:
+        karpenter.sh/nodepool: e2e-upgrade
+        karpenter.ksroot.com/instance-family: vc2
+      tolerations:
+        - key: e2e.karpenter.ksroot.com/test
+          operator: Exists
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: e2e-upgrade
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 128Mi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: e2e-upgrade
+  namespace: default
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: e2e-upgrade
+---
+# One pod on another plan family, so in a second VKE node pool, that asks
+# Karpenter not to disrupt it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-upgrade-held
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: e2e-upgrade-held
+  template:
+    metadata:
+      labels:
+        app: e2e-upgrade-held
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
+    spec:
+      terminationGracePeriodSeconds: 5
+      nodeSelector:
+        karpenter.sh/nodepool: e2e-upgrade
+        karpenter.ksroot.com/instance-family: vhf
+      tolerations:
+        - key: e2e.karpenter.ksroot.com/test
+          operator: Exists
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 128Mi

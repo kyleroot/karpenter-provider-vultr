@@ -176,7 +176,7 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 | O13 | The largest number of node pools a cluster accepts, and of nodes in a pool, and the errors when they are passed. Sixty pools were accepted on 2026-11-30. | [Run D](#d-the-limits): needs well over sixty nodes at once ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
 | O14 | The account's instance limit and its error body. | [Run D](#d-the-limits): has to exhaust the account's limit ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15)) |
 | O15 | What VKE sets for `vke.vultr.com/gpu` on a GPU plan, whether `nvidia.com/gpu` appears without installing anything, and whether GPU plans work as VKE workers at all. | [Run A](#a-one-gpu-node), step "record what VKE gives a GPU node" of S23. GPU plans are dearer by the hour, and are off by default ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19), [#16](https://github.com/kyleroot/karpenter-provider-vultr/issues/16)) |
-| O16 | A VKE cluster upgrade with Karpenter's nodes in place. | Needs a plan of its own; could follow the v1.35 cluster of [run C](#c-the-other-kubernetes-versions) ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
+| O16 | A VKE cluster upgrade with Karpenter's nodes in place. | [Run E](#e-a-cluster-upgrade), on the v1.35 cluster of run C ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
 | O27 | Do the [guides](../../docs/guides/_index.md) work as written? Apply each one's manifests in turn and do what the page says; take the "not yet tested live" line off a guide that held. | A few nodes for an hour or so, on top of the suite ([#36](https://github.com/kyleroot/karpenter-provider-vultr/issues/36)) |
 | O28 | Does a node of each family and size match what the provider predicts for it? | [Run B](#b-one-plan-of-each-family-and-size) ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15), [#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)) |
 | O29 | With `settings.featureGates.nodeOverlay=true`, does an overlay that makes another plan the cheapest change the plan launched, and does the node then stay? Does a resource added by an overlay work with a device plugin that offers it? | With O05, as it needs the chart: the NodeOverlay in [Resources](../../docs/resources.md#nodeoverlay), with an adjustment large enough to change the order, and one small pod. One or two nodes for half an hour, on top of the suite. The second part needs a device plugin and has no manifest yet ([#49](https://github.com/kyleroot/karpenter-provider-vultr/issues/49)) |
@@ -195,12 +195,13 @@ These depend on Vultr's state and cannot be brought about by a test. A run notes
 
 Proposed on 2026-12-25; none yet run. The owner chose the scope of B that day, which is not an agreement to run it. Each needs the owner's agreement of its own, and [Before the run](#before-the-run) holds for each. One cluster at a time, torn down before the next.
 
-**Order:** the run above on v1.36, with A at its end; then C, B and D. Each is worth less if the one before it failed, and D comes last because it fills the account.
+**Order:** the run above on v1.36, with A at its end; then C, with E on its last cluster, B and D. Each is worth less if the one before it failed, and D comes last because it fills the account.
 
 | Run | What | Extra time | Expected | If something goes wrong |
 |---|---|---|---|---|
 | A | One GPU node | 30 to 45 minutes | $0.51 | $0.94 if it passes an hour; $11.30 if the node cannot be deleted for a day |
 | C | v1.35 and v1.37 | 2.5 hours | $0.80 | $7 for a cluster left up for a day |
+| E | Two upgrades of one cluster, from v1.35 to v1.37 | 3.5 hours | $0.95 | $13 for a cluster that is stuck for a day |
 | B | 27 plans, one of each family and size up to $1 an hour | 2.5 hours | $6.50 | $13 if every node passes an hour; $24 for the dearest node left up for a day |
 | D | The limits, with at most 120 nodes | 2 hours | $3.40 | $40 for 120 nodes left up for a day |
 
@@ -273,7 +274,87 @@ hack/e2e/down.sh
 
 **Cost:** for each version, two hours of the system node (2 × $0.027) and about ten small nodes for a started hour each (10 × $0.033 at most) = $0.39. A cluster with ten nodes left for a day: 24 × ($0.027 + 10 × $0.027) = $7.
 
-An upgrade (O16, [#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) could follow on the v1.35 cluster once its scenarios have passed: it needs a cluster on an older version with some nodes, which is what is there. It would save one bring-up. It is not part of C, and has no plan yet.
+If [run E](#e-a-cluster-upgrade) is agreed to as well, take v1.37 first and v1.35 second, and leave out `down.sh` after v1.35: E goes on with that cluster.
+
+### E: a cluster upgrade
+
+Written on 2026-12-30 for O16 ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)); not yet run. It upgrades one cluster twice while Karpenter's nodes run pods: from v1.35 to v1.36, where every budget lets pods move, and from v1.36 to v1.37, where one budget lets none move. An upgrade cannot be undone, so nothing else can be tested on that cluster afterwards.
+
+**What is known.** Vultr's [upgrade guide](https://docs.vultr.com/products/compute/kubernetes/management/upgrade) (read 2026-12-30) says that VKE replaces the worker nodes during an upgrade, that their addresses change and their data is lost, and that it can take several minutes. A [support page](https://docs.vultr.com/support/products/compute/kubernetes/how-does-vultr-kubernetes-engine-cluster-handle-upgrades) (read the same day) says that the user has to upgrade the worker nodes. Neither describes the order, draining, or what happens when an upgrade fails. The [changelog](https://docs.vultr.com/products/compute/kubernetes/changelog) has "Adjust PDB check during cluster upgrades" for v1.35.5+2 and v1.36.1+2 (2026-06-25). On 2026-12-30 the API offered v1.37.4+1, and nothing else, to a cluster on v1.36.8+1 in `ewr`. Its node pool had a field `allow_forced_replacement`, which was `false`. What it does was not found in the pages read, nor in Vultr's Go client, Terraform documentation or command-line reference. By its name it may decide question c. The provider does not set it; the report shows it for each pool.
+
+**What it is to answer**
+
+| | Question | Read from |
+|---|---|---|
+| a | Does VKE replace the worker nodes, in every pool, Karpenter's too? In which order, how many at a time, and is the new node there before the old one goes? | The report: instances and pool sizes |
+| b | Are nodes cordoned and drained first? Does VKE keep to a budget of one pod at a time? | The report: `cordoned`, and the worst count of ready pods of `e2e-upgrade`; the events |
+| c | What does VKE do about a budget that allows none: refuse to start, wait, or go on after a time? | The second upgrade |
+| d | Does anything of Karpenter's hold VKE back? The NodePool has a disruption budget of 0, and one pod has `karpenter.sh/do-not-disrupt` | The report: when the node of `e2e-upgrade-held` goes in the first upgrade |
+| e | Does Karpenter take on the nodes that VKE puts in place, or launch its own beside them? Does its garbage collection remove one that VKE still needs? | The report: NodeClaims made, instances at most; the controller's log |
+| f | Which version does a node get that Karpenter launches in the middle of an upgrade? | Step 6 |
+| g | How long do the API server and the controller stay away? The controller's own node is replaced too, and there is one replica | The report: times without an answer; gaps in the controller's log |
+| h | Do the pools keep their ids, labels and taints, and the cluster its address? | `pools.py --list` before and after; whether the kubeconfig still works |
+
+**Before it.** Run C has passed on v1.37 and then on v1.35. If v1.37 failed, make the first upgrade only. `pools.py --list` shows no managed pool. The cluster has private nodes (`up.sh`'s default): with `E2E_PRIVATE_NODES=false` the controller would come back from an address that the API key's access control list does not have. Do not run `up.sh` again after an upgrade, since Terraform would try to go back to the old version.
+
+**Order.** `E2E_LABEL` and `E2E_STATE_DIR` are set as for `up.sh`; `<state dir>` is the latter.
+
+| Step | What | Time |
+|---|---|---|
+| 1 | `hack/e2e/upgrade.py targets`. The first target is the v1.36 version it lists. If it lists only v1.37, make one upgrade, to that, without the budget of step 5; question c then stays open | 1 minute |
+| 2 | `kubectl apply -f test/e2e/upgrade/nodepool.yaml -f test/e2e/upgrade/workload.yaml`, and wait until all four pods are ready: three nodes in one pool, one in another. Save the metrics and `pools.py --list`. Start the two loops [below](#what-to-keep-from-it) | 10 minutes |
+| 3 | `hack/e2e/upgrade.py watch <state dir>/upgrade-1.jsonl --target <version> &`, and then `hack/e2e/upgrade.py start <version>`. Change nothing until the watch ends. It ends by itself 15 minutes after the last change, or after an hour and a half | Up to 1.5 hours |
+| 4 | `hack/e2e/upgrade.py report <state dir>/upgrade-1.jsonl`, `pools.py --list`, the metrics. Then `make e2e E2E_SELECTOR=smoke=true` (S01). If the first upgrade did not pass, stop here and go to step 8 | 15 minutes |
+| 5 | `kubectl apply -f test/e2e/upgrade/budget-none.yaml`. Then as step 3, with the v1.37 version that `targets` lists now, `upgrade-2.jsonl` and `--limit 7200`. If VKE refuses to start, that is the answer to c: note what it said, delete the budget, and start again | Up to 2 hours, with 6 and 7 |
+| 6 | Once a node has been replaced, or ten minutes after the start: `kubectl scale deployment e2e-upgrade --replicas=4`, for a new node in the middle of the upgrade | |
+| 7 | 45 minutes after the start, if the held pod has not moved: `kubectl delete pdb e2e-upgrade-held`, and note the time. Then as step 4 | |
+| 8 | Stop the loops, then `hack/e2e/down.sh`, and step 3 of [Before the run](#before-the-run) again | 15 minutes |
+| 9 | Write the results here, in [Operations](../../docs/operations.md#upgrading-the-clusters-kubernetes-version), in [Compatibility](../../docs/compatibility.md) and on issues #10 and #51 | |
+
+#### What to keep from it
+
+The controller's log goes with its node, and events are kept for a short time only. Each loop starts again after the API server or the controller has been away, and every five minutes in case a connection has gone silent. So lines appear twice (`sort -u` helps), and what a pod wrote in its last seconds can be missing.
+
+```sh
+while :; do timeout 300 kubectl -n karpenter logs deploy/karpenter --follow --timestamps --since=310s; sleep 5; done >> <state dir>/upgrade-controller.log 2>&1 &
+while :; do timeout 300 kubectl get events -A --watch -o wide; sleep 5; done >> <state dir>/upgrade-events.log 2>&1 &
+```
+
+The controller's metrics start at zero with each new pod, so the counts from before its node was replaced are lost. The log has the changes it asked of VKE.
+
+#### What counts as a pass
+
+Each upgrade is judged by itself; for the second, from the moment the budget is deleted. It passes if:
+
+1. `upgrade.py watch` ends with status 0. That means: the cluster is active on the new version; every pool is active with as many nodes as its size; every instance has one Node, which is Ready, not cordoned and on the new version; every instance of Karpenter's has one NodeClaim, and the reverse; all pods are ready; and for 15 minutes no instance or NodeClaim came or went.
+2. There are as many nodes as the pods need: four, or five after step 6, besides the system node. More would stay, since the NodePool's budget keeps Karpenter from removing them, and would be a finding about e.
+3. In the controller's log, the provider removed no node that had a running pod, and no pool that was in use, and VKE's answers hold no server error that lasted.
+4. S01 passes afterwards.
+
+The answers to a to h are recorded and not judged. If VKE leaves the worker nodes on the old version, as the support page says, `watch` ends with status 1 and names each such node. That is an answer and not a fault of the provider: go to step 8, since a second upgrade would add nothing.
+
+**What the answers decide** for [#51](https://github.com/kyleroot/karpenter-provider-vultr/issues/51), replacing nodes through drift on the version:
+
+| Seen | Then |
+|---|---|
+| VKE replaces every node, whatever Karpenter's settings say | Nothing is left for drift: close #51 with that finding |
+| VKE replaces them, but waits for PodDisruptionBudgets | Document budgets as the way to slow an upgrade; drift is probably not needed |
+| VKE leaves Karpenter's nodes on the old version | Drift is needed, or a documented way to replace them by hand |
+| Karpenter and VKE work against each other (e) | A fault, with an issue of its own and a test against the fake, which learns what VKE did |
+
+**Risks.** An upgrade that does not end may keep the cluster from being deleted, as a pending pool does. At the limit of a step: save the report; delete the budgets and both Deployments, so that nothing holds a node; watch for half an hour more; then run `down.sh`. If VKE refuses to delete the cluster, `down.sh` removes the active pools and names what is left, and only Vultr support can go further.
+
+**Cost.** Every started hour of a node is counted as a whole one, at the prices of `GET /v2/plans` on 2026-12-30. The four nodes are $0.088 an hour (3 × $0.021 and $0.025), the system node $0.027.
+
+| | |
+|---|---|
+| The four nodes and the system node, four started hours | 4 × $0.115 = $0.46 |
+| All five replaced twice, each a new started hour | 2 × $0.115 = $0.23 |
+| Four nodes too many in each upgrade, if Karpenter launches beside VKE | 2 × 4 × $0.025 = $0.20 |
+| Step 6 and S01 | 3 × $0.021 = $0.06 |
+| **Together** | **$0.95** |
+
+The NAT Gateway comes on top, by the hour. Stuck for a day: Karpenter's limit is ten nodes, and with as many again from VKE and two system nodes that is 24 × (20 × $0.025 + 2 × $0.027) = $13. On a cluster of its own instead of run C's, add half an hour and about $0.05.
 
 ### D: the limits
 
@@ -355,7 +436,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | The chart: RBAC, two replicas, leader election, ServiceMonitor | `make chart-test` runs it on a local cluster against a fake Vultr API, without launching a node; the ServiceMonitor is only rendered | O05, O06, O26 |
 | The published examples, instructions and guides | Integration "Published manifests" and "Guides" | O26, O27 |
 | Each Kubernetes minor | CI runs the integration suite on each | O12 |
-| A cluster upgrade | None | O16 |
+| A cluster upgrade | None of the upgrade itself, since what VKE does is not known. Its script in `hack/tests`; its manifests in integration "The upgrade test's manifests"; nodes that VKE replaces or recycles, as far as that was seen or documented: the rows above | O16 |
 | Bring-up and teardown scripts, and a node pool that never becomes active or refuses deletion | `hack/tests`, against a fake API and stand-ins for Terraform and `kubectl` | T01 to T05 |
 
 ## Without a cluster

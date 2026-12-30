@@ -40,6 +40,7 @@ orphan = load("orphan_pool", "e2e/orphan-pool.py")
 record = load("record", "e2e/record.py")
 image = load("image_exists", "e2e/image-exists.py")
 survey = load("survey", "e2e/survey.py")
+upgrade = load("upgrade", "e2e/upgrade.py")
 survey_run = load("survey_run", "e2e/survey-run.py")
 alerts = load("alerts_check", "alerts-check.py")
 
@@ -1454,6 +1455,160 @@ class SurveyRun(unittest.TestCase):
         self.assertEqual([p["id"] for p in choose([a, b, gpu])], ["a"])
         a["hourly_cost"] = 1.1
         self.assertEqual(choose([a, b, gpu]), [])
+
+
+class Upgrade(unittest.TestCase):
+    OLD, NEW = "v1.35.12+1", "v1.36.8+1"
+
+    def cloud(self, version=NEW, status="active", pool="active", size=None, nodes=("a", "b")):
+        return {"label": "karpenter-test-x", "version": version, "status": status, "node_pools": [
+            {"id": "p1", "label": "system", "status": "active", "node_quantity": 1, "nodes": [{"id": "s", "status": "active"}]},
+            {"id": "p2", "label": "vc2-x", "status": pool, "node_quantity": len(nodes) if size is None else size,
+             "allow_forced_replacement": False, "labels": {pools.MANAGED: "shared"}, "nodes": [{"id": n, "status": "active"} for n in nodes]}]}
+
+    def objects(self, version="v1.36.8", nodes=("s", "a", "b"), claims=("a", "b"), up=2, cordoned=()):
+        ready = [{"type": "Ready", "status": "True"}]
+        out = [{"kind": "Node", "metadata": {"name": "n-" + i}, "spec": {"providerID": "vultr://" + i, "unschedulable": i in cordoned},
+                "status": {"conditions": ready, "nodeInfo": {"kubeletVersion": version}}} for i in nodes]
+        out += [{"kind": "NodeClaim", "metadata": {"name": "c-" + i}, "status": {"providerID": "vultr://" + i}} for i in claims]
+        return out + [
+            {"kind": "Deployment", "metadata": {"name": "web"}, "spec": {"replicas": 2}, "status": {"readyReplicas": up}},
+            {"kind": "Pod", "metadata": {"name": "web-1"}, "spec": {"nodeName": "n-a"}, "status": {"conditions": ready}},
+            {"kind": "PodDisruptionBudget", "metadata": {"name": "web"}, "status": {"disruptionsAllowed": 1}}]
+
+    def seen(self, at=0, cloud=None, objects=None):
+        return json.loads(json.dumps({"at": at, "vke": upgrade.reduce_cluster(cloud or self.cloud()),
+                                      "kube": upgrade.reduce_objects(objects or self.objects())}))
+
+    def start(self, answers, version=NEW):
+        """Runs `start` with these answers to GET and POST; returns its
+        status, what it printed and the payloads it posted."""
+        posted, out = [], io.StringIO()
+
+        def call(method, path, payload=None):
+            if method == "POST":
+                posted.append((path, payload))
+            answer = answers[path]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch.object(upgrade, "call", call), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return upgrade.start(version, "karpenter-test-x"), out.getvalue(), posted
+
+    def test_start_asks_once_for_the_version(self):
+        status, text, posted = self.start({"": {"vke_cluster": self.cloud(self.OLD)}, "/available-upgrades": {"available_upgrades": [self.NEW]}, "/upgrades": {}})
+        self.assertEqual((status, posted), (0, [("/upgrades", {"upgrade_version": self.NEW})]))
+        self.assertIn("accepted", text)
+
+    def test_start_refuses_another_cluster_a_version_not_offered_and_anything_not_active(self):
+        offered = {"available_upgrades": [self.NEW]}
+        for cluster, offers in ((dict(self.cloud(), label="karpenter-test-xy"), offered), (self.cloud(), {"available_upgrades": None}),
+                                (self.cloud(status="pending"), offered), (self.cloud(pool="pending"), offered)):
+            status, text, posted = self.start({"": {"vke_cluster": cluster}, "/available-upgrades": offers})
+            self.assertEqual((status, posted), (1, []))
+            self.assertIn("NOT STARTED", text)
+
+    def test_start_tells_a_refusal_from_a_lost_answer_and_repeats_neither(self):
+        refusal = urllib.error.HTTPError("u", 409, "x", {}, io.BytesIO(b"a budget is in the way"))
+        broken = urllib.error.HTTPError("u", 502, "x", {}, io.BytesIO(b"bad gateway"))
+        for error, words in ((refusal, "refused the upgrade with HTTP 409: a budget is in the way"), (TimeoutError("slow"), "NO CLEAR ANSWER"),
+                             (broken, "NO CLEAR ANSWER (HTTP 502: bad gateway)"), (json.JSONDecodeError("cut short", "{", 1), "NO CLEAR ANSWER")):
+            status, text, posted = self.start({"": {"vke_cluster": self.cloud(self.OLD)}, "/available-upgrades": {"available_upgrades": [self.NEW]}, "/upgrades": error})
+            self.assertEqual((status, len(posted)), (1, 1))
+            self.assertIn(words, text)
+
+    def test_versions(self):
+        self.assertTrue(upgrade.same_version("v1.36.8", "v1.36.8+1"))
+        for other in ("v1.36.80", "v1.3.8", "v1.35.12", "", None, "new"):
+            self.assertFalse(upgrade.same_version(other, "v1.36.8+1"))
+
+    def test_nothing_is_left_only_when_everything_fits_together(self):
+        self.assertEqual(upgrade.left_to_do(self.seen(), self.NEW), [])
+        for words, seen in {
+            "on v1.35.12+1": self.seen(cloud=self.cloud(self.OLD)),
+            "upgrading": self.seen(cloud=self.cloud(status="upgrading")),
+            "1 of 2 node(s)": self.seen(cloud=self.cloud(nodes=("a",), size=2)),
+            "Node n-b has no instance": self.seen(cloud=self.cloud(nodes=("a",))),
+            "NodeClaim c-b has no instance": self.seen(cloud=self.cloud(nodes=("a",))),
+            "instance b has 0 Nodes": self.seen(objects=self.objects(nodes=("s", "a"))),
+            "instance b has 0 NodeClaims": self.seen(objects=self.objects(claims=("a",))),
+            "runs v1.35.12": self.seen(objects=self.objects("v1.35.12")),
+            "cordoned": self.seen(objects=self.objects(cordoned=("a",))),
+            "1 of 2 pods": self.seen(objects=self.objects(up=1)),
+            "the cluster did not answer": dict(self.seen(), kube=None),
+            "Vultr did not answer": dict(self.seen(), vke=None),
+        }.items():
+            self.assertIn(words, "\n".join(upgrade.left_to_do(seen, self.NEW)))
+
+    def watch(self, looks, limit=1000, settle=100):
+        """Runs `watch`; the last look is repeated for ever."""
+        clock, looks, out = FakeTime(), list(looks), io.StringIO()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(upgrade, "time", clock), \
+                mock.patch.object(upgrade, "look", lambda: looks.pop(0) if len(looks) > 1 else looks[0]), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            path = pathlib.Path(d) / "run.jsonl"
+            status = upgrade.watch(path, self.NEW, limit, settle, 10)
+            return status, clock.now, out.getvalue(), len(path.read_text().splitlines())
+
+    def test_watch_waits_until_nothing_changes_any_more(self):
+        before, done = self.seen(cloud=self.cloud(self.OLD)), self.seen()
+        self.assertEqual(self.watch([before, before, done])[:2], (0, 120))
+        # A node replaced once more, with everything in order at each look.
+        again = self.seen(cloud=self.cloud(nodes=("a", "c")), objects=self.objects(nodes=("s", "a", "c"), claims=("a", "c")))
+        self.assertEqual(self.watch([done] * 5 + [again])[:2], (0, 150))
+        # A look without an answer is not taken for calm.
+        self.assertEqual(self.watch([done] * 5 + [dict(done, kube=None), done])[:2], (0, 160))
+
+    def test_watch_ends_at_its_limit_and_names_what_is_left(self):
+        status, at, text, lines = self.watch([self.seen(objects=self.objects("v1.35.12"))])
+        self.assertEqual((status, at, lines), (1, 1000, 101))
+        self.assertIn("Node n-a runs v1.35.12", text)
+
+    def test_the_report_tells_the_story_and_the_worst_of_it(self):
+        out = io.StringIO()
+        upgrade.report([
+            self.seen(0, self.cloud(self.OLD), self.objects("v1.35.12")),
+            dict(self.seen(10, self.cloud(self.OLD, nodes=("a", "b", "c"))), kube=None),
+            dict(self.seen(40), kube=None),
+            self.seen(50, self.cloud(nodes=("b", "c")), self.objects(nodes=("s", "b", "c"), claims=("b", "c"), up=1)),
+            self.seen(60, self.cloud(nodes=("b", "c")), self.objects(nodes=("s", "b", "c"), claims=("b", "c"))),
+        ], out)
+        text = out.getvalue()
+        for line in ("10  instance c in vc2-x: active", "10  the cluster does not answer", "50  the cluster answers again", "50  Node n-a: gone",
+                     "50  Deployment web: 1 of 2 ready",
+                     "0  pool vc2-x (p2): active size=2 allow_forced_replacement=False", "instances: 3 at first, 4 at most", "NodeClaims: 2 at first, 1 made since",
+                     "Deployment web: at worst 1 of 2", "the cluster left 1 time(s) without an answer, the longest for 40 s",
+                     "Vultr left 0 time(s)"):
+            self.assertIn(line, text)
+        self.assertNotIn("10  Node", text)  # no answer is not taken for nodes that went
+
+    def test_the_worst_is_the_most_pods_missing_also_after_scaling(self):
+        looks = [self.seen(at) for at in range(3)]
+        for look, web in zip(looks, ([3, 3], [3, 4], [4, 4])):
+            look["kube"]["deployments"]["web"] = web
+        out = io.StringIO()
+        upgrade.report(looks, out)
+        self.assertIn("Deployment web: at worst 3 of 4", out.getvalue())
+
+    def test_property_the_report_names_every_instance_and_never_fails(self):
+        rng = random.Random(10)
+        for _ in range(200):
+            looks, ids = [], set()
+            for at in range(rng.randint(0, 8)):
+                nodes = rng.sample("abcdef", rng.randint(0, 5))
+                look = self.seen(at, self.cloud(nodes=nodes), self.objects(nodes=nodes, claims=nodes, up=rng.randint(0, 2)))
+                for who in ("vke", "kube"):
+                    if rng.random() < 0.3:
+                        look[who] = None
+                ids |= set(nodes) if look["vke"] else set()
+                looks.append(look)
+            out = io.StringIO()
+            upgrade.report(looks, out)
+            for i in ids:
+                self.assertIn(f"instance {i} in vc2-x", out.getvalue())
+            for look in looks:
+                upgrade.left_to_do(look, self.NEW)
 
 
 class AlertsCheck(unittest.TestCase):

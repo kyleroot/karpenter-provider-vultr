@@ -61,11 +61,17 @@ func gpuPlan(id string, vcpu, ramMiB int, hourly float64) vultr.Plan {
 	return p
 }
 
-// scenarioObjects reads the manifests of the live GPU scenario, so that what
-// is tested here is what a live run applies.
-func scenarioObjects(file string) (out []*unstructured.Unstructured) {
+// scenarioObjects reads the manifests of the live GPU scenario.
+func scenarioObjects(file string) []*unstructured.Unstructured {
 	GinkgoHelper()
-	data, err := os.ReadFile(filepath.Join(gpuScenario, file))
+	return manifestObjects(filepath.Join(gpuScenario, file))
+}
+
+// manifestObjects reads the manifests of a live test, so that what is tested
+// here is what a live run applies.
+func manifestObjects(path string) (out []*unstructured.Unstructured) {
+	GinkgoHelper()
+	data, err := os.ReadFile(path)
 	Expect(err).ToNot(HaveOccurred())
 	decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
 	for {
