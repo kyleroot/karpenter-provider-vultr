@@ -4,7 +4,7 @@ Terraform for a small VKE cluster to test the provider on, and to tear it down a
 
 **This spends money.** The control plane is free, but the system node and every node Karpenter launches bill by the hour until they are destroyed. With the defaults that is one `vc2-2c-4gb` node, a few cents an hour, plus whatever the test launches.
 
-This configuration was applied and destroyed on 2026-11-30; destroying the cluster also removed its instances and its VPC. It was applied again on 2026-12-22 for the live suite. That time one Karpenter pool was stuck `pending`, and the API refuses to delete a cluster in that state, so `terraform destroy` could not finish (see [Operations](../../docs/operations.md#cleaning-up-by-hand)). A failed destroy also removes the local `kubeconfig` file, because Terraform deletes it before the cluster; `terraform apply` writes it again, and `hack/e2e/down.sh` keeps a copy.
+This configuration was applied and destroyed on 2026-11-30; destroying the cluster also removed its instances and its VPC. It was applied again on 2026-12-22 for the live suite. That time one Karpenter pool was stuck `pending`, and the API refuses to delete a cluster in that state, so `terraform destroy` could not finish (see [Operations](../../docs/operations.md#cleaning-up-by-hand)). A failed destroy also removes the local `kubeconfig` file, because Terraform deletes it before the cluster; `terraform apply` writes it again, and `hack/e2e/down.sh` keeps a copy. On 2026-12-30 it was applied in `ord` and destroyed again with nothing left behind.
 
 ## What it creates
 
