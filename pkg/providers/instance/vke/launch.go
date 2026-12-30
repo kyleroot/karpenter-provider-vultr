@@ -170,11 +170,14 @@ func (p *Provider) reconsider(ctx context.Context, l *launch, req instance.Creat
 
 // fail ends an attempt. A launch that VKE has refused is forgotten, so that
 // the NodeClaim may next be launched with another plan. One for which there
-// was no clear answer is remembered: its node may be on its way. The caller
-// holds mu.
+// was no clear answer is remembered: its node may be on its way. So is one
+// whose pool could not be created because its name is taken. The name was free
+// in the listing, so an earlier creation without an answer may have come
+// through since. The caller holds mu.
 func (p *Provider) fail(l *launch, err error) {
 	var apiErr *vultr.APIError
-	if errors.As(err, &apiErr) && apiErr.StatusCode < 500 || errors.Is(err, instance.ErrInsufficientCapacity) || errors.Is(err, instance.ErrQuotaExceeded) || errors.Is(err, instance.ErrNoPoolToGrow) {
+	refused := errors.As(err, &apiErr) && apiErr.StatusCode < 500 && !vultr.IsNameTaken(err)
+	if refused || errors.Is(err, instance.ErrInsufficientCapacity) || errors.Is(err, instance.ErrQuotaExceeded) || errors.Is(err, instance.ErrNoPoolToGrow) {
 		delete(p.launches, l.claim.UID)
 		return
 	}
@@ -470,6 +473,7 @@ func (p *Provider) createPool(ctx context.Context, key string, v *view, req inst
 
 	p.creating.Lock()
 	defer p.creating.Unlock()
+	existing := v.pools
 	if p.opts.PoolQuota > 0 {
 		// Counted again, since pools of other kinds may have been created.
 		pools, err := p.api.ListNodePools(ctx, p.opts.ClusterID)
@@ -479,8 +483,9 @@ func (p *Provider) createPool(ctx context.Context, key string, v *view, req inst
 		if len(pools) >= p.opts.PoolQuota {
 			return fmt.Errorf("cluster has %d node pools of an allowed %d: %w", len(pools), p.opts.PoolQuota, instance.ErrQuotaExceeded)
 		}
+		existing = pools
 	}
-	pool, err := p.api.CreateNodePool(ctx, p.opts.ClusterID, poolRequest(req, quantity))
+	pool, err := p.api.CreateNodePool(ctx, p.opts.ClusterID, poolRequest(req, quantity, existing))
 	p.countPoolChange() // also after an error: it may have been created
 	if vultr.IsPlanUnavailable(err) {
 		return fmt.Errorf("%w: %w", instance.ErrInsufficientCapacity, err)

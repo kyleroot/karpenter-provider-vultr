@@ -18,6 +18,8 @@ package fake_test
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -26,6 +28,32 @@ import (
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
+
+// VKE refused a pool with the name of another on 2026-12-30.
+func TestNamesOfPoolsAreUnique(t *testing.T) {
+	ctx := context.Background()
+	api := fake.NewAPI()
+	create := func(label string) (*vultr.NodePool, error) {
+		return api.CreateNodePool(ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: label, Plan: "p"})
+	}
+	pool, err := create("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apiErr *vultr.APIError
+	if _, err := create("a"); !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity || vultr.IsPlanUnavailable(err) {
+		t.Fatalf("a second pool of the same name: %v, want a 422 that is not about the plan", err)
+	}
+	if _, err := create("b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DeleteNodePool(ctx, fake.ClusterID, pool.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create("a"); err != nil {
+		t.Fatalf("the name of a deleted pool is not free: %v", err)
+	}
+}
 
 // State machine: the fake does with a pool's size and nodes what VKE did on
 // 2026-12-26. Growing keeps the nodes there are and lists the new ones at

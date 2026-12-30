@@ -4,7 +4,7 @@ These run against a real VKE cluster with the chart installed in it. They check 
 
 **They spend money**, a dollar or two for the full suite, on whichever Vultr account the API key belongs to.
 
-**Status: first run of the whole suite on 2026-12-30** (VKE v1.36.8 in `ord`, Karpenter 1.16, the chart installed by `up.sh`). It took an hour. Seventeen of 22 scenarios passed, and `drift-nodepool-template` when it was run again. Four have not passed: `drift-pool-altered` (a fault in the provider, not yet fixed), `consolidation-replace-node` (two small nodes where one is expected), `scheduling-vke-labels` (its expectation was wrong, and has been corrected since) and `scheduling-vpc-only` (the test cluster had no NAT Gateway). Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
+**Status: first run of the whole suite on 2026-12-30** (VKE v1.36.8 in `ord`, Karpenter 1.16, the chart installed by `up.sh`). It took an hour. Seventeen of 22 scenarios passed, and `drift-nodepool-template` when it was run again. Four have not passed: `drift-pool-altered` (a fault in the provider, fixed since; the scenario has not yet been run again), `consolidation-replace-node` (two small nodes where one is expected), `scheduling-vke-labels` (its expectation was wrong, and has been corrected since) and `scheduling-vpc-only` (the test cluster had no NAT Gateway). Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
 
 **[The live test plan](PLAN.md)** lists everything to be checked on a real cluster: these scenarios with their last results, the observations made by hand, and the order of a run.
 

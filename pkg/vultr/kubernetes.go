@@ -90,6 +90,13 @@ var ErrPlanUnavailable = errors.New("plan is not available in the region")
 
 const invalidPlanMessage = "Invalid NodePool plan"
 
+// ErrNameTaken reports that a pool could not be created because another pool
+// of the cluster has the same label. The API answers 422 "Cannot add NodePool:
+// cannot have duplicate node pool labels" (seen live, 2026-12-30).
+var ErrNameTaken = errors.New("another node pool has the same label")
+
+const nameTakenMessage = "cannot have duplicate node pool labels"
+
 // ErrNotActive reports that a pool or a node could not be deleted because it
 // is still being set up. For a pool the API answers 403 "Cannot close Node
 // Pool until it is active" until the pool's status turns from pending to
@@ -108,6 +115,11 @@ const (
 // IsNotActive reports whether err means the pool or node is too new to delete.
 func IsNotActive(err error) bool {
 	return errors.Is(err, ErrNotActive)
+}
+
+// IsNameTaken reports whether err means that another pool has the label.
+func IsNameTaken(err error) bool {
+	return errors.Is(err, ErrNameTaken)
 }
 
 // IsPlanUnavailable reports whether err means the plan is out of stock.

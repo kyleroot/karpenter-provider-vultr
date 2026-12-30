@@ -519,6 +519,11 @@ func (a *API) CreateNodePool(_ context.Context, clusterID string, req vultr.Node
 	if req.NodeQuantity < 1 {
 		return nil, &vultr.APIError{StatusCode: http.StatusBadRequest, Body: `{"error":"at least one node is required for a node pool"}`}
 	}
+	// Labels are unique in a cluster (seen on the real API on 2026-12-30).
+	// That a pool still being deleted counts too is a guess.
+	if slices.ContainsFunc(a.pools, func(p *pool) bool { return p.Label == req.Label }) {
+		return nil, &vultr.APIError{StatusCode: http.StatusUnprocessableEntity, Body: `{"error":"Cannot add NodePool: cannot have duplicate node pool labels","status":422}`}
+	}
 	if a.PoolCap > 0 && len(a.pools) >= a.PoolCap {
 		return nil, &vultr.APIError{StatusCode: http.StatusBadRequest, Body: `{"error":"node pool limit reached"}`}
 	}
