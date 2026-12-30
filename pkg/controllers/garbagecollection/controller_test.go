@@ -184,7 +184,7 @@ func TestListFailureDeletesNothing(t *testing.T) {
 func TestOnlyOwnedPoolsAreCollected(t *testing.T) {
 	f := newFixture()
 	add := func(labels map[string]string) string {
-		pool, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: "x", Plan: "p", Labels: labels})
+		pool, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: fmt.Sprint("x-", len(f.api.Pools())), Plan: "p", Labels: labels})
 		if err != nil {
 			t.Fatal(err)
 		}

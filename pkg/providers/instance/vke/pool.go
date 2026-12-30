@@ -25,6 +25,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -111,7 +112,8 @@ func lockKey(pool vultr.NodePool) string {
 	return pool.ID
 }
 
-func poolRequest(req instance.CreateRequest, quantity int) vultr.NodePoolCreate {
+// poolRequest describes a new pool for a cluster that has the given ones.
+func poolRequest(req instance.CreateRequest, quantity int, existing []vultr.NodePool) vultr.NodePoolCreate {
 	key := poolKey(req)
 	out := vultr.NodePoolCreate{
 		NodeQuantity: quantity,
@@ -120,7 +122,7 @@ func poolRequest(req instance.CreateRequest, quantity int) vultr.NodePoolCreate 
 		MinNodes:   1,
 		MaxNodes:   quantity,
 		AutoScaler: false,
-		Label:      poolLabel(req.Plan, key),
+		Label:      poolLabel(req.Plan, key, existing),
 		Plan:       req.Plan,
 		Tag:        req.Tag,
 		VPCOnly:    req.VPCOnly,
@@ -143,11 +145,25 @@ func poolRequest(req instance.CreateRequest, quantity int) vultr.NodePoolCreate 
 }
 
 // poolLabel is the pool's display name, which VKE also uses as the prefix
-// of its nodes' names. Pools are recognised by their labels, never by this,
-// and two pools may have the same one.
-func poolLabel(plan, key string) string {
-	const suffix = 8
-	return plan[:min(len(plan), maxPoolLabel-suffix-1)] + "-" + key[:suffix]
+// of its nodes' names. Pools are recognised by their labels, never by this.
+//
+// VKE refuses a pool whose name another pool of the cluster has (422 "cannot
+// have duplicate node pool labels", seen live on 2026-12-30), so the second
+// pool of a kind gets the number 2, and so on. The lowest number that is free
+// is taken, and not a random one: when the answer to a creation was lost and
+// the pool is not listed yet, trying again asks for the same name, and VKE
+// does not create a second pool.
+func poolLabel(plan, key string, existing []vultr.NodePool) string {
+	for n := 1; ; n++ {
+		suffix := "-" + key[:8]
+		if n > 1 {
+			suffix += "-" + strconv.Itoa(n)
+		}
+		label := plan[:min(len(plan), maxPoolLabel-len(suffix))] + suffix
+		if !slices.ContainsFunc(existing, func(pool vultr.NodePool) bool { return pool.Label == label }) {
+			return label
+		}
+	}
 }
 
 // altered says how a pool no longer has the shape the provider gives its

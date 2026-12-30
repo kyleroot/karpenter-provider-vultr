@@ -219,14 +219,15 @@ func TestCreateNodePoolReportsAnUnavailablePlan(t *testing.T) {
 	}
 }
 
-// Property: only a 422 that names the plan counts as an unavailable plan,
-// and only the 403 about an inactive pool counts as a pool that is not active.
+// Property: only a 422 that names the plan counts as an unavailable plan, only
+// the 422 about duplicate labels as a name that is taken, and only the 403 about an inactive pool counts as a pool that is not active.
 func TestOnlyInvalidPlanResponsesAreUnavailablePlans(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		status := rapid.SampledFrom([]int{400, 401, 403, 404, 422, 429, 500, 503}).Draw(t, "status")
 		body := rapid.SampledFrom([]string{
 			`{"error":"Invalid NodePool plan","status":422}`,
 			`{"error":"Invalid NodePool label","status":422}`,
+			`{"error":"Cannot add NodePool: cannot have duplicate node pool labels","status":422}`,
 			`{"error":"VKE request error: Cannot close Node Pool until it is active.","status":403}`,
 			`{"error":"VKE request error: Cannot close Node Pool until all nodes are active.","status":403}`,
 			`{"error":"Nodepool not found.","status":404}`,
@@ -236,6 +237,10 @@ func TestOnlyInvalidPlanResponsesAreUnavailablePlans(t *testing.T) {
 		want := status == 422 && body == `{"error":"Invalid NodePool plan","status":422}`
 		if got := vultr.IsPlanUnavailable(err); got != want {
 			t.Fatalf("IsPlanUnavailable(%d, %q) = %v, want %v", status, body, got, want)
+		}
+		wantTaken := status == 422 && strings.Contains(body, "cannot have duplicate node pool labels")
+		if got := vultr.IsNameTaken(err); got != wantTaken {
+			t.Fatalf("IsNameTaken(%d, %q) = %v, want %v", status, body, got, wantTaken)
 		}
 		wantPending := status == 403 && strings.Contains(body, "Cannot close Node Pool until ")
 		if got := vultr.IsNotActive(err); got != wantPending {
