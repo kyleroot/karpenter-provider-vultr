@@ -202,11 +202,18 @@ type view struct {
 
 // look reads the pools and then the cluster. In that order, a node that is in
 // the listing and was given to a NodeClaim before is known to be taken.
+//
+// Looks overlap, and one that started later may end first. So each goes by
+// the launches there were before it read the cluster. A node that was given
+// out by then is taken, although another look may since have seen it recorded
+// and forgotten the launch. And a launch that has come or been given a node
+// since is not forgotten because the NodeClaims, read before, do not show it.
 func (p *Provider) look(ctx context.Context) (*view, error) {
 	pools, err := p.api.ListNodePools(ctx, p.opts.ClusterID)
 	if err != nil {
 		return nil, fmt.Errorf("listing node pools: %w", err)
 	}
+	before := p.launchesNow()
 	snapshot, err := p.cluster.Snapshot(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing nodeclaims and nodes: %w", err)
@@ -221,24 +228,51 @@ func (p *Provider) look(ctx context.Context) (*view, error) {
 			v.wanting[c.UID] = true
 		}
 	}
+	hold := func(claim Claim, nodeID string, deleting bool) {
+		claim.InstanceID, claim.Deleting = nodeID, deleting
+		v.holder[nodeID] = claim
+	}
+	for uid, b := range before {
+		if c, ok := exists[uid]; ok && c.InstanceID == "" && b.nodeID != "" {
+			hold(b.claim, b.nodeID, c.Deleting)
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for uid, l := range p.launches {
 		c, ok := exists[uid]
 		// Done, no longer wanted, or gone.
 		over := c.InstanceID != "" || c.Deleting && l.nodeID == "" || !ok
-		if over && l.active == 0 {
+		b, known := before[uid]
+		unchanged := known && b.launch == l && b.nodeID == l.nodeID
+		if over && unchanged && l.active == 0 {
 			delete(p.launches, uid)
 			continue
 		}
 		if l.nodeID != "" && c.InstanceID == "" {
-			holder := l.claim
-			holder.InstanceID, holder.Deleting = l.nodeID, c.Deleting
-			v.holder[l.nodeID] = holder
+			hold(l.claim, l.nodeID, c.Deleting)
 		}
 	}
 	p.remember(pools)
 	return v, nil
+}
+
+// launched is what was known of a launch at some moment.
+type launched struct {
+	launch *launch
+	claim  Claim
+	nodeID string
+}
+
+// launchesNow returns the launches there are, by the uid of their NodeClaim.
+func (p *Provider) launchesNow() map[string]launched {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[string]launched, len(p.launches))
+	for uid, l := range p.launches {
+		out[uid] = launched{launch: l, claim: l.claim, nodeID: l.nodeID}
+	}
+	return out
 }
 
 func (p *Provider) Get(ctx context.Context, instanceID string) (*instance.Instance, error) {
