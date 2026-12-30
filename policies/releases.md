@@ -22,7 +22,7 @@ The open issues are in the milestone [v0.1.0 (alpha)](https://github.com/kyleroo
 
 All of these are required:
 
-1. **Proven more than once.** Three clean runs, in at least two regions, and between them on every Kubernetes minor version that VKE offers when beta is declared. [Compatibility](../docs/compatibility.md) lists them.
+1. **Proven more than once.** Three clean runs, in at least two regions, and between them on every Kubernetes minor version that VKE offers when beta is declared. [Compatibility](../docs/compatibility.md) lists them. At least one of the three has the controller running with two replicas, as the chart installs it by default.
 2. **No known way to lose a node in use, or to leave one billing.**
    - How late VKE may carry out a request after answering it with an error ([#77](https://github.com/kyleroot/karpenter-provider-vultr/issues/77)) has been measured, or the limits of the protection against it are documented for users in [Operations](../docs/operations.md).
    - A node pool that is stuck never blocks launches elsewhere. One that VKE refuses to delete ([#18](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)) is reported to the user, and the documentation says how to have it removed.
