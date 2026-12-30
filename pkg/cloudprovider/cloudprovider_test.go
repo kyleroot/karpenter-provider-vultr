@@ -92,7 +92,7 @@ func newEnv(fatalf func(string, ...any), plans []vultr.Plan) *env {
 	}
 	fakeClock := clocktesting.NewFakeClock(time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC))
 	instances := vke.NewProvider(api, vke.NewCluster(kube), clock.RealClock{}, vke.Options{
-		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
+		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond, LeaveAlone: time.Nanosecond,
 	})
 	unavailable := cache.NewUnavailableOfferings(fakeClock, cache.UnavailableOfferingsTTL)
 	return &env{

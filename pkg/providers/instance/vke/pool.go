@@ -22,6 +22,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -163,8 +164,47 @@ func hasNode(pool vultr.NodePool, instanceID string) bool {
 	return slices.ContainsFunc(pool.Nodes, func(n vultr.Node) bool { return n.ID == instanceID })
 }
 
+// unclear says until when a pool is left alone because a request about it had
+// no clear answer and may still take effect.
+type unclear struct {
+	// size is after a resize. It names the size wanted, not a difference, so
+	// growing the pool further meanwhile would be undone by it, and VKE would
+	// choose which nodes go.
+	size time.Time
+	// deletion is after the deletion of the pool. Its nodes are not handed
+	// out either, since they would go with it.
+	deletion time.Time
+}
+
+// isClear reports whether an answer of VKE says what became of the request.
+// After any other error, the request may have been carried out or may be yet.
+func isClear(err error) bool {
+	var apiErr *vultr.APIError
+	return err == nil || errors.As(err, &apiErr) && apiErr.StatusCode < 500
+}
+
+// untouched says what must not be done with a pool for now: to grow it, or to
+// hand out its nodes. What held when the view was begun counts too, since the
+// view may show the pool as it was before the request took effect. The caller
+// holds mu.
+func (p *Provider) untouched(poolID string, v *view) (size, nodes bool) {
+	// An earlier controller may have asked for a change just before this one
+	// started, or may have given a node to a NodeClaim that does not say so
+	// yet. Neither can be so for a pool this one has created.
+	if v.before.starting && !p.memoryOf(poolID).created {
+		return true, true
+	}
+	for _, u := range []unclear{p.unclear[poolID], v.before.unclear[poolID]} {
+		nodes = nodes || u.deletion.After(v.before.at)
+		size = size || nodes || u.size.After(v.before.at)
+	}
+	return size, nodes
+}
+
 // poolMemory is what the provider remembers of a pool it has changed.
 type poolMemory struct {
+	// created says that this provider has created the pool since it started.
+	created bool
 	// expect is the size the pool has after the provider's last change, and
 	// expectAt when that was. It counts until VKE reports the same, or for
 	// settleTime. Zero means that nothing is expected.
@@ -205,9 +245,10 @@ func (p *Provider) memoryOf(poolID string) *poolMemory {
 	return m
 }
 
-// remember brings the provider's memory in line with a listing of all pools.
-// The caller holds mu.
-func (p *Provider) remember(pools []vultr.NodePool) {
+// remember brings the provider's memory in line with a listing of all pools,
+// made after the look had noted what was remembered by then. The caller holds
+// mu.
+func (p *Provider) remember(pools []vultr.NodePool, before before) {
 	now := p.clock.Now()
 	memory, pending, listed := map[string]*poolMemory{}, map[string]time.Time{}, map[string]bool{}
 	notActive := func(id, status string) {
@@ -230,8 +271,15 @@ func (p *Provider) remember(pools []vultr.NodePool) {
 		}
 		m := p.memoryOf(pool.ID)
 		memory[pool.ID] = m
-		m.settle(pool, now)
+		m.settle(pool, now, before.tried[pool.ID])
 	}
+	for id, m := range p.memory {
+		// Created since the listing, and not gone.
+		if _, known := before.tried[id]; !known {
+			memory[id] = m
+		}
+	}
+	maps.DeleteFunc(p.unclear, func(_ string, u unclear) bool { return !u.size.After(now) && !u.deletion.After(now) })
 	refusals := map[string]string{}
 	for id, refusal := range p.refusals {
 		if listed[id] {
@@ -241,7 +289,7 @@ func (p *Provider) remember(pools []vultr.NodePool) {
 	p.memory, p.pendingSince, p.refusals = memory, pending, refusals
 }
 
-func (m *poolMemory) settle(pool vultr.NodePool, now time.Time) {
+func (m *poolMemory) settle(pool vultr.NodePool, now time.Time, triedBefore map[string]time.Time) {
 	switch {
 	case m.expect == 0:
 	case pool.NodeQuantity == m.expect:
@@ -258,7 +306,10 @@ func (m *poolMemory) settle(pool vultr.NodePool, now time.Time) {
 			delete(m.deleted, id)
 		}
 	}
-	maps.DeleteFunc(m.tried, func(id string, _ time.Time) bool { return !hasNode(pool, id) })
+	maps.DeleteFunc(m.tried, func(id string, _ time.Time) bool {
+		_, before := triedBefore[id]
+		return before && !hasNode(pool, id)
+	})
 	present := m.present(pool)
 	maps.DeleteFunc(m.doubtful, func(_ string, at time.Time) bool { return now.Sub(at) >= settleTime })
 	if len(present) > m.size(pool) {
@@ -315,15 +366,18 @@ func (p *Provider) room(pool vultr.NodePool, v *view) room {
 	}
 	present := m.present(pool)
 	stuck, doubtful := p.stuck(pool.ID, now), 0
+	keepSize, keepNodes := p.untouched(pool.ID, v)
 	for _, node := range present {
 		_, held := v.holder[node.ID]
 		_, doubt := m.doubtful[node.ID]
+		_, triedBefore := v.before.tried[pool.ID][node.ID]
 		switch {
 		case p.stuck(node.ID, now):
 			stuck = true
-		case held, v.Registered[node.ID], !m.tried[node.ID].IsZero():
+		case held, v.Registered[node.ID], triedBefore, !m.tried[node.ID].IsZero():
 		case doubt:
 			doubtful++
+		case keepNodes:
 		default:
 			out.free = append(out.free, node)
 		}
@@ -339,6 +393,8 @@ func (p *Provider) room(pool vultr.NodePool, v *view) room {
 	}
 	switch {
 	case pool.AutoScaler, stuck, missing, m.keepsSize():
+	case keepSize:
+		out.wait = true
 	case !m.refusedAt.IsZero() && now.Sub(m.refusedAt) < refusedGrowth:
 	case pool.NodeQuantity > out.size:
 		// VKE still reports the size from before a deletion. Growing the

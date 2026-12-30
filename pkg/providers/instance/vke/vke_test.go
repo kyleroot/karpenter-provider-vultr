@@ -106,7 +106,17 @@ type fixture struct {
 func newFixture() *fixture {
 	f := &fixture{ctx: context.Background(), api: fake.NewAPI(), cluster: newCluster(), clock: newClock()}
 	f.restart()
+	f.started()
 	return f
+}
+
+// started lets the time pass in which a provider leaves the pools alone that
+// it finds at its start.
+func (f *fixture) started() {
+	if _, err := f.p.Machines(f.ctx); err != nil {
+		panic(err)
+	}
+	f.clock.Step(vke.LeaveAlone)
 }
 
 // restart replaces the provider by one that remembers nothing. It waits for
@@ -421,7 +431,7 @@ func TestLaunchesMadeTogetherAreOneRequest(t *testing.T) {
 	f.mustLaunch(t, "first")
 	registered := newCluster()
 	registered.registered[f.api.Pools()[0].Nodes[0].ID] = true
-	p := vke.NewProvider(f.api, registered, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, Gather: 100 * time.Millisecond})
+	p := vke.NewProvider(f.api, registered, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, Gather: 100 * time.Millisecond, LeaveAlone: time.Nanosecond})
 	var wg sync.WaitGroup
 	for _, uid := range uids {
 		registered.set(vke.Claim{UID: uid})
@@ -660,6 +670,7 @@ func TestLaunchWhileTheOldSizeIsStillReported(t *testing.T) {
 			f.wantSizes(t, 2) // the old size
 			if restarted {
 				f.restart()
+				f.started()
 				f.api.Tick() // the node itself has gone from the list
 			}
 			var inst *instance.Instance
@@ -782,6 +793,7 @@ func TestWhenVKERefusesToGrowAPool(t *testing.T) {
 		if _, got := f.launch(request("b")); !errors.Is(got, err) {
 			t.Fatalf("launch = %v, want %v", got, err)
 		}
+		f.clock.Step(vke.LeaveAlone)
 	}
 	f.wantSizes(t, 1)
 	// This pool cannot grow, for a reason of its own: another one.
@@ -1072,6 +1084,7 @@ func TestAUsedNodeIsNotHandedOn(t *testing.T) {
 	f.cluster.registered[used.ID] = true
 	f.cluster.remove("a")
 	f.restart()
+	f.started()
 	if inst := f.mustLaunch(t, "b"); inst.ID == used.ID {
 		t.Fatal("a used node was handed to another NodeClaim")
 	}
@@ -1096,6 +1109,7 @@ func TestRestartWhileANodeIsOnItsWay(t *testing.T) {
 		t.Fatalf("launch = %v, want ErrPending", err)
 	}
 	f.api.Tick()
+	f.clock.Step(vke.LeaveAlone)
 	f.mustLaunch(t, "b")
 	f.wantSizes(t, 2)
 }

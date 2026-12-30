@@ -145,25 +145,40 @@ func TestCreateIsRepeatedWhenRateLimited(t *testing.T) {
 	}
 }
 
-func TestDeleteIsRepeatedAfterAServerError(t *testing.T) {
-	var calls atomic.Int32
-	c := newTestClient(t, "k", func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 1 {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
+// A change that ended in an error of the server or the connection may still
+// take effect. A second attempt that succeeds would hide that from the caller.
+func TestChangesAreNotRepeatedAfterAnUnclearAnswer(t *testing.T) {
+	for name, change := range map[string]func(*vultr.Client) error{
+		"resize": func(c *vultr.Client) error {
+			_, err := c.ResizeNodePool(context.Background(), "c1", "p1", 2)
+			return err
+		},
+		"delete node": func(c *vultr.Client) error { return c.DeleteNode(context.Background(), "c1", "p1", "n1") },
+		"delete pool": func(c *vultr.Client) error { return c.DeleteNodePool(context.Background(), "c1", "p1") },
+	} {
+		for _, broken := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, connection broken=%v", name, broken), func(t *testing.T) {
+				var calls atomic.Int32
+				c := newTestClient(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+					calls.Add(1)
+					if broken {
+						panic(http.ErrAbortHandler)
+					}
+					w.WriteHeader(http.StatusInternalServerError)
+				})
+				if err := change(c); err == nil {
+					t.Error("the error was hidden")
+				}
+				if calls.Load() != 1 {
+					t.Errorf("sent the request %d times, want once", calls.Load())
+				}
+			})
 		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	if err := c.DeleteNodePool(context.Background(), "c1", "p1"); err != nil {
-		t.Fatal(err)
-	}
-	if calls.Load() != 2 {
-		t.Errorf("sent the delete %d times, want twice", calls.Load())
 	}
 }
 
 // A resize sends the size the pool is to have and no other setting, so it
-// can change nothing else. That size is absolute, so it is safe to repeat.
+// can change nothing else. After a 429 it is sent again: it was not processed.
 func TestResizeSendsOnlyTheQuantity(t *testing.T) {
 	var bodies []string
 	c := newTestClient(t, "k", func(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +187,7 @@ func TestResizeSendsOnlyTheQuantity(t *testing.T) {
 		}
 		body, _ := io.ReadAll(r.Body)
 		if bodies = append(bodies, string(body)); len(bodies) == 1 {
-			w.WriteHeader(http.StatusBadGateway)
+			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)

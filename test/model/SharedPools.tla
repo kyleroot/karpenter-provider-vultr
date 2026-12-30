@@ -29,7 +29,9 @@ CONSTANTS
                 \* may land after the next one has started
   FixLook,      \* TRUE: look() goes by the launches from before it read the
                 \* cluster, as the code does.  FALSE shows the fault this fixed.
-  FixUnclear    \* TRUE: a possible fix, not in the code: see "unsettled"
+  FixUnclear    \* TRUE: a pool is left alone while a request about it may still
+                \* take effect, as in the code: see "unsettled".  FALSE shows
+                \* the faults this fixed.
 
 Claims  == 1..NClaims
 Pools   == 1..NPools
@@ -55,7 +57,7 @@ VARIABLES
   tried,     \* poolMemory.tried, of all pools
   expect,    \* poolMemory.expect, 0 for nothing
   refused,   \* pools with a poolMemory.refusedAt that has not lapsed
-  unsettled, \* only with FixUnclear: 1 a resize had no clear answer, so the
+  unsettled, \* Provider.unclear and startedAt: 1 a resize had no clear answer, so the
              \* pool is not grown; 2 its deletion had none, so its nodes are not
              \* handed out either; 3 the controller has just started and did not
              \* create the pool, so they are not collected either
@@ -238,9 +240,8 @@ Merge(x) ==
         /\ tried' = {n \in tried : PoolOf(v, n) # {} \/ (FixUnclear /\ n \notin v.tried)}
         /\ expect' = [p \in Pools |-> IF p \notin Up(v) \/ v.pools[p].size = expect[p] THEN 0 ELSE expect[p]]
         /\ refused' = refused \cap Up(v)
-        /\ unsettled' = [p \in Pools |-> IF p \in Up(v) \/ v.unsettled[p] = 0 THEN unsettled[p] ELSE 0]
   /\ Goto(x, IF pc[x] = "merge1" THEN "decide1" ELSE "decide2")
-  /\ UNCHANGED <<outside, lock, req, resp>>
+  /\ UNCHANGED <<outside, unsettled, lock, req, resp>>
 
 \* settle(): what is expected of a pool's size lapses after settleTime
 ExpectLapses(p) ==
@@ -250,7 +251,7 @@ ExpectLapses(p) ==
 RefusalLapses(p) ==
   /\ p \in refused /\ refused' = refused \ {p}
   /\ UNCHANGED <<outside, launch, tried, expect, unsettled, lock, calls>>
-\* FixUnclear: the provider has waited long enough (A4)
+\* LeaveAlone is over (A4)
 Settles(p) ==
   /\ unsettled[p] # 0 /\ oldWrites = {} /\ \A r \in late : r.p # p
   /\ \A x \in Procs : ~(pc[x] = "wait" /\ req[x].p = p)

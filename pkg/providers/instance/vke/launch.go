@@ -374,6 +374,14 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 		case vultr.IsPlanUnavailable(err):
 			return fmt.Errorf("%w: growing node pool %s: %w", instance.ErrInsufficientCapacity, pool.ID, err)
 		case !errors.As(err, &apiErr), apiErr.StatusCode >= 500, apiErr.StatusCode == http.StatusTooManyRequests, apiErr.StatusCode == http.StatusUnauthorized:
+			if !isClear(err) {
+				log.FromContext(ctx).Info("no clear answer when growing a node pool; it will not be grown for a while", "node-pool-id", pool.ID, "size", target, "error", err.Error())
+				p.mu.Lock()
+				u := p.unclear[pool.ID]
+				u.size = p.clock.Now().Add(p.opts.LeaveAlone)
+				p.unclear[pool.ID] = u
+				p.mu.Unlock()
+			}
 			return fmt.Errorf("growing node pool %s: %w", pool.ID, err)
 		case vultr.IsNotFound(err), pool.Status != statusActive:
 			// Gone since it was listed, or not ready to be changed: look
@@ -492,6 +500,7 @@ func (p *Provider) createPool(ctx context.Context, key string, v *view, req inst
 		return nil
 	}
 	delete(p.unlisted, key)
+	p.memoryOf(pool.ID).created = true
 	log.FromContext(ctx).Info("created node pool", "node-pool-id", pool.ID, "plan", req.Plan, "nodes", quantity)
 	v.replace(*pool)
 	return nil
