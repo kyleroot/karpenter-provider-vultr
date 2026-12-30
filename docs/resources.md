@@ -124,9 +124,9 @@ spec:
       memory: 356Mi   # 100Mi, and 256Mi for calico-typha
 ```
 
-Karpenter then plans each new node with that much to spare, whatever its size, and uses 1-vCPU plans only for pods that ask for up to 200m CPU in all. The cost is up to 250m CPU and 256Mi of every node, also of those that never run `calico-typha`. The room is kept only in Karpenter's plan: once the node is ready, Karpenter goes by what the node reports, and later pods may use it.
+Karpenter then plans each new node with that much to spare, whatever its size, and uses 1-vCPU plans only for pods that ask for up to 200m CPU in all. The cost is up to 250m CPU and 256Mi of every node, also of those that never run `calico-typha`. The room is kept only in Karpenter's plan: once the node is ready, Karpenter goes by what the node reports, and later pods may use it. Changing `kubelet` replaces no existing node by drift.
 
-Both follow from how Karpenter chooses plans. The reservation was tested with Karpenter's scheduler against the fake Vultr API; neither has been tried on a real cluster (2026-12-30).
+Both follow from how Karpenter chooses plans. Both were tested with Karpenter's scheduler against the fake Vultr API; neither has been tried on a real cluster (2026-12-30).
 
 ### Status
 

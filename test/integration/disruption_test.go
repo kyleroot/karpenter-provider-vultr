@@ -596,6 +596,18 @@ var _ = Describe("Limits, daemons and storage", func() {
 			Expect(poolPlans()).To(Equal([]string{"vc2-2c-2gb"}))
 		})
 
+		It("has room for it on the first node when plans with 1 vCPU are left out", func() {
+			nodePool.Spec.Template.Spec.Requirements = append(nodePool.Spec.Template.Spec.Requirements, karpv1.NodeSelectorRequirementWithMinValues{
+				Key: v1alpha1.InstanceCPULabelKey, Operator: corev1.NodeSelectorOpGt, Values: []string{"1"},
+			})
+			ExpectApplied(ctx, env.Client, nodePool)
+
+			_, node := launch(pod("250m", "256Mi", nil))
+			_, other := launch(typha)
+			Expect(other.Name).To(Equal(node.Name))
+			Expect(poolPlans()).To(Equal([]string{"vc2-2c-2gb"}))
+		})
+
 		It("still launches the smallest plan for a pod that leaves room for it there", func() {
 			documented := guideObject("../resources.md", "VultrNodeClass", "room-for-vke-pods", &v1alpha1.VultrNodeClass{})
 			nodeClass.Spec.Kubelet = documented.Spec.Kubelet
