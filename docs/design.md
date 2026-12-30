@@ -43,7 +43,7 @@ A pool serves every NodeClaim that needs the same **kind** of node, meaning ever
 Karpenter's scheduler and `cheapestCompatible` choose the plan first, at the prices of any NodeOverlays if their gate is on; pools have no say in it, unless the NodeClass accepts a [premium](#pool-reuse-premium). Then, for one kind of node at a time (a lock for each `pool-key`):
 
 1. **Gather.** Karpenter launches the NodeClaims it has decided on at the same time. Each waits one second, and the first to go on acts for all that wait for the same kind, except those deleted meanwhile.
-2. **Look.** List the pools, then the NodeClaims and Nodes, in that order: a node that is taken between the two is then seen as taken.
+2. **Look.** List the pools, then the NodeClaims and Nodes, in that order: a node that is taken between the two is then seen as taken. Looks overlap, so each also counts the nodes that had been given out before it read the NodeClaims, even if another look has seen them recorded since.
 3. **Hand out free nodes**, active ones first, to the NodeClaims that have waited longest. A node is free if no NodeClaim has it, it has never registered, and its deletion was never asked for, or VKE refused it. A node that has been used is not handed on.
 4. **Count what is coming:** nodes that a pool's size promises and that are not listed yet.
 5. **Grow a pool** for those still lacking, by one request for the whole batch. Of several pools that can grow, take the largest, so that small ones empty over time. The request states the size wanted, never a difference, so that repeating it adds nothing.

@@ -83,13 +83,17 @@ func TestCollectDoesNotDeleteANodeHeldByAnotherNodeClaim(t *testing.T) {
 
 // snapshotHookCluster runs a change after the cluster side of a look. The
 // pools have already been listed at that point, so this models a change
-// between Collect's two looks.
+// between Collect's two looks. beforeSnapshot runs once the pools have been
+// listed and before the cluster is read.
 type snapshotHookCluster struct {
 	*cluster
-	afterSnapshot func()
+	beforeSnapshot, afterSnapshot func()
 }
 
 func (c *snapshotHookCluster) Snapshot(ctx context.Context) (vke.Snapshot, error) {
+	if c.beforeSnapshot != nil {
+		c.beforeSnapshot()
+	}
 	snapshot, err := c.cluster.Snapshot(ctx)
 	if c.afterSnapshot != nil {
 		c.afterSnapshot()
