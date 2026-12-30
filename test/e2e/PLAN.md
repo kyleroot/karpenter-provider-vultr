@@ -247,7 +247,7 @@ Only after the run above has passed, with nothing else on the account. What Vult
 | Instances in the account | In the Console under Billing, Limits. Not in the API | Pools of `vc2-1c-2gb`, $0.014 an hour, one at a time, until one is refused |
 | Monthly cost of the account's instances | The same page | The same ramp may meet it first. Cheaper, if the Console shows that less is left than a plan costs in a month: ask for that one plan. If it is not refused after all, it costs an hour of the plan |
 | Nodes in a pool | Not documented | The same ramp: all its nodes are of one kind and go into one pool |
-| Node pools in a cluster | Not documented; above 60 (2026-11-30) | Not by this ramp, since the nodes share a pool. It would need a NodePool with a taint of its own for each pool. Not planned: the provider has far fewer pools than nodes since 2026-12-26 |
+| Node pools in a cluster | Not documented; above 60 (2026-11-30) | Not by this ramp, since the nodes share a pool. It would need a NodePool with a taint of its own for each pool. Not part of this run, since the provider has far fewer pools than nodes since 2026-12-26. [Beta](../../policies/releases.md#beta) asks for it, and it has no plan yet |
 | Requests to the API | Not documented as a number | Not to be provoked. The client keeps to its own limit and waits on a 429; unit tests cover it |
 
 **How:** one NodePool that allows only `vc2-1c-2gb`, so that a refusal cannot send Karpenter to dearer plans, with a CPU limit equal to the most nodes the run may have (at most 120); one Deployment whose pods refuse to share a node, scaled up by ten at a time. At the first refusal, save the controller's log, which holds Vultr's answer, and leave it for fifteen minutes. Then remove ten pods.
