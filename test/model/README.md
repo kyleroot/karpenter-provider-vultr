@@ -28,7 +28,7 @@ java -XX:+UseParallelGC -jar tla2tools.jar -workers auto -noGenerateSpecTE -meta
 | `settles` | One failure and one takeover: does everything settle in the end? | No error |
 | `settles-unclear` | The same with late requests and a late write | No error |
 | `listings-replaced` | VKE replaces an instance, and the controller starts again | No error |
-| `listings-late` | Sizes and nodes are listed late, and a node may never come | No error |
+| `listings-late` | Sizes and nodes are listed late, a node may never come, and the controller starts again | No error |
 | `listings-pending` | A node stays `pending` for ever, and the controller starts again | No error |
 | `listings-recycled-late` | VKE recycles a node and lists its replacement late | A NodeClaim is given the node that is about to go. Accepted, see below. |
 | `listings-settles` | One node is replaced, stays `pending` or never comes, and the controller starts again: does everything settle in the end? | No error |
@@ -63,12 +63,13 @@ Larger runs, with all that can go wrong unless it says otherwise. They check onl
 | Larger run | Result |
 |---|---|
 | Two NodeClaims, three pools, five nodes; one thing goes wrong, late listings | No error; complete, 1.7 million states |
+| The same, asking whether everything settles in the end | No error; complete, 1.7 million states |
 | Two NodeClaims, four pools, six nodes; two things go wrong and a restart, nothing late | No error; complete, 2.8 million states |
 | Three NodeClaims, three pools, five nodes; one instance is replaced, late listings | No error in 30 million states; stopped after 15 minutes |
 | Two NodeClaims, three pools, five nodes; two instances are replaced, late listings and a restart | No error in 31 million states; stopped after 15 minutes |
 | Two NodeClaims, three pools, five nodes; one thing goes wrong, late listings, and VKE is slower than the provider waits | No error in 5 million states; stopped after 15 minutes |
 
-The three that were stopped ran before the last change to the model, which only took away orders of events that cannot happen.
+The three that were stopped ran before the last corrections to the model, and were not repeated.
 
 ## How it maps to the code
 

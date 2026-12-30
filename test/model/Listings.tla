@@ -146,27 +146,33 @@ Hand(cl, ws, fs) ==
   ELSE LET c == CHOOSE c \in ws : \A o \in ws : c <= o
            n == CHOOSE n \in fs : \A o \in fs : n <= o
        IN Hand([cl EXCEPT ![c].id = n], ws \ {c}, fs \ {n})
-\* rank(): active nodes go first
-Give(ws, fs, pending) ==
-  LET a == Hand(claim, ws, fs \ pending)
+\* rank(): one pool after another, and in each the active nodes first
+Give(cl, ws, fs, pending) ==
+  LET a == Hand(cl, ws, fs \ pending)
       rest == {c \in ws : a[c].id = None}
   IN Hand(a, rest, fs \cap pending)
+RECURSIVE GiveAll(_, _, _, _)
+GiveAll(cl, ws, free, ps) ==
+  IF ps = {} THEN cl
+  ELSE LET p == CHOOSE p \in ps : \A o \in ps : p <= o
+           a == Give(cl, ws, free[p], pool[p].pending)
+       IN GiveAll(a, {c \in ws : a[c].id = None}, free, ps \ {p})
 \* A node that VKE is replacing cannot be told from another before its
 \* replacement is listed.
 Outgoing == UNION {pool[p].going \cup (IF Card(pool[p].nodes) > pool[p].real THEN pool[p].old ELSE {}) : p \in Up}
-GivesDud(cl) == \E c \in Claims : claim[c].id = None /\ cl[c].id \in Outgoing
+GivesDud(cl, out) == \E c \in Claims : claim[c].id = None /\ cl[c].id \in out
 RECURSIVE Sum(_, _)
 Sum(f, T) == IF T = {} THEN 0 ELSE LET e == CHOOSE e \in T : TRUE IN f[e] + Sum(f, T \ {e})
 
 \* Create, up to the request: serve(), assign() and provide()
 Launch1(m, s) ==
   LET room == [p \in Up |-> Room(m, s, pool[p], p)]
-      a == Give(Wanting, UNION {room[p].free : p \in Up}, UNION {pool[p].pending : p \in Up})
+      a == GiveAll(claim, Wanting, [p \in Up |-> room[p].free], Up)
       ws == {c \in Wanting : a[c].id = None}
       lacking == Card(ws) - Sum([p \in Up |-> room[p].coming], Up)
       grow == {p \in Up : room[p].grow}
       largest == CHOOSE p \in grow : \A o \in grow : room[p].size >= room[o].size
-  IN /\ claim' = a /\ dud' = (dud \/ GivesDud(a)) /\ mem' = m /\ stuck' = s
+  IN /\ claim' = a /\ dud' = (dud \/ GivesDud(a, Outgoing)) /\ mem' = m /\ stuck' = s
      /\ call' = IF ws = {} \/ lacking <= 0 \/ (grow = {} /\ \E p \in Up : room[p].wait) THEN NoCall
                 ELSE IF grow # {}
                 THEN [NoCall EXCEPT !.op = "resize", !.p = largest, !.size = room[largest].size + lacking, !.ws = ws]
@@ -187,9 +193,9 @@ Counted(q, z) == [q EXCEPT !.real = z, !.size = z]
 \* The answer names the pool as it is now; serve() assigns once more.
 Answered(p, q) ==
   LET m == [mem EXCEPT ![p].expect = IF call.op = "resize" THEN call.size ELSE 0]
-      a == Give(call.ws \cap Wanting, Room(m, stuck, q, p).free, q.pending)
+      a == Give(claim, call.ws \cap Wanting, Room(m, stuck, q, p).free, q.pending)
   IN /\ pool' = [pool EXCEPT ![p] = q] /\ next' = next + Card(q.nodes \ pool[p].nodes) /\ breaks' = Broken(p, q)
-     /\ mem' = m /\ claim' = a /\ dud' = (dud \/ GivesDud(a))
+     /\ mem' = m /\ claim' = a /\ dud' = (dud \/ GivesDud(a, Outgoing'))
      /\ call' = NoCall /\ UNCHANGED <<reg, stuck, orphans, todo, restarts, hurt>>
 Launched ==
   \/ /\ call.op = "resize" /\ pool[call.p].st = "up" /\ call.size >= pool[call.p].real
@@ -277,7 +283,11 @@ Removed ==
       n == call.n
       q == pool[p]
   IN \/ /\ call.op = "delnode" /\ n \notin q.nodes \ q.going /\ Same /\ UNCHANGED <<vke, mem, hurt>>
-     \/ /\ call.op = "delnode" /\ n \in q.pending /\ Same /\ UNCHANGED <<vke, hurt>>
+        \* What VKE says to a second deletion of a node is not known: not found
+        \* (above), or accepted once more.
+     \/ /\ call.op = "delnode" /\ n \in q.going /\ Same /\ UNCHANGED <<vke, hurt>>
+        /\ mem' = [mem EXCEPT ![p].expect = Max(1, call.size - 1), ![p].deleted = @ \cup {n}]
+     \/ /\ call.op = "delnode" /\ n \in q.pending \ q.going /\ Same /\ UNCHANGED <<vke, hurt>>
         /\ mem' = IF call.first THEN [mem EXCEPT ![p].tried = @ \ {n}, ![p].recent = @ \ {n}] ELSE mem
      \/ /\ call.op = "delnode" /\ n \in q.nodes \ (q.pending \cup q.going)
         /\ LET counted == n \notin q.old
