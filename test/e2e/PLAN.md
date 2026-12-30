@@ -87,7 +87,7 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S22 | `lifecycle-expiry` | passed (2026-12-30) | |
 | S23 | `gpu-scale-up-down` | not yet run | New 2026-12-25. **Not part of `make e2e`**: only `hack/e2e/gpu.sh` runs it, see [run A](#a-one-gpu-node). Its manifests go through Karpenter's scheduler in the integration suite. |
 
-One clean run of S01 to S22 on one commit is still wanted before a release.
+One clean run of S01 to S22 on one commit is still wanted before the first alpha release, and three before beta: see [Release stages](../../policies/releases.md).
 
 ## Observations
 
@@ -270,7 +270,7 @@ make e2e E2E_SELECTOR=versions=true
 hack/e2e/down.sh
 ```
 
-`versions=true` selects S01, S03, S07, S15, S17, S18 and S21: a node joining and leaving, taints, a volume, VKE's labels, a reboot, `userData`, and the kubelet's reservations. Those meet the node image, the kubelet, the CSI driver and the chart's permissions, which can differ by version. Consolidation, drift, expiry and limits are Karpenter's own logic against the Kubernetes API, and the integration suite runs them on each minor on every push. The full suite on both would take about two hours more, for perhaps $2.
+`versions=true` selects S01, S03, S07, S15, S17, S18 and S21: a node joining and leaving, taints, a volume, VKE's labels, a reboot, `userData`, and the kubelet's reservations. Those meet the node image, the kubelet, the CSI driver and the chart's permissions, which can differ by version. Consolidation, drift, expiry and limits are Karpenter's own logic against the Kubernetes API, and the integration suite runs them on each minor on every push. The full suite on both would take about two hours more, for perhaps $2; the clean runs that [beta](../../policies/releases.md#beta) asks for need the full suite on each version.
 
 **Cost:** for each version, two hours of the system node (2 × $0.027) and about ten small nodes for a started hour each (10 × $0.033 at most) = $0.39. A cluster with ten nodes left for a day: 24 × ($0.027 + 10 × $0.027) = $7.
 
@@ -365,7 +365,7 @@ Only after the run above has passed, with nothing else on the account. What Vult
 | Instances in the account | In the Console under Billing, Limits. Not in the API | Pools of `vc2-1c-2gb`, $0.014 an hour, one at a time, until one is refused |
 | Monthly cost of the account's instances | The same page | The same ramp may meet it first. Cheaper, if the Console shows that less is left than a plan costs in a month: ask for that one plan. If it is not refused after all, it costs an hour of the plan |
 | Nodes in a pool | Not documented | The same ramp: all its nodes are of one kind and go into one pool |
-| Node pools in a cluster | Not documented; above 60 (2026-11-30) | Not by this ramp, since the nodes share a pool. It would need a NodePool with a taint of its own for each pool. Not planned: the provider has far fewer pools than nodes since 2026-12-26 |
+| Node pools in a cluster | Not documented; above 60 (2026-11-30) | Not by this ramp, since the nodes share a pool. It would need a NodePool with a taint of its own for each pool. Not part of this run, since the provider has far fewer pools than nodes since 2026-12-26. [Beta](../../policies/releases.md#beta) asks for it, and it has no plan yet |
 | Requests to the API | Not documented as a number | Not to be provoked. The client keeps to its own limit and waits on a 429; unit tests cover it |
 
 **How:** one NodePool that allows only `vc2-1c-2gb`, so that a refusal cannot send Karpenter to dearer plans, with a CPU limit equal to the most nodes the run may have (at most 120); one Deployment whose pods refuse to share a node, scaled up by ten at a time. At the first refusal, save the controller's log, which holds Vultr's answer, and leave it for fifteen minutes. Then remove ten pods.

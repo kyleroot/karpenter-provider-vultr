@@ -26,7 +26,7 @@ Much of what the provider relies on was learned by observing VKE, not from its d
 
 ## The project's own interfaces
 
-`VultrNodeClass` is `v1alpha1`: fields may change or be removed between releases, without a conversion path, until `v1beta1`. That licence is used sparingly. These are the interfaces users depend on:
+`VultrNodeClass` is `v1alpha1`: fields may change or be removed between releases, without a conversion path, until `v1beta1`. That licence is used sparingly. `v1beta1` is one of the [criteria for beta](releases.md#beta). These are the interfaces users depend on:
 
 | Interface | Where it is defined |
 |---|---|

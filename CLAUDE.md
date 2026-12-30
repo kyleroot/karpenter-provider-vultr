@@ -23,6 +23,7 @@ The project:
 - `policies/testing.md`: read before any change to code or tests. Which layer of test each change needs; the fake Vultr API; the rules for a run against a real cluster.
 - `policies/security-and-dependencies.md`: read before touching `go.mod`, the `Makefile` tool versions, `.github/`, the `Dockerfile`, the chart's RBAC, or anything that handles the API key, and before merging a Dependabot pull request.
 - `policies/compatibility-and-api-stability.md`: read before bumping Karpenter core or the Kubernetes matrix, before changing a `VultrNodeClass` field, a label, an environment variable, a chart value or an event or drift reason, and before writing any statement about how VKE behaves.
+- `policies/releases.md`: read before calling anything alpha, beta or released, and before tagging a version.
 
 The documentation site (read all four before changing anything in `website/`, and the second and third before adding or moving a page in `docs/`):
 - `policies/site/principles.md`: what the site is for and its look.

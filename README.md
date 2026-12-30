@@ -15,6 +15,7 @@ This is a community project. It is not affiliated with or endorsed by Vultr.
 - Since 2026-12-26 nodes of the same kind share a node pool. That run was its first on a real cluster.
 - There is no release yet. Test images of `main` are public, and the Helm chart is installed from a clone. See [Installation](docs/installation.md).
 - The `VultrNodeClass` API is `v1alpha1` and may change.
+- What has to hold before a first alpha release, and before beta, is set out in [Release stages](policies/releases.md).
 
 Open work is in the [issues](https://github.com/kyleroot/karpenter-provider-vultr/issues).
 
