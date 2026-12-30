@@ -305,6 +305,33 @@ func TestAllocatableMemoryMonotone(t *testing.T) {
 	})
 }
 
+// Property: whatever is added to the default system-reserved comes off what
+// Karpenter expects a node to have for pods, exactly, until nothing is left.
+// The documentation relies on this to leave room for VKE's own pods.
+func TestReservingMoreLeavesThatMuchLess(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		o := genOptions().Draw(t, "options")
+		p := genEligiblePlan(o).Draw(t, "plan")
+		extraCPU := rapid.Int64Range(0, 4000).Draw(t, "extra CPU, in thousandths")
+		extraMemory := rapid.Int64Range(0, 8<<30).Draw(t, "extra memory, in bytes")
+
+		usual := instancetype.NewInstanceType(p, true, nil, o)
+		reserved := usual.Overhead.SystemReserved
+		roomier := instancetype.NewInstanceType(p, true, &v1alpha1.KubeletConfiguration{SystemReserved: corev1.ResourceList{
+			corev1.ResourceCPU:    *resource.NewMilliQuantity(reserved.Cpu().MilliValue()+extraCPU, resource.DecimalSI),
+			corev1.ResourceMemory: *resource.NewQuantity(reserved.Memory().Value()+extraMemory, resource.BinarySI),
+		}}, o)
+
+		before, after := usual.Allocatable(), roomier.Allocatable()
+		if got, want := after.Cpu().MilliValue(), max(0, before.Cpu().MilliValue()-extraCPU); got != want {
+			t.Fatalf("%dm CPU left with %dm more reserved, want %dm", got, extraCPU, want)
+		}
+		if got, want := after.Memory().Value(), max(0, before.Memory().Value()-extraMemory); got != want {
+			t.Fatalf("%d bytes left with %d more reserved, want %d", got, extraMemory, want)
+		}
+	})
+}
+
 func TestExplicitKubeletSettingsWin(t *testing.T) {
 	o := instancetype.Options{Region: "ewr"}.WithDefaults()
 	p := vultr.Plan{ID: "vc2-2c-4gb", VCPUCount: 2, RAM: 4096, Disk: 80, Type: "vc2", HourlyCost: 0.03}

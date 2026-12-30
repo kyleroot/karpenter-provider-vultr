@@ -179,7 +179,7 @@ var _ = Describe("Guides", func() {
 
 	It("has manifests the API server accepts, with no unknown field", func() {
 		cleanUp()
-		for _, guide := range guides() {
+		for _, guide := range append(guides(), "../resources.md") {
 			objects := guideObjects(guide)
 			Expect(objects).ToNot(BeEmpty(), "%s shows no manifest", guide)
 			for _, obj := range objects {
