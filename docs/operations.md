@@ -49,13 +49,17 @@ Deleting the VKE cluster removes its node pools and instances. The API refuses t
 
 ## Upgrading the cluster's Kubernetes version
 
-VKE replaces every non-bare-metal node during a cluster upgrade: node IPs change and data on the nodes is lost. Each replaced node gets a new instance id, so Karpenter sees its NodeClaim's instance as gone, removes the NodeClaim and launches new capacity for the pods.
+**This has not been tested with Karpenter nodes yet** (2026-12-30). [The plan for it](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/test/e2e/PLAN.md#e-a-cluster-upgrade) is written.
 
-**This has not been tested with Karpenter nodes yet.** Until it has, the cautious procedure is:
+Vultr's [upgrade guide](https://docs.vultr.com/products/compute/kubernetes/management/upgrade) (read 2026-12-30) says that VKE replaces every worker node that is not bare metal during a cluster upgrade: node IPs change and data on the nodes is lost. A replaced node has a new instance id, so Karpenter should see its NodeClaim's instance as gone, remove the NodeClaim and find other nodes for the pods. A [support page](https://docs.vultr.com/support/products/compute/kubernetes/how-does-vultr-kubernetes-engine-cluster-handle-upgrades) (read the same day) says instead that you upgrade the worker nodes yourself, so look at the versions of the nodes afterwards.
+
+Until it has been tested, the cautious procedure is:
 
 1. Check the target version in the [compatibility table](compatibility.md).
-2. Make sure workloads have PodDisruptionBudgets and can tolerate a rolling replacement.
-3. Upgrade at a quiet time and watch `kubectl get nodeclaims -w`.
+2. Make sure workloads have PodDisruptionBudgets and can tolerate a rolling replacement. Neither a NodePool's disruption budgets nor `karpenter.sh/do-not-disrupt` is known to hold VKE back.
+3. If the Vultr API key's access control list names the addresses of single nodes, expect them to change. Karpenter cannot reach the API from an address that is not on the list.
+4. Upgrade at a quiet time and watch `kubectl get nodeclaims -w`.
+5. Afterwards, `kubectl get nodes` shows the version of each node. Delete the NodeClaim of a Karpenter node that is still on the old version, one at a time, to have it replaced if its pods still need it. Whether the new node gets the new version has not been tested either.
 
 ## Replacing unhealthy nodes
 

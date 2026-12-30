@@ -79,6 +79,10 @@ E2E_GPU_MAX_COST=1 hack/e2e/gpu.sh
 
 `hack/e2e/survey.sh` launches one plan of each family and size, on a cluster of its own, and reports where the provider's prediction was wrong. **It spends money**, up to a ceiling you give it; `E2E_SURVEY_DRY_RUN=1` prints the plans and the cost instead. It destroys the cluster whatever happens. Run B in [the plan](PLAN.md#b-one-plan-of-each-family-and-size) has the details. (Written 2026-12-25, and tried only against stand-ins.)
 
+### A cluster upgrade
+
+`hack/e2e/upgrade.py` starts an upgrade of the test cluster's Kubernetes version and records what happens to its nodes, with the manifests in `upgrade/`. It is not a Chainsaw scenario, because an upgrade cannot be undone or repeated on the same cluster. **It spends money**, since VKE replaces nodes. Follow run E in [the plan](PLAN.md#e-a-cluster-upgrade). (Written 2026-12-30, and tried only against stand-ins.)
+
 ### What the run did on Vultr's side
 
 The controller counts its requests to the Vultr API, how long launches wait for a node, and how often it has to remove a taint VKE put back (see [Monitoring](../../docs/monitoring.md)). `hack/e2e/metrics.py` saves those metrics and reports what changed over a run:
