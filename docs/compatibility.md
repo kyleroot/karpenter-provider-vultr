@@ -21,7 +21,7 @@ VKE offers three Kubernetes minor versions at a time. On 2026-11-30 and again on
 | v1.36 | Supported (1.13 and later) | Tested live (v1.36.6, v1.36.8), and in the integration suite |
 | v1.35 | Supported (1.9 and later) | Integration suite only; not yet tested live |
 
-The live tests ran with Karpenter 1.15. The provider with Karpenter 1.16 has not yet been tested on a real cluster (2026-12-27).
+The live test of 2026-12-30 (v1.36.8) ran with Karpenter 1.16; those before it with 1.15.
 
 "Not yet tested live" means exactly that: nothing is known to be wrong. Testing every version VKE offers, on every release, is [planned](https://github.com/kyleroot/karpenter-provider-vultr/issues/9).
 
@@ -29,7 +29,7 @@ The live tests ran with Karpenter 1.15. The provider with Karpenter 1.16 has not
 
 - Any VKE region. The provider reads the region from the cluster.
 - Plan families `vc2`, `vhf`, `vhp` and `voc` by default.
-- Values measured on VKE, such as the kubelet's reservations, were taken on v1.36 in `ewr` with 2 GB and 4 GB plans. Other versions and sizes may differ; see [Resources](resources.md#speckubelet).
+- Values measured on VKE, such as the kubelet's reservations, were taken on v1.36 in `ewr` with 2 GB and 4 GB plans, and held in `ord` on 2026-12-30 with 2 GB and 8 GB plans. Other versions and sizes may differ; see [Resources](resources.md#speckubelet).
 
 ## API stability
 

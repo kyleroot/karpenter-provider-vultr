@@ -18,7 +18,7 @@ Nodes that Karpenter asks for together come in one request. When a node is no lo
 
 Pools are created with `auto_scaler: false`, and only the provider changes their size. The steps in full are in the [design notes](design.md#pool-strategy-shared-pools).
 
-**Not yet tested on a real cluster** (2026-12-26): the calls it rests on were tried by hand on VKE that day, but the provider itself has shared pools only against the fake API.
+This was first run on a real cluster on 2026-12-30 (VKE v1.36.8, `ord`): in an hour the provider created 15 pools, and 10 times it grew one that was there instead. One part does not work yet: creating a second pool of the same kind beside one that cannot grow. See [Known limits](operations.md#known-limits).
 
 ## From pending pod to node
 
