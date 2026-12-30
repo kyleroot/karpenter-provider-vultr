@@ -334,6 +334,90 @@ func TestPoolNamesAndLabelsAreValid(t *testing.T) {
 	})
 }
 
+// A pool that is not grown any more has the name of its kind, and VKE wants
+// names to be unique in a cluster: a further pool of the kind needs another.
+// This is how the replacement of a node in an altered pool failed on VKE on
+// 2026-12-30.
+func TestFurtherPoolsOfAKindAreNumbered(t *testing.T) {
+	f := newFixture()
+	alter := func(poolID string) {
+		f.api.UpdatePool(poolID, func(pool *vultr.NodePool) { pool.AutoScaler = true })
+	}
+	names := func() []string {
+		var out []string
+		for _, pool := range f.api.Pools() {
+			out = append(out, pool.Label)
+		}
+		return out
+	}
+	alter(f.mustLaunch(t, "a").PoolID)
+	name := names()[0]
+	alter(f.mustLaunch(t, "b").PoolID)
+	third := f.mustLaunch(t, "c")
+	if got, want := names(), []string{name, name + "-2", name + "-3"}; !slices.Equal(got, want) {
+		t.Fatalf("names = %v, want %v", got, want)
+	}
+	// The altered pool goes with its last node, and its name is free again.
+	f.finish(t, "a")
+	alter(third.PoolID)
+	f.mustLaunch(t, "d")
+	if got, want := names(), []string{name + "-2", name + "-3", name}; !slices.Equal(got, want) {
+		t.Fatalf("names = %v, want %v", got, want)
+	}
+}
+
+// Property: however many pools of a kind cannot be grown, and whatever pools
+// Karpenter does not own are called, the next pool gets a name that VKE
+// accepts: no longer than its limit, and not in use.
+func TestPropertyANewPoolHasANameOfItsOwn(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		req := request("0")
+		req.Plan = rapid.StringMatching(`[a-z0-9][a-z0-9.-]{0,60}`).Draw(t, "plan")
+		// The names that the pools of this kind get, one after another.
+		var names []string
+		other := newFixture()
+		for i := range 8 {
+			req.NodeClaimUID = fmt.Sprint(i)
+			inst, err := other.launch(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other.api.UpdatePool(inst.PoolID, func(pool *vultr.NodePool) { pool.AutoScaler = true })
+			pools := other.api.Pools()
+			names = append(names, pools[len(pools)-1].Label)
+		}
+
+		f := newFixture()
+		if rapid.Bool().Draw(t, "quota") {
+			f.quota = 100
+			f.restart()
+			f.started()
+		}
+		for i := range 4 {
+			free := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+				return slices.ContainsFunc(f.api.Pools(), func(pool vultr.NodePool) bool { return pool.Label == name })
+			})
+			if rapid.Bool().Draw(t, "somebody takes a name") {
+				name := rapid.SampledFrom(free).Draw(t, "name")
+				free = slices.DeleteFunc(free, func(n string) bool { return n == name })
+				if _, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: name, Plan: "system"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req.NodeClaimUID = fmt.Sprint(i)
+			inst, err := f.launch(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pools := f.api.Pools()
+			if got := pools[len(pools)-1].Label; got != free[0] || len(got) > 40 {
+				t.Fatalf("the new pool is called %q, want %q", got, free[0])
+			}
+			f.api.UpdatePool(inst.PoolID, func(pool *vultr.NodePool) { pool.AutoScaler = true })
+		}
+	})
+}
+
 type recordingAPI struct {
 	*fake.API
 	last vultr.NodePoolCreate

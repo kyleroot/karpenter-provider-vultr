@@ -215,6 +215,40 @@ func TestAPoolIsNotGrownWhileAResizeMayComeLate(t *testing.T) {
 	}
 }
 
+// The creation of a pool names the pool, so one that is tried again before VKE
+// has carried out the first does not lead to two pools.
+func TestAPoolThatComesLateIsNotCreatedTwice(t *testing.T) {
+	f := newLateFixture()
+	f.late = true
+	if _, err := f.launch(request("a")); !errors.Is(err, errInjected) {
+		t.Fatalf("launch = %v", err)
+	}
+	f.mustLaunch(t, "a")
+	f.vke.land(0)
+	f.wantSizes(t, 1)
+}
+
+// The same when VKE carries it out just before it is tried again: the name is
+// taken then. The NodeClaim gets the node of that pool, although another plan
+// is asked for by now.
+func TestAPoolThatComesBeforeTheNextAttemptIsUsed(t *testing.T) {
+	f := newLateFixture()
+	f.late = true
+	if _, err := f.launch(request("a")); !errors.Is(err, errInjected) {
+		t.Fatalf("launch = %v", err)
+	}
+	f.vke.listed = func() { f.vke.land(0) }
+	if _, err := f.launch(request("a")); !vultr.IsNameTaken(err) {
+		t.Fatalf("launch = %v, want that the name is taken", err)
+	}
+	other := request("a")
+	other.Plan = "vhp-4c-8gb-amd"
+	if inst, err := f.launch(other); err != nil || inst.Plan != plan {
+		t.Fatalf("launch = %+v, %v, want the node of the first pool", inst, err)
+	}
+	f.wantSizes(t, 1)
+}
+
 // The answer to a request says what became of it, unless it is an error of the
 // server or of the connection: only then is the pool left alone.
 func TestAClearRefusalDoesNotHoldAPool(t *testing.T) {

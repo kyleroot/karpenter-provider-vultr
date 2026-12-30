@@ -272,7 +272,7 @@ func TestNodesMatchNodeClaims(t *testing.T) {
 						labels[vke.LabelPoolKey] = p.Labels[vke.LabelPoolKey]
 					}
 				}
-				pool, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 2, Label: "system", Plan: "system-plan", Labels: labels})
+				pool, err := f.api.CreateNodePool(f.ctx, fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 2, Label: fmt.Sprint("system-", f.api.Calls(fake.OpCreateNodePool)), Plan: "system-plan", Labels: labels})
 				if err != nil {
 					t.Fatalf("adding a foreign pool: %v", err)
 				}

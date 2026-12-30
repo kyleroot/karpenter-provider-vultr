@@ -491,13 +491,24 @@ var _ = Describe("Drift", func() {
 		Expect(api.Pools()[0].Tag).To(Equal("team-b"))
 	})
 
-	It("reports a node whose pool had VKE's autoscaler turned on behind Karpenter's back", func() {
+	// On VKE the replacement failed on 2026-12-30: the new pool had the name
+	// of the altered one, which VKE refuses.
+	It("replaces a node whose pool had VKE's autoscaler turned on behind Karpenter's back", func() {
 		nc, _ := launch(pod("1", "1Gi", nil))
+		altered := api.Pools()[0].ID
 		Expect(api.UpdatePool(api.Pools()[0].ID, func(p *vultr.NodePool) { p.AutoScaler = true })).To(BeTrue())
-		settle()
 		isDrifted, reason := drifted(nc)
 		Expect(isDrifted).To(BeTrue())
 		Expect(reason).To(Equal(string(cloudprovider.NodePoolAlteredDrift)))
+		settle()
+
+		cmd := disrupt()
+		Expect(cmd).ToNot(BeNil())
+		Expect(cmd.Replacements).To(HaveLen(1))
+		carryOut(cmd)
+		Expect(api.Pools()).To(HaveLen(1))
+		Expect(api.Pools()[0].ID).ToNot(Equal(altered))
+		Expect(api.Pools()[0].AutoScaler).To(BeFalse())
 	})
 })
 

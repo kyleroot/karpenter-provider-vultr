@@ -16,7 +16,9 @@
 
    Left out: pending and stuck nodes, the 4-minute and 30-minute limits, the
    autoscaler, the quota, recycling, pools that keep their size, pools of
-   earlier versions, the premium, and an answer that names another pool.    *)
+   earlier versions, the premium, an answer that names another pool, and the
+   names of pools.  VKE refuses a second pool of the same name; without names,
+   the model allows more pools than there can be.                           *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS

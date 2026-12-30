@@ -40,6 +40,7 @@ func FuzzParseRetryAfter(f *testing.F) {
 
 func FuzzAPIErrorIs(f *testing.F) {
 	f.Add(422, `{"error":"Invalid NodePool plan"}`)
+	f.Add(422, `{"error":"Cannot add NodePool: cannot have duplicate node pool labels","status":422}`)
 	f.Add(403, `{"error":"Cannot close Node Pool until it is active"}`)
 	f.Add(403, `{"error":"VKE request error: Cannot close Node Pool until all nodes are active.","status":403}`)
 	f.Add(403, `{"error":"VKE request error: Cannot close node until it is active.","status":403}`)
@@ -48,6 +49,9 @@ func FuzzAPIErrorIs(f *testing.F) {
 		err := &APIError{StatusCode: status, Body: body}
 		if err.Is(ErrPlanUnavailable) && status != http.StatusUnprocessableEntity {
 			t.Fatalf("ErrPlanUnavailable matched status %d", status)
+		}
+		if err.Is(ErrNameTaken) && status != http.StatusUnprocessableEntity {
+			t.Fatalf("ErrNameTaken matched status %d", status)
 		}
 		if err.Is(ErrNotActive) && status != http.StatusForbidden {
 			t.Fatalf("ErrNotActive matched status %d", status)

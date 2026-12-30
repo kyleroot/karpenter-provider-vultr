@@ -65,6 +65,8 @@ func (e *APIError) Is(target error) bool {
 	switch target {
 	case ErrPlanUnavailable:
 		return e.StatusCode == http.StatusUnprocessableEntity && strings.Contains(e.Body, invalidPlanMessage)
+	case ErrNameTaken:
+		return e.StatusCode == http.StatusUnprocessableEntity && strings.Contains(e.Body, nameTakenMessage)
 	case ErrNotActive:
 		return e.StatusCode == http.StatusForbidden &&
 			(strings.Contains(e.Body, poolNotActiveMessage) || strings.Contains(e.Body, nodeNotActiveMessage))
