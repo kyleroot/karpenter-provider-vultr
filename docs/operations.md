@@ -134,7 +134,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 ## Known limits
 
 - Tested on real clusters on four days (VKE v1.36, 2026-11-30, 2026-12-22, 2026-12-30 and 2026-12-31), the last two with the Helm chart and shared node pools. Each scenario of the live suite has passed, but not yet all of them in one run: 21 of 22 did, twice, on 2026-12-31.
-- Nodes with `vpcOnly: true` have a public IPv6 address and use it for outgoing connections, past any access list that admits only the NAT Gateway's IPv4 address. In a test on 2026-12-31 only ping reached such a node from the internet: see [Private nodes](resources.md#private-nodes).
+- Nodes with `vpcOnly: true` have a public IPv6 address and use it for outgoing connections, past any access list that admits only the NAT Gateway's IPv4 address. In a test on 2026-12-31 only ping reached such a node from another Vultr site; from outside Vultr's network that is not yet tested. See [Private nodes](resources.md#private-nodes).
 - The provider does not notice if somebody changes the tag, labels or taints of one of its pools by hand.
 - A node pool whose instance never starts cannot be removed by Karpenter or through the API; Karpenter can only report it ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)).
 - No release: only test images of `main`, and the chart in the repository.
