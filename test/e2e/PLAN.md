@@ -22,7 +22,7 @@ All of this is free, and any of it can stop the run.
 4. `make verify`, `make test` and `make e2e-lint` pass on the commit under test, and the commit is pushed. Note the commit.
 5. There is an image of that commit: the `image` workflow publishes one for every push to `main`, tagged `sha-` and the first seven characters of the commit, which is what `up.sh` looks for before it creates anything. A push of several commits gives an image of the last one only; for any other commit, start the workflow by hand on a branch that ends at it. The workflow does not wait for `ci`, so check that `ci` is green on the commit too. Do not use the image of 2026-11-30: it is from before the faults found on 2026-12-22 were fixed. The image is public (since 2026-12-27), so `up.sh` needs no login for it.
 6. The API key's access control list will admit the cluster's nodes, because the controller calls the API from one of them. Since the change to private nodes that is one address, the NAT Gateway's, which `up.sh` prints before it installs the chart. With `E2E_PRIVATE_NODES=false` it is the system node's own. Add it then, with the owner's agreement, and take it out again at teardown.
-7. The price of a NAT Gateway is known, and part of what the owner agrees to. It was not on the pages of Vultr's documentation read on 2026-12-30; the Console shows it, and `up.sh` prints what the API says once the gateway is there.
+7. The NAT Gateway is part of the cost the owner agrees to: $0.03 an hour, or about $21.90 for a month of 730 hours. That is the price the maintainer gave on 2026-12-31; it was not on the pages of Vultr's documentation read on 2026-12-30. `up.sh` prints what the API says once the gateway is there: compare the two, and note it here if they differ.
 
 ## Order
 
@@ -41,9 +41,35 @@ The chart comes first, because everything else can go on without it. What can da
 | 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03, T05, O32 | Always, and also after a failure |
 | 9 | Write the results into this file, the README's status line and the design notes | | |
 
-If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 to O36 are not part of this run; most have [a run of their own](#further-runs).
+If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 to O36 are not part of a run unless [it says so](#the-next-run); most have [a run of their own](#further-runs).
 
 **How long:** about an hour to an hour and a half for step 4, half an hour for step 6, an hour for step 7, and half an hour for steps 1, 3 and 8 together. On 2026-12-30 step 1 took about 8 minutes, step 3 five, step 4 one hour and step 8 one, and the whole run, with two reruns and the checks by hand, under three hours. It cost $1.68. Reruns of a scenario run alone: beside other checks, their nodes and VKE's own pods get in each other's way.
+
+### The next run
+
+Proposed on 2026-12-31, and not yet agreed to. On v1.36 in `ord` as on 2026-12-30, so that the results can be compared, on a cluster of its own beside the one of 2026-12-22 if that is still there. One replica of the controller: the two of O39 come after a run that is clean with one.
+
+| Part | What | Time |
+|---|---|---|
+| Steps 1 to 5 | Bring-up with private nodes and the gateway (O38), S01, then the whole suite. New since the last run: S12 with the fix of [#82](https://github.com/kyleroot/karpenter-provider-vultr/issues/82), S09 without 1-vCPU plans, the corrected S15, S16 with a gateway, and everything under "To repeat" above but O34 | 1 h 30 |
+| Step 6 | O24, stopped earlier than last time. O25 with two replicas on ordinary nodes ([#87](https://github.com/kyleroot/karpenter-provider-vultr/issues/87)), then again with `vpcOnly: true` (O38). The two remedies for `calico-typha` ([#83](https://github.com/kyleroot/karpenter-provider-vultr/issues/83)): room reserved with `spec.kubelet` on a plan with 1 vCPU, and S09 for leaving such plans out | 1 h 15 |
+| After step 6 | `hack/e2e/overlay.sh`: S24 and S25 (O29). Nothing else may run beside it | 30 min |
+| Step 7 | O31; O22 and O08, with a node in an untouched pool launched at the same moment (O37, [#86](https://github.com/kyleroot/karpenter-provider-vultr/issues/86)) | 1 h |
+| Step 8 | Teardown, with the gateway and its network, and O32 | 15 min |
+
+| Cost | |
+|---|---|
+| What the run of 2026-12-30 cost, for nearly the same work: about 50 nodes, a load balancer and the system node for three hours | $1.68 |
+| The gateway for five started hours | 5 × $0.03 = $0.15 |
+| The system node for two hours more | 2 × $0.027 = $0.05 |
+| O25 twice, with three to four nodes each time, and the load balancer | 8 × $0.021 + $0.03 = $0.20 |
+| S16, the remedies for `calico-typha`, and the nodes of O37 | 6 × $0.021 = $0.13 |
+| S24 and S25, if each node passes an hour | $0.14 |
+| **Together** | **$2.35**; up to $3 with scenarios run again |
+
+If the cluster cannot be deleted for a day and holds ten nodes: 24 × ($0.027 + $0.03 + 10 × $0.027) = $7.85.
+
+Not in it, each for a run of its own: the GPU node (A), the other Kubernetes versions and the upgrades (C and E), the survey (B), the limits (D), O33 to O36 and O39.
 
 ### Without the chart
 
@@ -202,20 +228,20 @@ Proposed on 2026-12-25; none yet run. The owner chose the scope of B that day, w
 
 | Run | What | Extra time | Expected | If something goes wrong |
 |---|---|---|---|---|
-| A | One GPU node | 30 to 45 minutes | $0.51 | $0.94 if it passes an hour; $11.30 if the node cannot be deleted for a day |
-| C | v1.35 and v1.37 | 2.5 hours | $0.80 | $7 for a cluster left up for a day |
-| E | Two upgrades of one cluster, from v1.35 to v1.37 | 3.5 hours | $0.95 | $13 for a cluster that is stuck for a day |
-| B | 27 plans, one of each family and size up to $1 an hour | 2.5 hours | $6.50 | $13 if every node passes an hour; $24 for the dearest node left up for a day |
-| D | The limits, with at most 120 nodes | 2 hours | $3.40 | $40 for 120 nodes left up for a day |
+| A | One GPU node | 30 to 45 minutes | $0.54 | $1.05 if it passes an hour; $12 if the node cannot be deleted for a day |
+| C | v1.35 and v1.37 | 2.5 hours | $0.90 | $8 for a cluster left up for a day |
+| E | Two upgrades of one cluster, from v1.35 to v1.37 | 3.5 hours | $1.07 | $14 for a cluster that is stuck for a day |
+| B | 27 plans, one of each family and size up to $1 an hour | 2.5 hours | $6.55 | $13 if every node passes an hour; $24 for the dearest node left up for a day |
+| D | The limits, with at most 120 nodes | 2 hours | $3.50 | $41 for 120 nodes left up for a day |
 
-The arithmetic is in each section. Prices are those of `GET /v2/plans` on 2026-12-25. Every started hour is counted as a whole one, which is an assumption: the pages of Vultr's documentation read that day say that a destroyed instance costs nothing and a stopped one costs the same as a running one, and do not say how part of an hour is billed. The system node is $0.027 an hour. Times are estimates from the four to seven minutes a node took to register.
+The arithmetic is in each section. Prices are those of `GET /v2/plans` on 2026-12-25. Every started hour is counted as a whole one, which is an assumption: the pages of Vultr's documentation read that day say that a destroyed instance costs nothing and a stopped one costs the same as a running one, and do not say how part of an hour is billed. The system node is $0.027 an hour, and the NAT Gateway $0.03 (the price the maintainer gave on 2026-12-31). Times are estimates from the four to seven minutes a node took to register.
 
 ### A: one GPU node
 
 `hack/e2e/gpu.sh` on a cluster that `up.sh` made, with `E2E_GPU_MAX_COST=1`. It stops before launching anything if the plan is out of stock or two hours of it cost more than that; it turns the GPU families on in the controller only for the test; and whatever happens it removes the node, and says so loudly if a GPU pool is left. S23 starts without a GPU node, and checks that an ordinary pod does not cause one; that a pod asking for `nvidia.com/gpu` gets one, runs there and sees the GPU; that Karpenter's estimate of the node holds; and that the node goes with the pod.
 
 - **Plan:** `vcg-a16-6c-60g-16vram`, one NVIDIA A16 GPU, $0.471 an hour: the cheapest GPU plan. On 2026-12-25 it was in stock in nine regions, `ewr` among them; a few minutes earlier `ewr` had none. No L40S, A100, H100, B200 or AMD plan was in stock in any region. If it is gone when the run comes, `hack/e2e/survey.py --plans vcg-a16-6c-60g-16vram --regions` says where it is, and the choice is to skip A or to make the whole cluster there (`E2E_REGION`). A second cluster only for A would add about 25 minutes and $0.05.
-- **Cost:** 1 × $0.471 + about $0.04 for the ordinary and the system node = $0.51. A day: 24 × $0.471 = $11.30.
+- **Cost:** 1 × $0.471 + about $0.04 for the ordinary and the system node + $0.03 for the gateway = $0.54. A day: 24 × ($0.471 + $0.03) = $12.
 - **Not known:** whether VKE accepts the plan for a node pool; whether the account may use it (nothing in the API says; the Console's node pool form shows what it offers); and whether `nvidia.com/gpu` appears by itself. VKE's changelog says of v1.28.9 (2024-05-14) that it uses the "GPU Operator for Nvidia package management", but not whether the user installs it. S23 waits ten minutes and prints what it finds. If the resource does not appear, S23 fails there, removes the node, and the answer is recorded; trying again with NVIDIA's operator installed is a second launch.
 - **Not covered:** more than one GPU, other models, AMD, sharing a GPU, and a cluster upgrade with GPU nodes. Selecting a node by plan or family is covered offline.
 
@@ -249,11 +275,11 @@ Vultr's API does not say which plans VKE takes. Its documentation names regular,
 | Every ordinary plan | 82 | $49.52 | 5 h 30 | GPU plans |
 | The three GPU plans in stock, in `lhr` | 3 | $3.12 | 15 minutes | The 11 out of stock; needs A to have passed |
 
-Time is 12 minutes a plan, divided by three. Expected cost is the nodes plus three hours of the system node: $6.38 + $0.08. Worst: every node in its second hour, 2 × $6.38 = $12.76; the dearest of the 27 for a day, 24 × $0.986 = $24. For every ordinary plan that is $99, and 24 × $5.26 = $126.
+Time is 12 minutes a plan, divided by three. Expected cost is the nodes plus three hours of the system node and the gateway: $6.38 + $0.08 + $0.09 = $6.55. Worst: every node in its second hour, 2 × $6.38 = $12.76; the dearest of the 27 and the gateway for a day, 24 × ($0.986 + $0.03) = $24. For every ordinary plan that is $99, and 24 × $5.26 = $126.
 
 `survey.sh` makes a cluster of its own, with a name and a state directory apart from the suite's, runs `hack/e2e/survey-run.py` on it and destroys it whatever happens. **Both were written on 2026-12-25 and have been tried only against stand-ins** (`make test-scripts`). What they hold to:
 
-- **Money.** Nothing starts without a choice of plans and a ceiling. Before each launch the price and the stock are read again, and the launch is made only if what is spent, the most the running nodes can still cost, and the most the new one can cost stay under the ceiling together. The ceiling covers the surveyed nodes, not the system node ($0.027 an hour) nor the NAT Gateway, and it cannot hold for a node that Vultr does not delete.
+- **Money.** Nothing starts without a choice of plans and a ceiling. Before each launch the price and the stock are read again, and the launch is made only if what is spent, the most the running nodes can still cost, and the most the new one can cost stay under the ceiling together. The ceiling covers the surveyed nodes, not the system node ($0.027 an hour) nor the NAT Gateway ($0.03), and it cannot hold for a node that Vultr does not delete.
 - **Size.** Three nodes at a time, in one region (`waw` unless `E2E_REGION` says otherwise). GPU plans are never launched.
 - **Time.** Five minutes for the node pool to be made, 20 for the node to be ready, 15 for it to go. Three nodes in a row that are never ready, or one that does not go, end the launching.
 - **Results.** One line for each plan, on disk before the launch and again when the plan has ended. Started again, the survey skips every plan that was launched and paid for, and counts what it cost. A plan out of stock or refused is recorded as not tested, and is tried again. `survey-run.py report` prints the comparison.
@@ -275,7 +301,7 @@ hack/e2e/down.sh
 
 `versions=true` selects S01, S03, S07, S15, S17, S18 and S21: a node joining and leaving, taints, a volume, VKE's labels, a reboot, `userData`, and the kubelet's reservations. Those meet the node image, the kubelet, the CSI driver and the chart's permissions, which can differ by version. Consolidation, drift, expiry and limits are Karpenter's own logic against the Kubernetes API, and the integration suite runs them on each minor on every push. The full suite on both would take about two hours more, for perhaps $2; the clean runs that [beta](../../policies/releases.md#beta) asks for need the full suite on each version.
 
-**Cost:** for each version, two hours of the system node (2 × $0.027) and about ten small nodes for a started hour each (10 × $0.033 at most) = $0.39. A cluster with ten nodes left for a day: 24 × ($0.027 + 10 × $0.027) = $7.
+**Cost:** for each version, two hours of the system node (2 × $0.027) and of the gateway (2 × $0.03), and about ten small nodes for a started hour each (10 × $0.033 at most) = $0.45. A cluster with ten nodes left for a day: 24 × ($0.027 + $0.03 + 10 × $0.027) = $8.
 
 If [run E](#e-a-cluster-upgrade) is agreed to as well, take v1.37 first and v1.35 second, and leave out `down.sh` after v1.35: E goes on with that cluster.
 
@@ -355,9 +381,10 @@ The answers to a to h are recorded and not judged. If VKE leaves the worker node
 | All five replaced twice, each a new started hour | 2 × $0.115 = $0.23 |
 | Four nodes too many in each upgrade, if Karpenter launches beside VKE | 2 × 4 × $0.025 = $0.20 |
 | Step 6 and S01 | 3 × $0.021 = $0.06 |
-| **Together** | **$0.95** |
+| The NAT Gateway, four started hours | 4 × $0.03 = $0.12 |
+| **Together** | **$1.07** |
 
-The NAT Gateway comes on top, by the hour. Stuck for a day: Karpenter's limit is ten nodes, and with as many again from VKE and two system nodes that is 24 × (20 × $0.025 + 2 × $0.027) = $13. On a cluster of its own instead of run C's, add half an hour and about $0.05.
+Stuck for a day: Karpenter's limit is ten nodes, and with as many again from VKE, two system nodes and the gateway that is 24 × (20 × $0.025 + 2 × $0.027 + $0.03) = $14. On a cluster of its own instead of run C's, add half an hour and about $0.10.
 
 ### D: the limits
 
@@ -377,7 +404,7 @@ Only after the run above has passed, with nothing else on the account. What Vult
 
 **Risks:** while it lasts nothing else can be created on the account; removing needs no room, so teardown is not blocked. A pool can only be deleted once it is active, so with many nodes `down.sh` needs longer: set `E2E_DRAIN_LIMIT=2700`.
 
-**Cost:** 120 × $0.014 = $1.68 an hour, two hours $3.36, and the system node $0.05. A day: 24 × $1.68 = $40. If the account's own limit is lower, less.
+**Cost:** 120 × $0.014 = $1.68 an hour, two hours $3.36, the system node $0.05 and the gateway $0.06. A day: 24 × ($1.68 + $0.03) = $41. If the account's own limit is lower, less.
 
 ## Bring-up and teardown
 
