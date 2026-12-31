@@ -11,8 +11,8 @@ This is a community project. It is not affiliated with or endorsed by Vultr.
 **Early development, not ready for production.**
 
 - On 2026-11-30 it launched, consolidated and removed nodes on a real VKE cluster (Kubernetes v1.36), with the controller run from a workstation.
-- On 2026-12-30 the whole live test suite ran for the first time, on VKE v1.36.8 with the Helm chart installed in the cluster: 17 of 22 scenarios passed, and one more when it was run again. The other four are [still open](https://github.com/kyleroot/karpenter-provider-vultr/issues/20), one of them for a [fault in the provider](https://github.com/kyleroot/karpenter-provider-vultr/issues/82) that has been fixed since and not yet been tried on a real cluster.
-- Since 2026-12-26 nodes of the same kind share a node pool. That run was its first on a real cluster.
+- On 2026-12-31 the whole live test suite ran twice, on VKE v1.36.8 with the Helm chart installed in the cluster. Twenty-one of 22 scenarios passed each time, and each scenario passed at least once. The first alpha release waits for [a run in which all of them pass](https://github.com/kyleroot/karpenter-provider-vultr/issues/20).
+- Since 2026-12-26 nodes of the same kind share a node pool. Both runs of 2026-12-31, and the one of the day before, worked that way.
 - There is no release yet. Test images of `main` are public, and the Helm chart is installed from a clone. See [Installation](docs/installation.md).
 - The `VultrNodeClass` API is `v1alpha1` and may change.
 - What has to hold before a first alpha release, and before beta, is set out in [Release stages](policies/releases.md).

@@ -35,7 +35,7 @@ variable "kubeconfig_path" {
 }
 
 variable "private_nodes" {
-  description = "Give the cluster a network with a NAT Gateway, and its system nodes no public address. The gateway bills until it is destroyed."
+  description = "Give the cluster a network with a NAT Gateway, and its system nodes no public IPv4 address. The gateway bills until it is destroyed."
   type        = bool
   default     = true
 }

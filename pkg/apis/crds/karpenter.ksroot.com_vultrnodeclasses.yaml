@@ -118,8 +118,8 @@ spec:
                 type: string
               vpcOnly:
                 description: |-
-                  VPCOnly launches nodes without a public IPv4 address, reachable only on
-                  the cluster's VPC.
+                  VPCOnly launches nodes without a public IPv4 address. They still have a
+                  public IPv6 address.
                 type: boolean
             type: object
           status:

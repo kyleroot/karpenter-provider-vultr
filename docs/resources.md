@@ -58,7 +58,7 @@ spec:
 |---|---|---|---|
 | `tag` | string, up to 255 characters | Tag put on each node pool. VKE allows one tag per pool. | Replaces nodes (drift) |
 | `userData` | string, up to 64 KiB | Extra cloud-init in plain text, run on first boot. The provider base64-encodes it for the API. | Replaces nodes (drift) |
-| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. The VPC needs a [NAT Gateway](https://docs.vultr.com/how-to-deploy-a-vpc-only-vultr-kubernetes-engine-with-nat-gateway) for the nodes to reach the internet (Vultr's documentation, read 2026-12-26). Without one VKE refuses the node pool: 422 "VPC-only nodepools require a NAT Gateway" (seen on 2026-12-30, VKE v1.36.8 in `ord`). With one the nodes join, seen on 2026-12-31 (VKE v1.36.8 in `ord`). They still have a public IPv6 address: see [Private nodes](#private-nodes). | Replaces nodes (drift) |
+| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address. **They still have a public IPv6 address**: see [Private nodes](#private-nodes). The VPC needs a [NAT Gateway](https://docs.vultr.com/how-to-deploy-a-vpc-only-vultr-kubernetes-engine-with-nat-gateway) for the nodes to reach the internet (Vultr's documentation, read 2026-12-26). Without one VKE refuses the node pool: 422 "VPC-only nodepools require a NAT Gateway" (seen on 2026-12-30, VKE v1.36.8 in `ord`). With one the nodes join, seen on 2026-12-31 (VKE v1.36.8 in `ord`). | Replaces nodes (drift) |
 | `poolReusePremiumPercent` | integer, 0 to 100 | How much more than the cheapest plan that fits a node may cost, in percent, if that lets it join an existing node pool. Default: 0. See [below](#specpoolreusepremiumpercent). | Affects new nodes and consolidation; not drift |
 | `kubelet` | object | What the nodes' kubelets reserve. See [below](#speckubelet). | Affects new scheduling decisions only |
 
@@ -126,16 +126,42 @@ spec:
 
 Karpenter then plans each new node with that much to spare, whatever its size, and uses 1-vCPU plans only for pods that ask for up to 200m CPU in all. The cost is up to 250m CPU and 256Mi of every node, also of those that never run `calico-typha`. The room is kept only in Karpenter's plan: once the node is ready, Karpenter goes by what the node reports, and later pods may use it. Changing `kubelet` replaces no existing node by drift.
 
-Both follow from how Karpenter chooses plans. Both were tested with Karpenter's scheduler against the fake Vultr API; neither has been tried on a real cluster (2026-12-30).
+Both follow from how Karpenter chooses plans. Both were tried on 2026-12-31 (VKE v1.36.8 in `ord`). With the room reserved, four pods of 200m CPU got four `vc2-1c-2gb` nodes; two of the nodes then took a `calico-typha` pod, and no pod was evicted and no further node launched in the ten minutes watched. On plans with 2 vCPUs `calico-typha` displaced nothing in the whole run.
 
 ### Private nodes
 
 With `vpcOnly: true` in a network with a NAT Gateway, nodes join, run pods and serve a `LoadBalancer` Service. Seen on 2026-12-31, on VKE v1.36.8 in `ord`:
 
 - The node has no public IPv4 address. VKE lists its private address under both `InternalIP` and `ExternalIP`.
-- **It has a public IPv6 address**, as other nodes do, and reaches the internet by it directly, not through the gateway. An access list that admits only the gateway's address therefore holds for IPv4 only. Pods have IPv4 addresses only, unless they use the host's network.
-- From another node of the cluster, neither the SSH port nor the kubelet's port of a private node answered on that IPv6 address. On an ordinary node the SSH port did. Other ports were not tried.
+- **It has a public IPv6 address**, which comes with the NAT Gateway: the gateway announces a public IPv6 network on the VPC, and each node takes an address from it. The 78 ordinary nodes in the same VPC took one as well, on their VPC interface; the nodes of the day before, in a VPC without a gateway, had none.
+- **Its IPv6 traffic goes out through the gateway, but is not translated.** An outside service sees the node's own IPv6 address, where over IPv4 it sees the gateway's. An access list that admits only the gateway's IPv4 address therefore does not cover a process on the host's network that uses IPv6. An ordinary pod could not reach the internet over IPv6, only over IPv4.
+- Whether a node can be reached from the internet on that address has not been tested. Until it has, do not rely on the VPC alone to keep others out.
+- The IPv6 address that VKE lists as an `ExternalIP` of a private node is not the one the node has.
 - VKE runs `calico-node-private` there instead of `calico-node`, with the same 250m CPU. Karpenter leaves room for it.
+
+Vultr's documentation (read 2026-12-31) describes such nodes as having no public IP and reaching the internet through the gateway. We saw the traffic go that way for both, and the node's own address outside for IPv6. We found no setting for IPv6 on a node pool in Vultr's Go client or Terraform provider (read the same day).
+
+To do without IPv6, turn it off when the node first boots, with `userData`:
+
+```yaml
+apiVersion: karpenter.ksroot.com/v1alpha1
+kind: VultrNodeClass
+metadata:
+  name: private-no-ipv6
+spec:
+  vpcOnly: true
+  userData: |
+    #cloud-config
+    write_files:
+      - path: /etc/sysctl.d/99-no-ipv6.conf
+        content: |
+          net.ipv6.conf.all.disable_ipv6 = 1
+          net.ipv6.conf.default.disable_ipv6 = 1
+    runcmd:
+      - sysctl --system
+```
+
+One node was launched this way on 2026-12-31. It joined, ran VKE's own pods and one more, had no IPv6 address and still reached the internet over IPv4. It ran for a few minutes only. Until the script has run, during the node's first boot, it can have the address like any other. VKE lists an IPv6 address on its Node all the same.
 
 ### Status
 
@@ -187,7 +213,7 @@ spec:
 
 ## NodeOverlay
 
-**Alpha in Karpenter, off by default, and not yet tested on a real cluster** (2026-12-26); the integration suite covers it. Turn it on with the chart value `settings.featureGates.nodeOverlay=true`.
+**Alpha in Karpenter, and off by default.** On 2026-12-31 (VKE v1.36.8 in `ord`) an overlay that halved a plan's price made Karpenter launch that plan, and one that added a resource got a pod that asked for it a node. Turn it on with the chart value `settings.featureGates.nodeOverlay=true`.
 
 A NodeOverlay changes the price Karpenter sees for chosen plans, or adds resources to them. This one stands for a discount of 20% on the `vhp` family:
 
