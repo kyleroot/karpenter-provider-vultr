@@ -373,6 +373,7 @@ func toInstance(pool vultr.NodePool, node vultr.Node, holder Claim) *instance.In
 		NodeClaimUID:  holder.UID,
 		NodePoolName:  holder.NodePool,
 		NodeClassHash: pool.Labels[LabelNodeClassHash],
+		VPCOnly:       pool.VPCOnly,
 		Deleting:      pool.Status == statusDeleting,
 		Altered:       altered(pool),
 	}

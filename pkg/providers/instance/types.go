@@ -64,6 +64,8 @@ type Instance struct {
 	// NodeClassHash is the VultrNodeClass hash recorded when the backing
 	// pool was created, if known.
 	NodeClassHash string
+	// VPCOnly reports that the instance has no public IPv4 address.
+	VPCOnly bool
 	// Deleting reports that the instance is on its way out.
 	Deleting bool
 	// Altered describes how the backing pool no longer has the shape the

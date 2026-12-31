@@ -161,7 +161,7 @@ spec:
       - sysctl --system
 ```
 
-One node was launched this way on 2026-12-31. It joined, ran VKE's own pods and one more, had no IPv6 address and still reached the internet over IPv4. It ran for a few minutes only. Until the script has run, during the node's first boot, it can have the address like any other. VKE lists an IPv6 address on its Node all the same.
+One node was launched this way on 2026-12-31. It joined, ran VKE's own pods and one more, had no IPv6 address and still reached the internet over IPv4. It ran for a few minutes only. The setting covers the loopback interface as well, so a program on the node that needs `::1` would fail; VKE's own pods ran without it. Until the script has run, during the node's first boot, it can have the address like any other. VKE lists an IPv6 address on its Node all the same.
 
 ### Status
 

@@ -187,7 +187,7 @@ func (c *CloudProvider) Get(ctx context.Context, providerID string) (*karpv1.Nod
 	if err != nil {
 		return nil, err
 	}
-	return c.toNodeClaim(inst, c.defaultType(inst.Plan)), nil
+	return c.toNodeClaim(inst, c.defaultType(inst)), nil
 }
 
 func (c *CloudProvider) List(ctx context.Context) ([]*karpv1.NodeClaim, error) {
@@ -197,7 +197,7 @@ func (c *CloudProvider) List(ctx context.Context) ([]*karpv1.NodeClaim, error) {
 	}
 	out := make([]*karpv1.NodeClaim, 0, len(instances))
 	for _, inst := range instances {
-		out = append(out, c.toNodeClaim(inst, c.defaultType(inst.Plan)))
+		out = append(out, c.toNodeClaim(inst, c.defaultType(inst)))
 	}
 	return out, nil
 }
@@ -455,14 +455,18 @@ func findType(types []*cloudprovider.InstanceType, name string) *cloudprovider.I
 	return nil
 }
 
-// defaultType looks a plan up in the catalogue built with default kubelet
-// settings; nil when the catalogue is not loaded or lacks the plan.
-func (c *CloudProvider) defaultType(plan string) *cloudprovider.InstanceType {
+// defaultType looks an instance's plan up in the catalogue built with default
+// kubelet settings; nil when the catalogue is not loaded or lacks the plan.
+func (c *CloudProvider) defaultType(inst *instance.Instance) *cloudprovider.InstanceType {
 	types, err := c.instanceTypes.List(nil)
 	if err != nil {
 		return nil
 	}
-	return findType(types, plan)
+	it := findType(types, inst.Plan)
+	if it != nil && inst.VPCOnly {
+		return privateOnly(it)
+	}
+	return it
 }
 
 // toNodeClaim describes an instance as a NodeClaim. it may be nil when the

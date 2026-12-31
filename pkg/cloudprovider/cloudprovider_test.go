@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -455,6 +456,37 @@ func TestDeleteGetAndList(t *testing.T) {
 	}
 	if err := e.cp.Delete(e.ctx, e.claim("1", "1Gi")); !corecloudprovider.IsNodeClaimNotFoundError(err) {
 		t.Errorf("Delete of a never-launched NodeClaim = %v, want NodeClaimNotFoundError", err)
+	}
+}
+
+// Get and List say of a node what Create said of it, also for a VPC-only pool.
+func TestGetAndListKnowAPrivateNode(t *testing.T) {
+	for _, vpcOnly := range []bool{false, true} {
+		e := newEnv(t.Fatalf, defaultPlans)
+		e.nodeClass.Spec.VPCOnly = &vpcOnly
+		if err := e.kube.Update(e.ctx, e.nodeClass); err != nil {
+			t.Fatal(err)
+		}
+		claim := e.claim("1", "1Gi")
+		created, err := e.cp.Create(e.ctx, claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.record(claim, created)
+		got, err := e.cp.Get(e.ctx, created.Status.ProviderID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, err := e.cp.List(e.ctx)
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("List = %+v, %v", listed, err)
+		}
+		want := strconv.FormatBool(vpcOnly)
+		for from, nodeClaim := range map[string]*karpv1.NodeClaim{"Create": created, "Get": got, "List": listed[0]} {
+			if label := nodeClaim.Labels[v1alpha1.VKEPrivateOnlyLabelKey]; label != want {
+				t.Errorf("vpcOnly %v: %s says private-only is %q, want %q", vpcOnly, from, label, want)
+			}
+		}
 	}
 }
 
