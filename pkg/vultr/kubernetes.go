@@ -32,20 +32,21 @@ type Cluster struct {
 
 // NodePool is a VKE node pool: a group of worker nodes sharing one plan.
 type NodePool struct {
-	ID           string            `json:"id"`
-	DateCreated  string            `json:"date_created"`
-	Label        string            `json:"label"`
-	Plan         string            `json:"plan"`
-	Status       string            `json:"status"`
-	NodeQuantity int               `json:"node_quantity"`
-	MinNodes     int               `json:"min_nodes"`
-	MaxNodes     int               `json:"max_nodes"`
-	AutoScaler   bool              `json:"auto_scaler"`
-	Tag          string            `json:"tag"`
-	VPCOnly      bool              `json:"vpc_only"`
-	Labels       map[string]string `json:"labels"`
-	Taints       []Taint           `json:"taints"`
-	Nodes        []Node            `json:"nodes"`
+	ID           string `json:"id"`
+	DateCreated  string `json:"date_created"`
+	Label        string `json:"label"`
+	Plan         string `json:"plan"`
+	Status       string `json:"status"`
+	NodeQuantity int    `json:"node_quantity"`
+	MinNodes     int    `json:"min_nodes"`
+	MaxNodes     int    `json:"max_nodes"`
+	AutoScaler   bool   `json:"auto_scaler"`
+	Tag          string `json:"tag"`
+	// VPCOnly is in the answer to a list of pools (VKE, seen 2026-12-31).
+	VPCOnly bool              `json:"vpc_only"`
+	Labels  map[string]string `json:"labels"`
+	Taints  []Taint           `json:"taints"`
+	Nodes   []Node            `json:"nodes"`
 }
 
 // Node is a worker in a node pool. Its id is the id of the underlying Vultr

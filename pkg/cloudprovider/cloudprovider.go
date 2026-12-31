@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/awslabs/operatorpkg/status"
@@ -187,7 +188,7 @@ func (c *CloudProvider) Get(ctx context.Context, providerID string) (*karpv1.Nod
 	if err != nil {
 		return nil, err
 	}
-	return c.toNodeClaim(inst, c.defaultType(inst)), nil
+	return c.toNodeClaim(inst, c.defaultType(inst.Plan)), nil
 }
 
 func (c *CloudProvider) List(ctx context.Context) ([]*karpv1.NodeClaim, error) {
@@ -197,7 +198,7 @@ func (c *CloudProvider) List(ctx context.Context) ([]*karpv1.NodeClaim, error) {
 	}
 	out := make([]*karpv1.NodeClaim, 0, len(instances))
 	for _, inst := range instances {
-		out = append(out, c.toNodeClaim(inst, c.defaultType(inst)))
+		out = append(out, c.toNodeClaim(inst, c.defaultType(inst.Plan)))
 	}
 	return out, nil
 }
@@ -455,18 +456,14 @@ func findType(types []*cloudprovider.InstanceType, name string) *cloudprovider.I
 	return nil
 }
 
-// defaultType looks an instance's plan up in the catalogue built with default
-// kubelet settings; nil when the catalogue is not loaded or lacks the plan.
-func (c *CloudProvider) defaultType(inst *instance.Instance) *cloudprovider.InstanceType {
+// defaultType looks a plan up in the catalogue built with default kubelet
+// settings; nil when the catalogue is not loaded or lacks the plan.
+func (c *CloudProvider) defaultType(plan string) *cloudprovider.InstanceType {
 	types, err := c.instanceTypes.List(nil)
 	if err != nil {
 		return nil
 	}
-	it := findType(types, inst.Plan)
-	if it != nil && inst.VPCOnly {
-		return privateOnly(it)
-	}
-	return it
+	return findType(types, plan)
 }
 
 // toNodeClaim describes an instance as a NodeClaim. it may be nil when the
@@ -488,6 +485,9 @@ func (c *CloudProvider) toNodeClaim(inst *instance.Instance, it *cloudprovider.I
 		nodeClaim.Status.Capacity = it.Capacity.DeepCopy()
 		nodeClaim.Status.Allocatable = it.Allocatable().DeepCopy()
 	}
+	// The type may be from the catalogue, or from a NodeClass that has changed
+	// since the launch. The pool says what the node is.
+	labels[v1alpha1.VKEPrivateOnlyLabelKey] = strconv.FormatBool(inst.VPCOnly)
 	if inst.NodePoolName != "" {
 		labels[karpv1.NodePoolLabelKey] = inst.NodePoolName
 	}

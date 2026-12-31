@@ -459,6 +459,38 @@ func TestDeleteGetAndList(t *testing.T) {
 	}
 }
 
+// A NodeClass may change between a launch whose answer was lost and the retry.
+// What is said of the node is what its pool is, not what the NodeClass is now.
+func TestRetrySaysWhetherTheNodeThatExistsIsPrivate(t *testing.T) {
+	for _, launchedPrivate := range []bool{false, true} {
+		e := newEnv(t.Fatalf, defaultPlans)
+		setVPCOnly := func(v bool) {
+			e.nodeClass.Spec.VPCOnly = &v
+			if err := e.kube.Update(e.ctx, e.nodeClass); err != nil {
+				t.Fatal(err)
+			}
+		}
+		setVPCOnly(launchedPrivate)
+		claim := e.claim("1", "1Gi")
+		e.api.FailNext(fake.OpCreateNodePool, fake.After, errors.New("response lost"))
+		if _, err := e.cp.Create(e.ctx, claim); err == nil {
+			t.Fatal("expected the lost response to surface as an error")
+		}
+		setVPCOnly(!launchedPrivate)
+		got, err := e.cp.Create(e.ctx, claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pools := e.api.Pools()
+		if len(pools) != 1 || pools[0].VPCOnly != launchedPrivate {
+			t.Fatalf("pools after the retry: %+v, want the one launched first", pools)
+		}
+		if label, want := got.Labels[v1alpha1.VKEPrivateOnlyLabelKey], strconv.FormatBool(launchedPrivate); label != want {
+			t.Errorf("private-only is %q, want %q", label, want)
+		}
+	}
+}
+
 // Get and List say of a node what Create said of it, also for a VPC-only pool.
 func TestGetAndListKnowAPrivateNode(t *testing.T) {
 	for _, vpcOnly := range []bool{false, true} {
