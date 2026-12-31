@@ -95,7 +95,7 @@ Chart values under `vultr`:
 
 The other values are those of Karpenter's own chart (replicas, resources, log level, feature gates).
 
-`settings.featureGates.nodeOverlay` (default `false`) turns on [NodeOverlays](resources.md#nodeoverlay), an alpha feature of Karpenter, tried on a real cluster on 2026-12-31. `settings.featureGates.nodeRepair` (default `false`) lets Karpenter [replace unhealthy nodes](operations.md#replacing-unhealthy-nodes); it is alpha and untested there too (2026-12-29).
+`settings.featureGates.nodeOverlay` (default `false`) turns on [NodeOverlays](resources.md#nodeoverlay), an alpha feature of Karpenter, tried on a real cluster on 2026-12-31. `settings.featureGates.nodeRepair` (default `false`) lets Karpenter [replace unhealthy nodes](operations.md#replacing-unhealthy-nodes); it is alpha too, and was tried on a real cluster once, on 2026-12-31.
 
 ### Upgrading the chart
 

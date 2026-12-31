@@ -63,7 +63,7 @@ Until it has been tested, the cautious procedure is:
 
 ## Replacing unhealthy nodes
 
-Karpenter can replace a node that stays unhealthy. This is alpha in Karpenter and off by default; the chart value `settings.featureGates.nodeRepair=true` turns it on. **It has not yet been tested on a real cluster** (2026-12-29), only against a fake Vultr API.
+Karpenter can replace a node that stays unhealthy. This is alpha in Karpenter and off by default; the chart value `settings.featureGates.nodeRepair=true` turns it on. On 2026-12-31 (VKE v1.36.8 in `ewr`) it was tried once on a real cluster, on one of two nodes whose instance we halted: 30 minutes after the node became NotReady Karpenter replaced it, and VKE deleted the halted instance at once. The pool grew meanwhile, for the pod that had moved off the node after five minutes.
 
 A node is replaced once its `Ready` condition has been `False` or `Unknown` for 30 minutes, which also covers a node that joined and never became ready. Its pods then get up to 10 minutes to leave, less if the NodePool's `terminationGracePeriod` is shorter. PodDisruptionBudgets and `karpenter.sh/do-not-disrupt` on a pod hold for that time and no longer. These times are not settings.
 
@@ -73,8 +73,26 @@ A node is replaced once its `Ready` condition has been `False` or `Unknown` for 
 
 Two things to know before turning it on:
 
-- VKE left a halted instance alone for the 30 minutes it was watched (once, on 2026-12-30, VKE v1.36.8 in `ord`). Again on 2026-12-31. Whether it replaces such a node later is not known; if it does, both could act on the same node. Nor is it known whether VKE agrees to delete a node in that state; if it refuses, see [Cleaning up by hand](#cleaning-up-by-hand).
+- VKE left a halted instance alone for the 30 minutes it was watched (on 2026-12-30 and twice on 2026-12-31, VKE v1.36.8). Whether it replaces such a node later is not known; if it does, both could act on the same node. If VKE ever refuses to delete a node in that state, see [Cleaning up by hand](#cleaning-up-by-hand).
 - Do not let Vultr's [cluster-autoheal](https://github.com/vultr/cluster-autoheal) act on Karpenter's nodes at the same time. By default it also acts after 30 minutes (its README, read 2026-12-29).
+
+## Nodes that join late
+
+Most nodes register two and a half to four minutes after Karpenter asked for them. On 2026-12-30 and 2026-12-31 (VKE v1.36.8 in `ord` and `ewr`) a few took between 4 and 13 minutes. Karpenter waits 15 minutes, so none was given up for that.
+
+We could read the records of one such node, which registered after 328 seconds. Ubuntu's daily package upgrade (`apt-daily-upgrade`) had started by itself, 41 seconds after the start of the boot, and held the package lock for two minutes. VKE's set-up of the node installs a package, could not get the lock, and began again from the start, twice. A node on which we started an upgrade on purpose registered after 305 seconds, against about 180 for three others launched around the same time. The timer runs at a random moment, which fits that only some nodes are late. That the slower nodes of the days before had the same cause is likely, but was not seen.
+
+To rule it out, stop the timers before they start, with the VultrNodeClass's `userData`:
+
+```yaml
+spec:
+  userData: |
+    #cloud-config
+    bootcmd:
+      - systemctl mask --now apt-daily.timer apt-daily-upgrade.timer
+```
+
+One node was launched with it (2026-12-31): it registered after 181 seconds, and no upgrade ran. **The node then never installs security updates by itself.** That suits nodes that are replaced regularly, for example with `expireAfter`, but a new node has only the updates of VKE's image. The provider does not do this by default.
 
 ## Load balancers
 
@@ -116,7 +134,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 | Pods stay pending, and the NodePool has an `OnDemandNotAllowed` warning | The NodePool accepts only spot or reserved capacity, which Vultr does not have. See [Resources](resources.md#nodepool). |
 | VultrNodeClass is not Ready, reason `ClusterUnreachable` | The API key is wrong, the cluster id is wrong, or the key's access control list does not include the address Karpenter calls from. |
 | VultrNodeClass is not Ready, reason `InvalidSpec` | The message names the field. |
-| A NodeClaim exists but no node joins | Normal for the first minutes. Past ten or so, look at the pool, its nodes and the instance in the Vultr console. Karpenter gives up on a node that has not registered after 15 minutes and tries again. On VKE v1.36.8 in `ord` most nodes registered within three minutes, but on 2026-12-30 and 2026-12-31 a few took between 4 and 13 minutes, with nothing wrong that we could see ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/86)). |
+| A NodeClaim exists but no node joins | Normal for the first minutes. Past ten or so, look at the pool, its nodes and the instance in the Vultr console. Karpenter gives up on a node that has not registered after 15 minutes and tries again. Most nodes register within about three minutes, but a few took between 4 and 13: see [Nodes that join late](#nodes-that-join-late). |
 | NodeClaims fail with "insufficient capacity" | Vultr refused the plan, or accepted the request and no working node came. The plan may be out of stock in the region. Karpenter avoids it for 3 minutes after a refusal and for 10 (an hour if it keeps happening) after a node that did not come, and tries the next cheapest that the NodePool allows. That a plan runs out while a node pool grows has not been seen on VKE; this is tested against a simulated API only. |
 | Pods stay pending, and the NodePool has a `NoPlanAvailable` warning | None of the plans it allows can be launched now. The message names them, what Vultr did, and when Karpenter tries again, which it does by itself. Allowing more instance types in the NodePool's requirements gives it more to choose from. The warning is not taken back, and is renewed at most every ten minutes: go by the times in it, and by the events of the NodeClaims for newer ones. |
 | A pod stays pending though Karpenter launched a node for it | Karpenter's estimate of the node's allocatable resources is too high. Compare `kubectl describe node` with the NodeClass's `kubelet` values, and please open an issue with the plan name. |
@@ -134,14 +152,14 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 
 ## Known limits
 
-- Tested on real clusters on four days (VKE v1.36, 2026-11-30, 2026-12-22, 2026-12-30 and 2026-12-31), the last two with the Helm chart and shared node pools. Each scenario of the live suite has passed, but not yet all of them in one run: 21 of 22 did, twice, on 2026-12-31.
+- Tested on real clusters on four days (VKE v1.36, 2026-11-30, 2026-12-22, 2026-12-30 and 2026-12-31), the last two with the Helm chart and shared node pools. Each scenario of the live suite has passed, but not yet all of them in one run: on 2026-12-31, 21 of 22 did, twice, and then 20.
 - Nodes with `vpcOnly: true` have a public IPv6 address and use it for outgoing connections, past any access list that admits only the NAT Gateway's IPv4 address. In a test on 2026-12-31 only ping reached such a node from another Vultr site; from outside Vultr's network that is not yet tested. See [Private nodes](resources.md#private-nodes).
 - The provider does not notice if somebody changes the tag, labels or taints of one of its pools by hand.
 - A node pool whose instance never starts cannot be removed by Karpenter or through the API; Karpenter can only report it ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)).
 - No release: only test images of `main`, and the chart in the repository.
 - One region per cluster, no zones, on-demand only, x86 only.
-- [Replacing unhealthy nodes](#replacing-unhealthy-nodes) is off by default and not yet tested on a real cluster. There is no in-place reboot.
-- GPU plans are off by default and not yet tested on VKE. See [Resources](resources.md#gpu-plans).
+- [Replacing unhealthy nodes](#replacing-unhealthy-nodes) is off by default, and was tried on a real cluster once (2026-12-31). There is no in-place reboot.
+- GPU plans are off by default. The one GPU node tried (2026-12-31) did not join in the 15 minutes Karpenter allows. See [Resources](resources.md#gpu-plans).
 - The kubelet cannot be configured; `spec.kubelet` only informs Karpenter's estimates.
 - The largest number of node pools a VKE cluster accepts is not known. Sixty were accepted in testing. Nor is the largest number of nodes in a pool; if VKE refuses to grow one, the provider tries to create another, which does not work at present (see above).
 - Unless an access policy limits its user, the Vultr API key is account-wide: anyone who can read the Secret can act on the whole account. The controller has not yet been tested with a limited key ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/53)).

@@ -236,8 +236,18 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
     - **`calico-typha`:** both remedies worked ([#83](https://github.com/kyleroot/karpenter-provider-vultr/issues/83)).
     - **A destroyed instance** was replaced by VKE within about a minute, and the replacement was put to use for the pod that had lost its node. New nodes of that pool registered about two minutes later than those of an untouched pool. A **halted instance** was left alone for 30 minutes, and its node was Ready again once it was started.
     - **Teardown** left nothing of the run. `terraform destroy` could not remove the NAT Gateway while VKE's instances were still going, and `down.sh` removed it afterwards. The run cost $3.49.
-13. **Finish the live suite, first alpha release (v0.1.0).** What it needs is in [Release stages](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/releases.md).
-14. **Beta.** Its criteria are on the same page.
+13. **Third run of the live suite (2026-12-31, the second that day)** on VKE v1.36.8 in `ewr`, with the image of commit `ea50155`, one replica and private nodes as before. Results:
+    - **Suite:** 20 of 22 scenarios passed, in 46 minutes. `consolidation-replace-node` and `scheduling-taints-tolerations` failed together: a node of the first that held only VKE's `calico-typha` was replaced by a cheaper node, which Karpenter made in the NodePool of the second. That is how consolidation works, across NodePools. The scenarios now leave out plans with 1 vCPU, so that none is cheaper than the plan they run on.
+    - **Late nodes** ([#86](https://github.com/kyleroot/karpenter-provider-vultr/issues/86)) explained, for one node by its own records: Ubuntu's daily package upgrade started during VKE's set-up and held the package lock, and the set-up began again until it got it. Starting an upgrade on purpose had the same effect. See [Nodes that join late](operations.md#nodes-that-join-late).
+    - **GPU** ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)): VKE took the plan `vcg-a16-6c-60g-16vram` for a node pool and installed NVIDIA's operator, but the node did not register within the 15 minutes Karpenter gives it.
+    - **Node repair** ([#47](https://github.com/kyleroot/karpenter-provider-vultr/issues/47)) works: a node whose instance was halted was replaced after 30 minutes, once, and VKE deleted the halted instance.
+    - **Prometheus** ([#35](https://github.com/kyleroot/karpenter-provider-vultr/issues/35)) collects the metrics through the ServiceMonitor and through the plain scrape job.
+    - **Private nodes without IPv6:** the `userData` in [Private nodes](resources.md#private-nodes) works on a new node and after a restart.
+    - **A node with 16 GB** (`vc2-6c-16gb`): CPU as estimated, memory 2.7% above the estimate.
+    - **Requests:** 684 in the suite, none refused, retried or rate-limited.
+    - **Teardown** left nothing of the run. The run cost $2.26.
+14. **Finish the live suite, first alpha release (v0.1.0).** What it needs is in [Release stages](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/releases.md).
+15. **Beta.** Its criteria are on the same page.
 
 The spike cost about $1.50. Open work is tracked in the repository's GitHub issues.
 

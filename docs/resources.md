@@ -161,7 +161,7 @@ spec:
       - networkctl reload
 ```
 
-**Not yet tested as `userData` on a new node.** On 2026-12-31 (VKE v1.36.8 in `ord`) the same file was written on one private node that was already running, and `networkctl reload` was run. The node lost its public IPv6 address and still reached the internet over IPv4. After a restart it had no such address either, and was Ready again; two of VKE's pods, `calico-node-private` and `konnectivity-agent`, were still starting when we last looked, half a minute after the restart. `enp1s0` was the name of the network interface on that node; the name of the directory depends on it. Until the script has run, during a new node's first boot, the node can have the address like any other. Check a new node with `ip -6 addr show scope global`: it should print nothing. VKE lists an IPv6 address on its Node all the same.
+On 2026-12-31 (VKE v1.36.8 in `ewr`) Karpenter launched one node with it. The node became Ready, and had no public IPv6 address when we looked, three minutes after it started. After a restart it had none either, was Ready again, and VKE's pods on it were running. `enp1s0` was the name of the network interface on that node; the name of the directory depends on it. Until the script has run, during a new node's first boot, the node can have the address like any other. Check a new node with `ip -6 addr show scope global`: it should print nothing. VKE lists an IPv6 address on its Node all the same.
 
 An earlier version of this page set `net.ipv6.conf.all.disable_ipv6` through `/etc/sysctl.d` instead. **That does not last:** a node launched with it had no IPv6 address at first, but had a public one again after a restart (2026-12-31). Changing `userData` replaces the nodes of the NodeClass by drift.
 
@@ -273,7 +273,7 @@ Prices are Vultr's published hourly prices, including per-region prices where a 
 
 ### GPU plans
 
-**Not yet tested on VKE** (2026-12-25): that VKE accepts these plans, that a node offers `nvidia.com/gpu` without anything being installed, and what VKE's own GPU label says there.
+**Not yet seen to work** (2026-12-31). Tried once, with `vcg-a16-6c-60g-16vram` on VKE v1.36.8 in `ewr`: VKE accepted the plan, started the instance within a minute, and installed NVIDIA's GPU operator in the cluster by itself. But the node had not joined after 15 minutes, when Karpenter gives a node up and deletes it. Whether it joins later is not known, nor whether it then offers `nvidia.com/gpu`, nor what VKE's own GPU label says there. Karpenter 1.16 has no setting for the 15 minutes.
 
 GPU plans are in two families: `vcg` (L40S) and `vdm` (the others, such as A16 and A40). Neither is offered unless you add it to `allowedPlanTypes`, for example `vc2,vhf,vhp,voc,vcg,vdm`.
 

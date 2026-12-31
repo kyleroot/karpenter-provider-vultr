@@ -4,7 +4,7 @@ These run against a real VKE cluster with the chart installed in it. They check 
 
 **They spend money**, a dollar or two for the full suite, on whichever Vultr account the API key belongs to.
 
-**Status: the whole suite last ran on 2026-12-31**, twice (VKE v1.36.8 in `ord`, Karpenter 1.16, the chart installed by `up.sh`), in 39 and 51 minutes. Twenty-one of 22 scenarios passed each time: the first time all but `scheduling-vpc-only`, for a fault in the provider that is fixed since, and the second time, with the fix, all but `drift-pool-altered`, whose node took 13 minutes to join. A run in which all of them pass is still wanted. Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
+**Status: the whole suite last ran on 2026-12-31**, three times (VKE v1.36.8, Karpenter 1.16, the chart installed by `up.sh`). In `ord` 21 of 22 scenarios passed twice: the first time all but `scheduling-vpc-only`, for a fault in the provider that is fixed since, and the second time all but `drift-pool-altered`, whose node took 13 minutes to join. In `ewr` 20 of 22 passed: `consolidation-replace-node` and `scheduling-taints-tolerations` got in each other's way, and have been changed since. A run in which all of them pass is still wanted. Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
 
 **[The live test plan](PLAN.md)** lists everything to be checked on a real cluster: these scenarios with their last results, the observations made by hand, and the order of a run.
 
