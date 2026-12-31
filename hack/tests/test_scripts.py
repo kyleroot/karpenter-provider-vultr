@@ -1809,6 +1809,13 @@ class PublishChart(unittest.TestCase):
 class Scenarios(unittest.TestCase):
     """What the scenarios in test/e2e have to have in common."""
 
+    def test_only_the_nodepool_for_vke_pods_has_a_weight(self):
+        # Its weight is what puts it before every scenario's NodePool.
+        weighted = [str(f.relative_to(HACK.parent / "test/e2e")) for f in (HACK.parent / "test/e2e").glob("*/nodepool*.yaml")
+                    if re.search(r"^  weight:", f.read_text(), re.M)]
+        self.assertEqual(weighted, ["common/nodepool.yaml"])
+        self.assertIn("kubectl apply -f test/e2e/common/nodepool.yaml", (HACK.parent / "Makefile").read_text())
+
     def test_no_nodepool_takes_a_plan_with_one_cpu(self):
         # Or a node of one test is replaced by a cheaper one in another's.
         files = sorted((HACK.parent / "test/e2e").glob("*/nodepool*.yaml"))

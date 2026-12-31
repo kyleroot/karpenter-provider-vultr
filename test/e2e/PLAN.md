@@ -78,7 +78,7 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 |---|---|---|---|
 | S01 | `baseline-scale-up-down` | passed (2026-12-31) | Three times that day: alone as the smoke test (245 s), and in both suites. |
 | S02 | `scheduling-node-selector` | passed (2026-12-31) | |
-| S03 | `scheduling-taints-tolerations` | not passed (2026-12-31) | Passed in both suites in `ord`. In `ewr` a second node appeared in its NodePool: Karpenter was replacing a node of S09 that held only a `calico-typha` pod, and the cheapest plan for that was in this NodePool. Changed since, not yet run again (O10). |
+| S03 | `scheduling-taints-tolerations` | not passed (2026-12-31) | Passed in both suites in `ord`. In `ewr` a second node appeared in its NodePool: Karpenter was replacing a node of S09 that held only a `calico-typha` pod, and of the NodePools that fitted, this one came first. Such pods have a NodePool of their own since (`common/nodepool.yaml`), not yet run again (O10). |
 | S04 | `scheduling-instance-size` | passed (2026-12-31) | |
 | S05 | `scheduling-ephemeral-storage` | passed (2026-12-31) | |
 | S06 | `scheduling-capacity-type-warning` | passed (2026-12-31) | |
@@ -102,7 +102,7 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S24 | `overlay-price` | passed (2026-12-31) | **Not part of `make e2e`**, as is S25: only `hack/e2e/overlay.sh` runs them, see O29. |
 | S25 | `overlay-resource` | passed (2026-12-31) | |
 
-One clean run of S01 to S22 on one commit is still wanted (21 of 22 passed, twice, on 2026-12-31) before the first alpha release, and three before beta: see [Release stages](../../policies/releases.md).
+One clean run of S01 to S22 on one commit is still wanted (on 2026-12-31, 21 of 22 passed, twice, and then 20) before the first alpha release, and three before beta: see [Release stages](../../policies/releases.md).
 
 ## Observations
 
@@ -232,7 +232,7 @@ The arithmetic is in each section. Prices are those of `GET /v2/plans` on 2026-1
 - **Plan:** `vcg-a16-6c-60g-16vram`, one NVIDIA A16 GPU, $0.471 an hour: the cheapest GPU plan. On 2026-12-25 it was in stock in nine regions, `ewr` among them; a few minutes earlier `ewr` had none. No L40S, A100, H100, B200 or AMD plan was in stock in any region. If it is gone when the run comes, `hack/e2e/survey.py --plans vcg-a16-6c-60g-16vram --regions` says where it is, and the choice is to skip A or to make the whole cluster there (`E2E_REGION`). A second cluster only for A would add about 25 minutes and $0.05.
 - **Cost:** 1 × $0.471 + about $0.04 for the ordinary and the system node + $0.03 for the gateway = $0.54. A day: 24 × ($0.471 + $0.03) = $12.
 - **Tried on 2026-12-31** in `ewr`: VKE accepts the plan, but the node did not register in 15 minutes (O15). Karpenter 1.16 has no setting for that time. **Before trying again**, make a node pool of this plan directly through the Vultr API, without Karpenter's label, and see whether its node joins and when. That is one more hour of the plan.
-- **Not known:** how long the node takes to join, and whether `nvidia.com/gpu` appears by itself. VKE's changelog says of v1.28.9 (2024-05-14) that it uses the "GPU Operator for Nvidia package management", but not whether the user installs it. S23 waits ten minutes and prints what it finds. If the resource does not appear, S23 fails there, removes the node, and the answer is recorded; trying again with NVIDIA's operator installed is a second launch.
+- **Not known:** how long the node takes to join, and whether `nvidia.com/gpu` appears by itself. VKE's changelog says of v1.28.9 (2024-05-14) that it uses the "GPU Operator for Nvidia package management", but not whether the user installs it; on 2026-12-31 VKE installed it by itself (O15). S23 waits ten minutes and prints what it finds. If the resource does not appear, S23 fails there, removes the node, and the answer is recorded; trying again with NVIDIA's operator installed is a second launch.
 - **Not covered:** more than one GPU, other models, AMD, sharing a GPU, and a cluster upgrade with GPU nodes. Selecting a node by plan or family is covered offline.
 
 ### B: one plan of each family and size
