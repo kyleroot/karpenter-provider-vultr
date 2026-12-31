@@ -8,7 +8,7 @@ weight: 2
 **There is no release yet.** What there is:
 
 - **Container images** at `ghcr.io/kyleroot/karpenter-provider-vultr`, for `linux/amd64` only, which anyone can pull without signing in (checked on 2026-12-27). One is built from each push to `main` and tagged `sha-` and the first seven characters of its last commit. They are for testing, and are published without waiting for the commit's checks. There is no version tag and no `latest`.
-- **The Helm chart**, in this repository only. From the first release on it is also published to GitHub's container registry, at `oci://ghcr.io/kyleroot/charts/karpenter-provider-vultr` (set up on 2026-12-31, not yet used). It has been installed on two real clusters, on 2026-12-30 and 2026-12-31 (VKE v1.36.8, `ord`), with one replica, and ran the live suite there. Two replicas have not yet been tested on VKE.
+- **The Helm chart**, in this repository only. From the first release on it is also published to GitHub's container registry, at `oci://ghcr.io/kyleroot/charts/karpenter-provider-vultr` (set up on 2026-12-31, not yet used). It has been installed on three real clusters, on 2026-12-30 and 2026-12-31 (VKE v1.36.8, twice in `ord` and once in `ewr`), with one replica, and ran the live suite there. Two replicas have not yet been tested on VKE.
 
 Expect these steps to change.
 

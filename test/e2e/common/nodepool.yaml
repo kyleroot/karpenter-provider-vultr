@@ -1,8 +1,9 @@
 # Takes the nodes that no scenario asked for. VKE's own calico-typha pods
 # tolerate every taint and select no NodePool, so without this one Karpenter
 # makes nodes for them in whichever scenario's NodePool comes first. The
-# highest weight there is puts this one first. No scenario's pod can come
-# here, because each selects its own NodePool.
+# highest weight there is puts this one first. The pods of the scenarios it
+# runs beside cannot come here, because each selects its own NodePool.
+# hack/e2e/suite.sh applies it for the suite and removes it afterwards.
 # See "Writing a test" in test/e2e/README.md.
 apiVersion: karpenter.sh/v1
 kind: NodePool

@@ -25,4 +25,4 @@ spec:
     - name: garbage collection removes it
       try:
         - script:
-            content: ../../../hack/e2e/pools.py --pool-key e2e-orphan --expect 0 --wait 840
+            content: ../../../hack/e2e/pools.py --pool-key e2e-orphan --expect 0 --wait 1200

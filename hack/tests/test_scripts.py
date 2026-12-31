@@ -640,7 +640,7 @@ exit 0
         self.addCleanup(shutil.rmtree, self.dir)
         self.state = self.dir / "state"
         self.state.mkdir()
-        for name in ("up.sh", "down.sh", "gpu.sh", "overlay.sh", "survey.sh"):
+        for name in ("up.sh", "down.sh", "gpu.sh", "overlay.sh", "survey.sh", "suite.sh"):
             self.write(f"hack/e2e/{name}", (HACK / "e2e" / name).read_text())
         self.write("bin/terraform", "#!/usr/bin/env bash\n" + self.TERRAFORM)
         self.write("bin/kubectl", "#!/usr/bin/env bash\n" + self.KUBECTL)
@@ -651,6 +651,7 @@ exit 0
         self.write("hack/e2e/pools.py", '#!/usr/bin/env bash\necho "pools $*" >>"$CALLS"\necho "POOLS $VKE_CLUSTER_ID"\nexit "${POOLS_STATUS:-0}"\n')
         self.write("hack/e2e/survey.py", '#!/usr/bin/env bash\necho "survey $*" >>"$CALLS"\necho "$SURVEY_OUT"\nexit "${SURVEY_STATUS:-0}"\n')
         self.write("bin/make", '#!/usr/bin/env bash\necho "make $*" >>"$CALLS"\nexit "${MAKE_STATUS:-0}"\n')
+        self.write("bin/chainsaw", '#!/usr/bin/env bash\necho "chainsaw $*" >>"$CALLS"\nexit "${CHAINSAW_STATUS:-0}"\n')
         self.write("hack/cleanup-account.py", '#!/usr/bin/env bash\necho "cleanup $*" >>"$CALLS"\necho "WHAT IS LEFT"\nexit "${CLEANUP_STATUS:-1}"\n')
 
     def write(self, path, text):
@@ -668,6 +669,38 @@ exit 0
                                   "HELM": f"{self.dir}/bin/helm", "VULTR_API_KEY": "fake", "HANG": "nothing",
                                   "E2E_STATE_DIR": str(self.state), "E2E_LABEL": "karpenter-test-x", **env})
         return done.returncode, done.stdout, calls.read_text()
+
+    def suite(self, **env):
+        return self.run_script("suite.sh", **{"CHAINSAW": "chainsaw --some-flag", "VKE_CLUSTER_ID": "c-1", **env})
+
+    def test_the_suite_has_a_nodepool_for_vke_pods_only_while_it_runs(self):
+        for result in ("0", "3"):
+            status, _, calls = self.suite(CHAINSAW_STATUS=result)
+            self.assertEqual(status, int(result))
+            apply, run, delete, wait = calls.splitlines()
+            self.assertEqual(apply, "kubectl apply -f test/e2e/common/nodepool.yaml")
+            self.assertEqual(run, "chainsaw --some-flag test test/e2e --config .chainsaw.yaml --selector all=true")
+            self.assertTrue(delete.startswith("kubectl delete nodepools.karpenter.sh e2e-vke-pods "))
+            self.assertTrue(wait.startswith("pools --nodepool e2e-vke-pods --expect 0 "))
+
+    def test_the_suite_fails_when_a_node_for_vke_pods_stays(self):
+        status, text, _ = self.suite(POOLS_STATUS="1")
+        self.assertEqual(status, 1)
+        self.assertIn("hack/e2e/down.sh", text)
+        self.assertEqual(self.suite(POOLS_STATUS="1", CHAINSAW_STATUS="3")[0], 3)
+
+    def test_gpu_and_overlay_scenarios_run_without_that_nodepool(self):
+        for selector in ("gpu=true", "overlay=true"):
+            status, _, calls = self.suite(E2E_SELECTOR=selector, CHAINSAW_STATUS="3")
+            self.assertEqual(status, 3)
+            self.assertEqual(calls, f"chainsaw --some-flag test test/e2e --config .chainsaw.yaml --selector {selector}\n")
+
+    def test_the_suite_needs_its_settings(self):
+        for name in ("VULTR_API_KEY", "VKE_CLUSTER_ID", "CHAINSAW"):
+            status, text, calls = self.suite(**{name: ""})
+            self.assertNotEqual(status, 0)
+            self.assertIn(name, text)
+            self.assertEqual(calls, "")
 
     def cluster_exists(self):
         (self.state / "terraform.tfstate").write_text("{}")
@@ -1814,7 +1847,16 @@ class Scenarios(unittest.TestCase):
         weighted = [str(f.relative_to(HACK.parent / "test/e2e")) for f in (HACK.parent / "test/e2e").glob("*/nodepool*.yaml")
                     if re.search(r"^  weight:", f.read_text(), re.M)]
         self.assertEqual(weighted, ["common/nodepool.yaml"])
-        self.assertIn("kubectl apply -f test/e2e/common/nodepool.yaml", (HACK.parent / "Makefile").read_text())
+
+    def test_no_pod_of_the_suite_can_use_the_nodepool_for_vke_pods(self):
+        for file in sorted((HACK.parent / "test/e2e").glob("*/*.yaml")):
+            # suite.sh runs the GPU scenario without that NodePool.
+            if file.name.startswith("assert-") or file.parent.name == "gpu-scale-up-down":
+                continue
+            for doc in re.split(r"^---$", file.read_text(), flags=re.M):
+                if re.search(r"^kind: (Deployment|StatefulSet|DaemonSet|Job|Pod)$", doc, re.M):
+                    with self.subTest(file=str(file)):
+                        self.assertRegex(doc, r"nodeSelector:\n(?: +\S.*\n)*? +karpenter\.sh/nodepool: e2e-(?!vke-pods)")
 
     def test_no_nodepool_takes_a_plan_with_one_cpu(self):
         # Or a node of one test is replaced by a cheaper one in another's.

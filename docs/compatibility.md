@@ -29,7 +29,7 @@ The live tests of 2026-12-30 and 2026-12-31 (v1.36.8) ran with Karpenter 1.16; t
 
 - Any VKE region. The provider reads the region from the cluster.
 - Plan families `vc2`, `vhf`, `vhp` and `voc` by default.
-- Values measured on VKE, such as the kubelet's reservations, were taken on v1.36 in `ewr` with 2 GB and 4 GB plans, and held in `ord` on 2026-12-30 and 2026-12-31 with 2 GB and 8 GB plans. Other versions and sizes may differ; see [Resources](resources.md#speckubelet).
+- Values measured on VKE, such as the kubelet's reservations, were taken on v1.36 in `ewr` with 2 GB and 4 GB plans, and held in `ord` on 2026-12-30 and 2026-12-31 with 2 GB and 8 GB plans. On a 16 GB plan in `ewr` on 2026-12-31 the CPU was as estimated, and the memory 2.7% more. Other versions and sizes may differ; see [Resources](resources.md#speckubelet).
 
 ## API stability
 

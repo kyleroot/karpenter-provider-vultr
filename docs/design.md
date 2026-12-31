@@ -141,7 +141,7 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
 ### Instance catalogue
 
 - Source: `GET /v2/plans` plus `GET /v2/regions/{id}/availability`, refreshed hourly and every 5 minutes respectively, serving the last good copy on failure.
-- Filter: at least 1 vCPU and 2 GB, on-demand deployable, available in the cluster's region, type in the allowlist (default `vc2`, `vhf`, `vhp`, `voc`; GPU `vcg` and `vdm` opt-in: on 2026-12-31 VKE v1.36.8 in `ewr` accepted a `vcg` plan, but its node did not register within 15 minutes, and `vdm` is not yet tested; `vx1` boots from block storage and is not offered).
+- Filter: at least 1 vCPU and 2 GB, on-demand deployable, available in the cluster's region, type in the allowlist (default `vc2`, `vhf`, `vhp`, `voc`; GPU `vcg` and `vdm` opt-in: on 2026-12-31 VKE v1.36.8 in `ewr` accepted a `vdm` plan (`vcg-a16-6c-60g-16vram`), but its node did not register within 15 minutes, and `vcg` is not yet tested; `vx1` boots from block storage and is not offered).
 - Price: the region's `location_cost` hourly rate if present, else `hourly_cost`.
 - Capacity: plan vCPU, RAM less 5% VM overhead, 97% of the plan's disk, 110 pods. Reserved: 200m CPU and 200Mi memory on every plan, as VKE's kubelet is configured (measured on v1.36; estimates held on 2026-12-30 on a plan of 8 GB; on 2026-12-31 a plan of 16 GB had the CPU estimated and 2.7% more memory; larger ones not yet measured).
 - Every offering is `on-demand`.
