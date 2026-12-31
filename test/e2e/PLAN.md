@@ -41,7 +41,7 @@ The chart comes first, because everything else can go on without it. What can da
 | 8 | Stop the recorder, save the controller's log once more, then `hack/e2e/down.sh`, then step 3 of the list above again | T01 to T03, T05, O32 | Always, and also after a failure |
 | 9 | Write the results into this file, the README's status line and the design notes | | |
 
-If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 to O36 are not part of a run unless [it says so](#the-next-run); most have [a run of their own](#further-runs).
+If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O27 to O29, O33 to O36 and O39 are not part of a run unless [it says so](#the-next-run); most have [a run of their own](#further-runs).
 
 **How long:** about an hour to an hour and a half for step 4, half an hour for step 6, an hour for step 7, and half an hour for steps 1, 3 and 8 together. On 2026-12-30 step 1 took about 8 minutes, step 3 five, step 4 one hour and step 8 one, and the whole run, with two reruns and the checks by hand, under three hours. It cost $1.68. Reruns of a scenario run alone: beside other checks, their nodes and VKE's own pods get in each other's way.
 
@@ -69,7 +69,7 @@ Proposed on 2026-12-31, and not yet agreed to. On v1.36 in `ord` as on 2026-12-3
 
 If the cluster cannot be deleted for a day and holds ten nodes: 24 × ($0.027 + $0.03 + 10 × $0.027) = $7.85.
 
-Not in it, each for a run of its own: the GPU node (A), the other Kubernetes versions and the upgrades (C and E), the survey (B), the limits (D), O33 to O36 and O39.
+Not in it, each for a run of its own: the GPU node (A), the other Kubernetes versions and the upgrades (C and E), the survey (B), the limits (D), O33 to O36, and O39, for which `up.sh` first needs a setting for two replicas.
 
 ### Without the chart
 
