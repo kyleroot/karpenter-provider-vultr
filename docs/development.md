@@ -17,6 +17,7 @@ Requires Go 1.26.12 or later. Go downloads the right toolchain on first build. T
 | `make fuzz` | Fuzzes all input parsers (`FUZZTIME ?= 10s` per target) |
 | `make chart-lint` | Lints and renders the Helm chart, and checks its feature gates, image tag and notices |
 | `make chart-test` | Installs the Helm chart on a throwaway local cluster and checks that the controller runs; see [The chart on a local cluster](#the-chart-on-a-local-cluster). Needs Docker, `kubectl` and OpenSSL, and `make chart-test-images` first. |
+| `make chart-publish TAG=v1.2.3` | Pushes the Helm chart to GitHub's container registry, if that is the chart's version. The `image` workflow does this for a version tag; see [Making a release](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/releases.md#making-a-release) |
 | `make alerts-check` | Checks the example alert rules in [Monitoring](monitoring.md#example-alerts) with `promtool`, and tests when each one fires. Needs Python 3. |
 | `make e2e-lint` | Checks the live test scenario files, without a cluster |
 | `make docs`, `make docs-serve` | Builds or previews this documentation site with [Hugo](https://gohugo.io). The layout and stylesheet are in `website/`. |
@@ -46,7 +47,7 @@ No test below the last row needs a Vultr account or costs anything.
 
 Every push and pull request runs, side by side: formatting and the build; `make verify`; `make alerts-check`; `make e2e-lint`; `make test` against each Kubernetes minor version VKE offers; `make fuzz`; an image build; and `make chart-test`. A separate workflow runs `make vuln` on every change and once a day. [Dependabot](https://docs.github.com/en/code-security/dependabot) proposes updates to Go modules, GitHub Actions and the image base each week; it leaves the Kubernetes libraries on the minor version Karpenter core builds against. The live suite runs only when started by hand, since it spends money.
 
-The `image` workflow publishes the controller image to GitHub's container registry for every push to `main`, tagged `sha-` and the first seven characters of the commit, and for version tags. The `sha-` images are for testing: they are published without waiting for the checks above, and anyone can pull them. A pull request publishes nothing.
+The `image` workflow publishes the controller image to GitHub's container registry for every push to `main`, tagged `sha-` and the first seven characters of the commit, and for version tags, with which it publishes the Helm chart too. The `sha-` images are for testing: they are published without waiting for the checks above, and anyone can pull them. A pull request publishes nothing.
 
 The `review` workflow has a language model (Gemini Helium) read each pull request when it is opened, and post its findings as a comment. It is advice for the author and the maintainer, and approves nothing. It is skipped for a pull request from a fork, which cannot be given the key.
 

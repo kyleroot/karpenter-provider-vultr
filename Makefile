@@ -11,7 +11,7 @@ PROMTOOL := go run github.com/prometheus/prometheus/cmd/promtool@v0.317.0
 # Which live tests to run: all=true, smoke=true, or category=<name>.
 E2E_SELECTOR := all=true
 
-.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-notices chart-lint chart-test-images fake-vultr-image chart-test docs docs-serve docs-check docs-check-links alerts-check e2e e2e-lint
+.PHONY: all generate build test test-unit test-scripts fuzz vet vuln verify chart-crds chart-notices chart-lint chart-publish chart-test-images fake-vultr-image chart-test docs docs-serve docs-check docs-check-links alerts-check e2e e2e-lint
 
 all: generate build test
 
@@ -63,6 +63,9 @@ chart-lint: ## Lint the Helm chart, render it, and check its feature gates, imag
 	HELM="$(HELM)" test/chart/feature-gates.sh
 	HELM="$(HELM)" test/chart/image-tag.sh
 	HELM="$(HELM)" test/chart/notices.sh
+
+chart-publish: ## Package the Helm chart and push it to GHCR, for the git tag in TAG (the image workflow does this)
+	HELM="$(HELM)" hack/publish-chart.sh publish "$(TAG)"
 
 chart-test-images: ## Build the images chart-test installs: the controller, and a fake Vultr API
 	docker build -t karpenter-provider-vultr:ci .

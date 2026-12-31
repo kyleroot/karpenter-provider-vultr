@@ -1,6 +1,7 @@
 name: image
 
 # Builds the controller image and pushes it to GitHub's container registry.
+# For a version tag it then publishes the Helm chart there too.
 # Runs for every push to main, so that a live run finds an image of the commit
 # it tests; for version tags; and by hand, for a commit that is not on main.
 # It does not wait for CI: an image tagged only "sha-..." is for testing, and
@@ -34,6 +35,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Before anything is published: the chart asks for the image tagged with
+      # its own version, so a tag that is another version helps nobody.
+      - if: github.ref_type == 'tag'
+        run: hack/publish-chart.sh check "$GITHUB_REF_NAME"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -65,3 +70,24 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  chart:
+    # After the image, so that a published chart never lacks its image.
+    needs: push
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go
+        with:
+          cache-name: chart
+      # Helm uses Docker's login when it has none of its own.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # A container registry takes lower case only; an account name can have more.
+      - run: CHART_REGISTRY="oci://ghcr.io/${OWNER,,}/charts" make chart-publish TAG="$GITHUB_REF_NAME"
+        env:
+          OWNER: ${{ github.repository_owner }}
