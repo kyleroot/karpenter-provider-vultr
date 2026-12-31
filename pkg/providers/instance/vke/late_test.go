@@ -27,6 +27,7 @@ import (
 
 	"pgregory.net/rapid"
 
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
@@ -124,7 +125,8 @@ func newLateFixture() *lateFixture {
 
 // replace starts another controller, which remembers nothing.
 func (f *lateFixture) replace() {
-	f.p = vke.NewProvider(f.vke, f.cluster, f.clock, vke.Options{ClusterID: fake.ClusterID, NodeWait: 1, NodePoll: 1, Gather: 1})
+	f.unavailable = cache.NewUnavailableOfferings(f.clock, cache.UnavailableOfferingsTTL)
+	f.p = vke.NewProvider(f.vke, f.cluster, f.clock, f.unavailable, vke.Options{ClusterID: fake.ClusterID, NodeWait: 1, NodePoll: 1, Gather: 1})
 }
 
 func (f *lateFixture) listed(nodeID string) bool {
@@ -343,6 +345,10 @@ func TestLateRequestsAndTakeovers(t *testing.T) {
 			switch {
 			case err == nil:
 				records = append(records, record{uid, inst.ID, f.clock.Now()})
+			case errors.Is(err, instance.ErrInsufficientCapacity) && f.unavailable.IsUnavailable(plan):
+				// The deletion of a pool's last node, asked for by an earlier
+				// controller, can leave a place that has no node. That looks
+				// like a node that never came.
 			case !errors.Is(err, instance.ErrPending) && !errors.Is(err, errInjected):
 				t.Fatalf("Create(%s): %v", uid, err)
 			}

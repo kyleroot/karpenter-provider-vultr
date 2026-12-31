@@ -101,7 +101,9 @@ var (
 	// ErrQuotaExceeded reports that the cluster cannot hold another node
 	// pool. It is not a capacity problem of any one plan.
 	ErrQuotaExceeded = errors.New("node pool quota reached")
-	// ErrInsufficientCapacity reports that the plan is out of stock.
+	// ErrInsufficientCapacity reports that the plan cannot be had now: it was
+	// refused, or a node of it was asked for and did not come. The provider
+	// has marked it as one to avoid for a while.
 	ErrInsufficientCapacity = errors.New("insufficient capacity for the plan")
 	// ErrNoPoolToGrow reports that a request with GrowOnly would have taken
 	// a new node pool. Nothing was launched.

@@ -153,10 +153,11 @@ var _ = Describe("Controller restart", func() {
 	restarted := func() reconcile.Reconciler {
 		types := instancetype.NewProvider(api, instancetype.Options{Region: region})
 		Expect(types.RefreshPlans(ctx)).To(Succeed())
-		pools := vke.NewProvider(api, vke.NewCluster(env.Client), clock.RealClock{}, vke.Options{
+		unavailable := cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL)
+		pools := vke.NewProvider(api, vke.NewCluster(env.Client), clock.RealClock{}, unavailable, vke.Options{
 			ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond, LeaveAlone: time.Nanosecond,
 		})
-		cp := cloudprovider.New(env.Client, types, pools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
+		cp := cloudprovider.New(env.Client, types, pools, unavailable, region)
 		return reconcile.AsReconciler(env.Client, nodeclaimlifecycle.NewController(env.Clock, env.Client, cp, recorder, cluster, nodepoolhealth.NewState(), nil))
 	}
 

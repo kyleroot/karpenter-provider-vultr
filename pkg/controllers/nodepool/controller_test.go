@@ -17,12 +17,15 @@ package nodepool_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/record"
 	"pgregory.net/rapid"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
+	"sigs.k8s.io/karpenter/pkg/events"
 	"sigs.k8s.io/karpenter/pkg/test"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis"
@@ -88,6 +91,57 @@ func TestAllowsOnDemandFollowsTheInRequirement(t *testing.T) {
 	})
 }
 
+// stock answers for every NodePool.
+type stock struct {
+	why   string
+	err   error
+	asked int
+}
+
+func (s *stock) NoPlanAvailable(context.Context, *karpv1.NodePool) (string, error) {
+	s.asked++
+	return s.why, s.err
+}
+
+func TestWarnsWhenNoPlanIsAvailable(t *testing.T) {
+	failed := errors.New("failed")
+	for name, tc := range map[string]struct {
+		pool  *karpv1.NodePool
+		stock stock
+		warns int
+		err   error
+	}{
+		"a plan is there":      {pool(apis.Group, nil), stock{}, 0, nil},
+		"none is there":        {pool(apis.Group, nil), stock{why: "none"}, 1, nil},
+		"not known":            {pool(apis.Group, nil), stock{err: failed}, 0, failed},
+		"spot only is said so": {pool(apis.Group, nil, capacityType(corev1.NodeSelectorOpIn, "spot")), stock{why: "none"}, 0, nil},
+		"another provider":     {pool("karpenter.k8s.aws", nil), stock{why: "none"}, 0, nil},
+	} {
+		recorder := test.NewEventRecorder()
+		if _, err := nodepool.NewController(recorder, &tc.stock).Reconcile(context.Background(), tc.pool); !errors.Is(err, tc.err) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.err)
+		}
+		if got := recorder.Calls(nodepool.ReasonNoPlanAvailable); got != tc.warns {
+			t.Errorf("%s: %d warnings, want %d", name, got, tc.warns)
+		}
+	}
+}
+
+// Through core's recorder, a NodePool that is looked at every minute is not
+// warned of every minute.
+func TestTheWarningIsNotRepeatedAtEachLook(t *testing.T) {
+	sent := record.NewFakeRecorder(100)
+	c := nodepool.NewController(events.NewRecorder(sent), &stock{why: "none"})
+	for range 5 {
+		if _, err := c.Reconcile(context.Background(), pool(apis.Group, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent.Events) != 1 {
+		t.Errorf("%d events, want 1", len(sent.Events))
+	}
+}
+
 func TestWarnsOnlyVultrNodePoolsWithoutOnDemand(t *testing.T) {
 	for name, tc := range map[string]struct {
 		pool  *karpv1.NodePool
@@ -100,7 +154,7 @@ func TestWarnsOnlyVultrNodePoolsWithoutOnDemand(t *testing.T) {
 		"no node class":    {&karpv1.NodePool{}, 0},
 	} {
 		recorder := test.NewEventRecorder()
-		result, err := nodepool.NewController(recorder).Reconcile(context.Background(), tc.pool)
+		result, err := nodepool.NewController(recorder, &stock{}).Reconcile(context.Background(), tc.pool)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

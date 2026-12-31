@@ -73,8 +73,8 @@ func main() {
 	if err := instanceTypes.RefreshAvailability(ctx); err != nil {
 		logger.Error(err, "loading plan availability; assuming every plan is in stock")
 	}
-	instances := vke.NewProvider(api, vke.NewCluster(op.GetAPIReader()), op.Clock, vke.Options{ClusterID: opts.ClusterID, PoolQuota: opts.PoolQuota})
 	unavailable := cache.NewUnavailableOfferings(op.Clock, cache.UnavailableOfferingsTTL)
+	instances := vke.NewProvider(api, vke.NewCluster(op.GetAPIReader()), op.Clock, unavailable, vke.Options{ClusterID: opts.ClusterID, PoolQuota: opts.PoolQuota})
 
 	undecorated := cloudprovider.New(op.GetClient(), instanceTypes, instances, unavailable, cluster.Region).
 		WithOverlays(op.InstanceTypeStore)
@@ -87,7 +87,7 @@ func main() {
 	clusterState := state.NewCluster(op.Clock, op.GetClient(), cloudProvider, state.WithRepairPolicyMatcher(repairPolicyMatcher))
 
 	op.
-		WithControllers(ctx, vultrcontrollers.NewControllers(op.GetClient(), op.Clock, op.EventRecorder, api, opts.ClusterID, instanceTypes, instances)...).
+		WithControllers(ctx, vultrcontrollers.NewControllers(op.GetClient(), op.Clock, op.EventRecorder, api, opts.ClusterID, instanceTypes, instances, undecorated)...).
 		WithControllers(ctx, controllers.NewControllers(
 			ctx,
 			op.Manager,

@@ -46,7 +46,6 @@ import (
 	. "sigs.k8s.io/karpenter/pkg/test/expectations"
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/apis/v1alpha1"
-	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/cloudprovider"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instancetype"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
@@ -147,7 +146,7 @@ var _ = Describe("GPU plans", func() {
 		}, plans...))
 		instanceTypes = instancetype.NewProvider(api, options)
 		Expect(instanceTypes.RefreshPlans(ctx)).To(Succeed())
-		cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
+		cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, unavailable, region)
 		cluster = state.NewCluster(env.Clock, env.Client, cloudProvider)
 		prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), cloudProvider, cluster, env.Clock,
 			deviceallocation.NewController(env.Client), virtualpods.NewVirtualPodCache(env.Client), prediction.NewStore(env.Client))

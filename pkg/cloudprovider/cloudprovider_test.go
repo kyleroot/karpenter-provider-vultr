@@ -64,15 +64,16 @@ var defaultPlans = []vultr.Plan{
 }
 
 type env struct {
-	ctx        context.Context
-	api        *fake.API
-	kube       client.Client
-	clock      *clocktesting.FakeClock
-	types      *instancetype.Provider
-	cp         *cloudprovider.CloudProvider
-	nodeClass  *v1alpha1.VultrNodeClass
-	nextClaim  int
-	failTestFn func(string, ...any)
+	ctx         context.Context
+	api         *fake.API
+	kube        client.Client
+	clock       *clocktesting.FakeClock
+	types       *instancetype.Provider
+	cp          *cloudprovider.CloudProvider
+	nodeClass   *v1alpha1.VultrNodeClass
+	nextClaim   int
+	unavailable *cache.UnavailableOfferings
+	failTestFn  func(string, ...any)
 }
 
 func readyNodeClass(name string) *v1alpha1.VultrNodeClass {
@@ -92,12 +93,13 @@ func newEnv(fatalf func(string, ...any), plans []vultr.Plan) *env {
 		fatalf("refreshing plans: %v", err)
 	}
 	fakeClock := clocktesting.NewFakeClock(time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC))
-	instances := vke.NewProvider(api, vke.NewCluster(kube), clock.RealClock{}, vke.Options{
+	unavailable := cache.NewUnavailableOfferings(fakeClock, cache.UnavailableOfferingsTTL)
+	instances := vke.NewProvider(api, vke.NewCluster(kube), clock.RealClock{}, unavailable, vke.Options{
 		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond, LeaveAlone: time.Nanosecond,
 	})
-	unavailable := cache.NewUnavailableOfferings(fakeClock, cache.UnavailableOfferingsTTL)
 	return &env{
-		ctx: ctx, api: api, kube: kube, clock: fakeClock, types: types, nodeClass: nodeClass, failTestFn: fatalf,
+		unavailable: unavailable,
+		ctx:         ctx, api: api, kube: kube, clock: fakeClock, types: types, nodeClass: nodeClass, failTestFn: fatalf,
 		cp: cloudprovider.New(kube, types, instances, unavailable, region),
 	}
 }

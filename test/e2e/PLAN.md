@@ -200,6 +200,7 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 These depend on Vultr's state and cannot be brought about by a test. A run notes them if they happen.
 
 - A plan out of stock in the region at launch (the provider then avoids it for three minutes). Covered by unit and integration tests against recorded responses.
+- A plan that runs out while a node pool of it grows ([#52](https://github.com/kyleroot/karpenter-provider-vultr/issues/52)). It has not been seen on VKE, so it is not known whether VKE refuses the resize, and in which words, or accepts it and lists no node or one that stays pending. Each of these is covered against the simulated API, by unit tests, a state-machine property and an integration spec in which the pod moves to another plan. If it happens, keep VKE's answer, the pool's `nodes` and `node_quantity`, and the log line "nodes that did not come".
 - A pool that never becomes active, and its `NodePoolStuckPending` event ([#18](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)). Covered by a state-machine property.
 - An `active` pool that VKE keeps refusing to delete, and its `NodePoolDeletionRefused` event ([#18](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)). The refusal was seen on 2026-12-22; whether it can last is not known. Covered by a state-machine property and an integration spec.
 - Rate limiting (429) and server errors from the Vultr API. Covered by unit tests; O04 shows whether any occurred.

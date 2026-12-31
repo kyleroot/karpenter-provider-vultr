@@ -39,7 +39,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/clock"
+	clocktesting "k8s.io/utils/clock/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	coreapis "sigs.k8s.io/karpenter/pkg/apis"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
@@ -73,6 +73,7 @@ var (
 	api           *fake.API
 	instanceTypes *instancetype.Provider
 	vkePools      *vke.Provider
+	unavailable   *cache.UnavailableOfferings
 	cloudProvider *cloudprovider.CloudProvider
 	// shown is what Karpenter's own controllers are given.
 	shown     corecloudprovider.CloudProvider
@@ -81,6 +82,16 @@ var (
 	nodeClass *v1alpha1.VultrNodeClass
 	nodePool  *karpv1.NodePool
 )
+
+// instantClock is the suite's clock, on which waiting takes no real time.
+type instantClock struct{ *clocktesting.FakeClock }
+
+func (c instantClock) After(d time.Duration) <-chan time.Time {
+	c.Step(d)
+	ch := make(chan time.Time, 1)
+	ch <- c.Now()
+	return ch
+}
 
 func TestIntegration(t *testing.T) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
@@ -124,10 +135,11 @@ var _ = BeforeEach(func() {
 	api.SetPlans(plans)
 	instanceTypes = instancetype.NewProvider(api, instancetype.Options{Region: region})
 	Expect(instanceTypes.RefreshPlans(ctx)).To(Succeed())
-	vkePools = vke.NewProvider(api, vke.NewCluster(env.Client), clock.RealClock{}, vke.Options{
+	unavailable = cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL)
+	vkePools = vke.NewProvider(api, vke.NewCluster(env.Client), instantClock{env.Clock}, unavailable, vke.Options{
 		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond, LeaveAlone: time.Nanosecond,
 	})
-	cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, cache.NewUnavailableOfferings(env.Clock, cache.UnavailableOfferingsTTL), region)
+	cloudProvider = cloudprovider.New(env.Client, instanceTypes, vkePools, unavailable, region)
 	shown = cloudprovider.ShowReusePrices(cloudProvider, cloudProvider)
 	cluster = state.NewCluster(env.Clock, env.Client, shown)
 	prov = provisioning.NewProvisioner(env.Client, events.NewRecorder(&record.FakeRecorder{}), shown, cluster, env.Clock,

@@ -267,7 +267,7 @@ Where a label is not declared, a DaemonSet that selects on it is left out of Kar
 
 ### Which plans are offered
 
-A plan is offered when it has at least 1 vCPU and 2 GB of memory, has local disk, can be deployed on demand, has a price, and its family is in `allowedPlanTypes` (default `vc2`, `vhf`, `vhp`, `voc`). GPU plans are [opt-in](#gpu-plans). A plan that is out of stock in the region is offered as unavailable, and one that Vultr refuses at launch is avoided for about three minutes.
+A plan is offered when it has at least 1 vCPU and 2 GB of memory, has local disk, can be deployed on demand, has a price, and its family is in `allowedPlanTypes` (default `vc2`, `vhf`, `vhp`, `voc`). GPU plans are [opt-in](#gpu-plans). A plan that is out of stock in the region is offered as unavailable, and one that Vultr refuses at launch, or of which a node does not come, is [avoided for a while](operations.md#troubleshooting).
 
 Prices are Vultr's published hourly prices, including per-region prices where a region has its own.
 

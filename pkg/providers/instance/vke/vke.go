@@ -20,7 +20,8 @@ limitations under the License.
 // only when there is none that can grow.
 //
 // vke.go holds the provider and its reads, pool.go what makes pools alike,
-// launch.go how a NodeClaim gets a node, and remove.go how nodes and pools go.
+// launch.go how a NodeClaim gets a node, undelivered.go what follows when none
+// comes, and remove.go how nodes and pools go.
 package vke
 
 import (
@@ -34,6 +35,7 @@ import (
 
 	"k8s.io/utils/clock"
 
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
 )
@@ -60,6 +62,17 @@ const (
 	// five minutes core gives a launch, so that a launch can still go
 	// elsewhere. Nodes were listed at once when observed (2026-12-26).
 	missingNodeAfter = 4 * time.Minute
+	// Undelivered is how long a plan is avoided after a node of it was given
+	// up on: never listed, or pending for StuckNodeAfter. Vultr may be out of
+	// stock then, so Karpenter is to try another plan and not another pool
+	// of this one. VKE has not been seen to run out of a plan while a pool
+	// grew, so the time is a choice and not a measurement.
+	Undelivered = 10 * time.Minute
+	// UndeliveredOften takes its place once a plan has manyDeadPools pools
+	// without a working node that cannot be deleted. While VKE delivers
+	// nothing, they would pile up with every attempt.
+	UndeliveredOften = time.Hour
+	manyDeadPools    = 3
 	// settleTime is how long the reported size of a pool may trail a node's
 	// deletion before the size is taken not to have changed.
 	settleTime = 2 * time.Minute
@@ -145,6 +158,9 @@ type Provider struct {
 	cluster Cluster
 	opts    Options
 	clock   clock.Clock
+	// unavailable are the plans to avoid for now. The provider marks them;
+	// they are read to offer Karpenter only the others.
+	unavailable *cache.UnavailableOfferings
 
 	// creating is held while a pool is created, so that the quota holds.
 	creating sync.Mutex
@@ -179,6 +195,8 @@ type Provider struct {
 	// id. VKE's own dates are not used for this: its pool listing gave them
 	// five hours early on 2026-12-26.
 	pendingSince map[string]time.Time
+	// stuckKnown are the nodes in pendingSince that were given up on.
+	stuckKnown map[string]bool
 	// unlisted is when VKE answered the creation of a pool with another
 	// one, by the key of the pool that is still to be listed.
 	unlisted map[string]time.Time
@@ -189,9 +207,9 @@ type Provider struct {
 
 var _ instance.Provider = (*Provider)(nil)
 
-func NewProvider(api vultr.API, cluster Cluster, clk clock.Clock, opts Options) *Provider {
+func NewProvider(api vultr.API, cluster Cluster, clk clock.Clock, unavailable *cache.UnavailableOfferings, opts Options) *Provider {
 	return &Provider{
-		api: api, cluster: cluster, opts: opts.withDefaults(), clock: clk,
+		api: api, cluster: cluster, opts: opts.withDefaults(), clock: clk, unavailable: unavailable, stuckKnown: map[string]bool{},
 		locks: map[string]*sync.Mutex{}, launches: map[string]*launch{}, memory: map[string]*poolMemory{},
 		pendingSince: map[string]time.Time{}, refusals: map[string]string{}, unlisted: map[string]time.Time{}, unclear: map[string]unclear{},
 	}
@@ -231,7 +249,9 @@ type before struct {
 	at time.Time
 	// starting says that the provider had started less than LeaveAlone ago.
 	starting bool
-	unclear  map[string]unclear
+	// first says that this is the provider's first look.
+	first   bool
+	unclear map[string]unclear
 	// tried are the nodes whose deletion had been asked for, by the ids of
 	// all the pools known.
 	tried map[string]map[string]time.Time
@@ -240,12 +260,12 @@ type before struct {
 func (p *Provider) rememberedNow() before {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := p.clock.Now()
-	if p.startedAt.IsZero() {
+	now, first := p.clock.Now(), p.startedAt.IsZero()
+	if first {
 		p.startedAt = now
 	}
 	b := before{
-		at: now, starting: now.Sub(p.startedAt) < p.opts.LeaveAlone,
+		at: now, first: first, starting: now.Sub(p.startedAt) < p.opts.LeaveAlone,
 		unclear: maps.Clone(p.unclear), tried: make(map[string]map[string]time.Time, len(p.memory)),
 	}
 	for id, m := range p.memory {
@@ -310,6 +330,7 @@ func (p *Provider) look(ctx context.Context) (*view, error) {
 		}
 	}
 	p.remember(pools, remembered)
+	p.judge(ctx, v)
 	return v, nil
 }
 
