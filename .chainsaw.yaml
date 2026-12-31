@@ -13,7 +13,8 @@ spec:
   timeouts:
     apply: 1m
     assert: 20m
-    error: 14m
+    # Waiting for a node to go can include waiting for its replacement.
+    error: 20m
     delete: 14m
     cleanup: 16m
     # Longer than hack/e2e/wait-replaced.sh waits.

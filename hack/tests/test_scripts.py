@@ -1806,5 +1806,24 @@ class PublishChart(unittest.TestCase):
             self.assertEqual((status, calls), (2, ""))
 
 
+class Scenarios(unittest.TestCase):
+    """What the scenarios in test/e2e have to have in common."""
+
+    def test_no_nodepool_takes_a_plan_with_one_cpu(self):
+        # Or a node of one test is replaced by a cheaper one in another's.
+        files = sorted((HACK.parent / "test/e2e").glob("*/nodepool*.yaml"))
+        self.assertGreater(len(files), 20)
+        for file in files:
+            for doc in re.split(r"^---$", file.read_text(), flags=re.M):
+                if not re.search(r"^kind: NodePool$", doc, re.M):
+                    continue
+                with self.subTest(file=str(file)):
+                    more = re.search(r'instance-cpu\n +operator: (Gt\n +values: \["[1-9]\d*"\]|In\n +values: \["([2-9]|\d\d+)"\])', doc)
+                    plans = re.search(r'instance-type\n +operator: In\n +values: \[([^\]]*)\]', doc)
+                    self.assertTrue(more or plans, "neither instance-cpu nor instance-type is limited")
+                    if plans:
+                        self.assertNotIn("-1c-", plans.group(1))
+
+
 if __name__ == "__main__":
     unittest.main()
