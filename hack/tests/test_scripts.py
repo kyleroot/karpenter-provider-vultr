@@ -631,6 +631,7 @@ case " $* " in
   *" get pv "*) [ -n "${VOLUMES_FAIL:-}" ] && exit 1; [ -z "${VOLUME:-}" ] || echo "$VOLUME" ;;
   *" get services -n default "*) [ -z "${BALANCER:-}" ] || echo "$BALANCER" ;;
   *" apply -f - "*) cat >/dev/null ;;
+  *" apply -f test/"*) exit "${KUBECTL_APPLY_STATUS:-0}" ;;
 esac
 exit 0
 """
@@ -693,7 +694,13 @@ exit 0
         for selector in ("gpu=true", "overlay=true"):
             status, _, calls = self.suite(E2E_SELECTOR=selector, CHAINSAW_STATUS="3")
             self.assertEqual(status, 3)
-            self.assertEqual(calls, f"chainsaw --some-flag test test/e2e --config .chainsaw.yaml --selector {selector}\n")
+            self.assertEqual(calls, "kubectl delete nodepools.karpenter.sh e2e-vke-pods --ignore-not-found --wait=false\n"
+                                    f"chainsaw --some-flag test test/e2e --config .chainsaw.yaml --selector {selector}\n")
+
+    def test_the_suite_stops_at_once_when_that_nodepool_cannot_be_made(self):
+        status, _, calls = self.suite(KUBECTL_APPLY_STATUS="1")
+        self.assertEqual(status, 1)
+        self.assertEqual(len(calls.splitlines()), 1)
 
     def test_the_suite_needs_its_settings(self):
         for name in ("VULTR_API_KEY", "VKE_CLUSTER_ID", "CHAINSAW"):

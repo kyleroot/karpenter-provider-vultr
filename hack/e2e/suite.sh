@@ -33,10 +33,14 @@ finish() {
 # CHAINSAW is a command with arguments.
 read -ra run <<<"$CHAINSAW test test/e2e --config .chainsaw.yaml --selector"
 case "$selector" in
-  *gpu* | *overlay*) exec "${run[@]}" "$selector" ;;
+  *gpu* | *overlay*)
+    # One may be left of a run that was killed.
+    kubectl delete nodepools.karpenter.sh e2e-vke-pods --ignore-not-found --wait=false
+    exec "${run[@]}" "$selector"
+    ;;
 esac
+kubectl apply -f test/e2e/common/nodepool.yaml
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-kubectl apply -f test/e2e/common/nodepool.yaml
 "${run[@]}" "$selector"

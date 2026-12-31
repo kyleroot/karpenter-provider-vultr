@@ -160,4 +160,4 @@ In GitHub Actions the `e2e` workflow does the same. It starts only by hand, and 
 7. **Update the table above** when adding a test, and give it a row in [the plan](PLAN.md).
 8. **A question whose answer is not known yet** is recorded by a step that prints what it finds and does not judge it, with a row for the observation in the plan.
 
-Waits are long (see `.chainsaw.yaml`) because a VKE node takes three to seven minutes to join, and a node pool cannot be deleted until it is active.
+Waits are long (see `.chainsaw.yaml`) because a VKE node takes about three minutes to join, and now and then up to 13 (2026-12-30 and 2026-12-31), and a node pool cannot be deleted until it is active.
