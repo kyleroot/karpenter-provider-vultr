@@ -104,17 +104,19 @@ Helm installs the CRDs in the chart's `crds/` directory on first install but doe
 ```sh
 chart=oci://ghcr.io/kyleroot/charts/karpenter-provider-vultr
 version=0.2.0      # the version to upgrade to
-helm show crds "$chart" --version "$version" | kubectl apply --server-side -f -
+helm show crds "$chart" --version "$version" | kubectl apply --server-side --force-conflicts -f -
 helm upgrade karpenter "$chart" --version "$version" --namespace karpenter --reset-then-reuse-values
 ```
 
 From a clone, apply the directory instead, and upgrade from the same clone with `controller.image.tag` set to its commit as above:
 
 ```sh
-kubectl apply --server-side -f charts/karpenter-provider-vultr/crds/
+kubectl apply --server-side --force-conflicts -f charts/karpenter-provider-vultr/crds/
 ```
 
-These flags keep the values you set before. If you first installed from a clone, add `--set controller.image.tag=` when you go over to a release, or the old image stays.
+`--force-conflicts` is needed because Helm made the CRDs, and Kubernetes otherwise refuses to let `kubectl` change them (seen on 2026-12-31 with a local API server, v1.36.2).
+
+`--reset-then-reuse-values` keeps the values you set before. If you first installed from a clone, add `--set controller.image.tag=` when you go over to a release, or the old image stays.
 
 An upgrade from one version of the chart to another has not yet been tested on a real cluster (2026-12-31). If you pass `--reuse-values` to `helm upgrade`, pass `--reset-then-reuse-values` instead: the former leaves out the new chart's defaults.
 

@@ -17,7 +17,9 @@ case "$1" in check|publish) ;; *) usage ;; esac
 tag=$2
 
 # No build metadata ("+..."): a container tag cannot hold it.
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+number='(0|[1-9][0-9]*)'
+word="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+[[ $tag =~ ^v$number\.$number\.$number(-$word(\.$word)*)?$ ]] ||
   { echo "$tag is not a release tag such as v0.1.0 or v0.2.0-rc.1; nothing was published" >&2; exit 1; }
 # The chart asks for the image named after appVersion, so both must be the tag.
 for field in version appVersion; do

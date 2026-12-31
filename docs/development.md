@@ -47,7 +47,7 @@ No test below the last row needs a Vultr account or costs anything.
 
 Every push and pull request runs, side by side: formatting and the build; `make verify`; `make alerts-check`; `make e2e-lint`; `make test` against each Kubernetes minor version VKE offers; `make fuzz`; an image build; and `make chart-test`. A separate workflow runs `make vuln` on every change and once a day. [Dependabot](https://docs.github.com/en/code-security/dependabot) proposes updates to Go modules, GitHub Actions and the image base each week; it leaves the Kubernetes libraries on the minor version Karpenter core builds against. The live suite runs only when started by hand, since it spends money.
 
-The `image` workflow publishes the controller image to GitHub's container registry for every push to `main`, tagged `sha-` and the first seven characters of the commit, and for version tags. The `sha-` images are for testing: they are published without waiting for the checks above, and anyone can pull them. A pull request publishes nothing.
+The `image` workflow publishes the controller image to GitHub's container registry for every push to `main`, tagged `sha-` and the first seven characters of the commit, and for version tags, with which it publishes the Helm chart too. The `sha-` images are for testing: they are published without waiting for the checks above, and anyone can pull them. A pull request publishes nothing.
 
 The `review` workflow has a language model (Gemini Helium) read each pull request when it is opened, and post its findings as a comment. It is advice for the author and the maintainer, and approves nothing. It is skipped for a pull request from a fork, which cannot be given the key.
 

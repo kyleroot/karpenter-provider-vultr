@@ -1765,12 +1765,17 @@ class PublishChart(unittest.TestCase):
         return done.returncode, done.stdout, self.calls.read_text()
 
     def test_publishes_the_version_of_the_tag(self):
-        for version in ("0.1.0", "0.2.0-rc.1", "10.20.30"):
+        for version in ("0.1.0", "0.2.0-rc.1", "10.20.30", "1.0.0-0.x-y.01a"):
             status, text, calls = self.run_script("publish", f"v{version}", version=version, app=f'"{version}"')
             self.assertEqual(status, 0, text)
             package, push = calls.splitlines()
             self.assertTrue(package.startswith("package charts/karpenter-provider-vultr "), package)
             self.assertRegex(push, rf"^push .*/karpenter-provider-vultr-{re.escape(version)}\.tgz oci://ghcr\.io/kyleroot/charts$")
+
+    def test_takes_another_registry_and_a_quoted_version(self):
+        status, text, calls = self.run_script("publish", "v0.1.0", version='"0.1.0"', CHART_REGISTRY="oci://example.com/x")
+        self.assertEqual(status, 0, text)
+        self.assertTrue(calls.splitlines()[1].endswith("/karpenter-provider-vultr-0.1.0.tgz oci://example.com/x"), calls)
 
     def test_check_publishes_nothing(self):
         status, _, calls = self.run_script("check", "v0.1.0")
@@ -1784,7 +1789,8 @@ class PublishChart(unittest.TestCase):
             status, text, calls = self.run_script("publish", f"v{tag}", version=version, app=app)
             self.assertEqual(status == 0, tag == version == app, text)
             self.assertEqual(bool(calls), status == 0)
-        for tag in ("0.1.0", "v0.1", "v0.1.0+1", "v0.1.0 x", "", "main", "v0.1.0/x"):
+        for tag in ("0.1.0", "v0.1", "v0.1.0+1", "v0.1.0 x", "", "main", "v0.1.0/x",
+                    "v0.1.0-", "v0.1.0-alpha..1", "v0.1.0-01", "v0.1.0-a.", "v01.1.0"):
             status, _, calls = self.run_script("publish", tag, version=tag.removeprefix("v"), app=tag.removeprefix("v"))
             self.assertNotEqual((status, calls), (0, ""), tag)
             self.assertEqual(calls, "", tag)

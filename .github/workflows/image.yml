@@ -87,6 +87,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: make chart-publish TAG="$GITHUB_REF_NAME"
+      # A container registry takes lower case only; an account name can have more.
+      - run: CHART_REGISTRY="oci://ghcr.io/${OWNER,,}/charts" make chart-publish TAG="$GITHUB_REF_NAME"
         env:
-          CHART_REGISTRY: oci://ghcr.io/${{ github.repository_owner }}/charts
+          OWNER: ${{ github.repository_owner }}
