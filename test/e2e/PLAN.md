@@ -51,8 +51,8 @@ Proposed on 2026-12-31, and not yet agreed to. On v1.36 in `ord` as on 2026-12-3
 
 | Part | What | Time |
 |---|---|---|
-| Steps 1 to 5 | Bring-up with private nodes and the gateway (O38), S01, then the whole suite. New since the last run: S12 with the fix of [#82](https://github.com/kyleroot/karpenter-provider-vultr/issues/82), S09 without 1-vCPU plans, the corrected S15, S16 with a gateway, and everything under "To repeat" above but O34 | 1 h 30 |
-| Step 6 | O24, stopped earlier than last time. O25 with two replicas on ordinary nodes ([#87](https://github.com/kyleroot/karpenter-provider-vultr/issues/87)), then again with `vpcOnly: true` (O38). The two remedies for `calico-typha` ([#83](https://github.com/kyleroot/karpenter-provider-vultr/issues/83)): room reserved with `spec.kubelet` on a plan with 1 vCPU, and S09 for leaving such plans out | 1 h 15 |
+| Steps 1 to 5 | Bring-up with private nodes and the gateway (O38), S01, then the whole suite. New since the last run: S12 with the fix of [#82](https://github.com/kyleroot/karpenter-provider-vultr/issues/82), S09 without 1-vCPU plans, the corrected S15, S16 with a gateway, and from "To repeat" above S08 to S13, S19, S22, O04 and O30; O24, O22, O31 and O32 are in the steps below | 1 h 30 |
+| Step 6 | O24, stopped earlier than last time. O25 with two replicas on ordinary nodes ([#87](https://github.com/kyleroot/karpenter-provider-vultr/issues/87)), then again with `vpcOnly: true` (O38). The two remedies for `calico-typha` ([#83](https://github.com/kyleroot/karpenter-provider-vultr/issues/83)): room reserved with `spec.kubelet`, by hand on a plan with 1 vCPU; the other, leaving such plans out, is S09 in the suite | 1 h 15 |
 | After step 6 | `hack/e2e/overlay.sh`: S24 and S25 (O29). Nothing else may run beside it | 30 min |
 | Step 7 | O31; O22 and O08, with a node in an untouched pool launched at the same moment (O37, [#86](https://github.com/kyleroot/karpenter-provider-vultr/issues/86)) | 1 h |
 | Step 8 | Teardown, with the gateway and its network, and O32 | 15 min |
@@ -69,7 +69,7 @@ Proposed on 2026-12-31, and not yet agreed to. On v1.36 in `ord` as on 2026-12-3
 
 If the cluster cannot be deleted for a day and holds ten nodes: 24 × ($0.027 + $0.03 + 10 × $0.027) = $7.85.
 
-Not in it, each for a run of its own: the GPU node (A), the other Kubernetes versions and the upgrades (C and E), the survey (B), the limits (D), O33 to O36, and O39, for which `up.sh` first needs a setting for two replicas.
+Not in it, each for a run of its own: the GPU node (A), the other Kubernetes versions and the upgrades (C and E), the survey (B), the limits (D), O27, O33 to O36, and O39, for which `up.sh` first needs a setting for two replicas. O06, O23 and what is open of O26 are left out for time.
 
 ### Without the chart
 
@@ -228,7 +228,7 @@ Proposed on 2026-12-25; none yet run. The owner chose the scope of B that day, w
 
 | Run | What | Extra time | Expected | If something goes wrong |
 |---|---|---|---|---|
-| A | One GPU node | 30 to 45 minutes | $0.54 | $1.05 if it passes an hour; $12 if the node cannot be deleted for a day |
+| A | One GPU node | 30 to 45 minutes | $0.54 | $1.00 if it passes an hour; $12 if the node cannot be deleted for a day |
 | C | v1.35 and v1.37 | 2.5 hours | $0.90 | $8 for a cluster left up for a day |
 | E | Two upgrades of one cluster, from v1.35 to v1.37 | 3.5 hours | $1.07 | $14 for a cluster that is stuck for a day |
 | B | 27 plans, one of each family and size up to $1 an hour | 2.5 hours | $6.55 | $13 if every node passes an hour; $24 for the dearest node left up for a day |
@@ -275,7 +275,7 @@ Vultr's API does not say which plans VKE takes. Its documentation names regular,
 | Every ordinary plan | 82 | $49.52 | 5 h 30 | GPU plans |
 | The three GPU plans in stock, in `lhr` | 3 | $3.12 | 15 minutes | The 11 out of stock; needs A to have passed |
 
-Time is 12 minutes a plan, divided by three. Expected cost is the nodes plus three hours of the system node and the gateway: $6.38 + $0.08 + $0.09 = $6.55. Worst: every node in its second hour, 2 × $6.38 = $12.76; the dearest of the 27 and the gateway for a day, 24 × ($0.986 + $0.03) = $24. For every ordinary plan that is $99, and 24 × $5.26 = $126.
+Time is 12 minutes a plan, divided by three. Expected cost is the nodes plus three hours of the system node and the gateway: $6.38 + $0.08 + $0.09 = $6.55. Worst: every node in its second hour, 2 × $6.38 = $12.76; the dearest of the 27 and the gateway for a day, 24 × ($0.986 + $0.03) = $24. For every ordinary plan that is $99, and 24 × ($5.26 + $0.03) = $127.
 
 `survey.sh` makes a cluster of its own, with a name and a state directory apart from the suite's, runs `hack/e2e/survey-run.py` on it and destroys it whatever happens. **Both were written on 2026-12-25 and have been tried only against stand-ins** (`make test-scripts`). What they hold to:
 
