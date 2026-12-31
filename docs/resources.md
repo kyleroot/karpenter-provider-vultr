@@ -135,13 +135,13 @@ With `vpcOnly: true` in a network with a NAT Gateway, nodes join, run pods and s
 - The node has no public IPv4 address. VKE lists its private address under both `InternalIP` and `ExternalIP`.
 - **It has a public IPv6 address**, which comes with the NAT Gateway: the gateway announces a public IPv6 network on the VPC, and each node takes an address from it. The 78 ordinary nodes in the same VPC took one as well, on their VPC interface; the nodes of the day before, in a VPC without a gateway, had none.
 - **Its IPv6 traffic goes out through the gateway, but is not translated.** An outside service sees the node's own IPv6 address, where over IPv4 it sees the gateway's. An access list that admits only the gateway's IPv4 address therefore does not cover a process on the host's network that uses IPv6. An ordinary pod could not reach the internet over IPv6, only over IPv4.
-- Whether a node can be reached from the internet on that address has not been tested. Until it has, do not rely on the VPC alone to keep others out.
+- **From another Vultr site, only ping reached a node on that address.** Over IPv6, none of 320 TCP ports accepted a connection. We sent UDP packets to 8 ports as well, and the node's own counters showed that no TCP or UDP packet from there had arrived. The same held for the address that an ordinary node has from the gateway's network. Pings arrived, and the private node answered them. **From a machine outside Vultr's network it is not yet tested.** The nodes were of VKE's own pools, not launched by Karpenter. This is one test, of one gateway without port forwarding rules. Vultr's documentation says that [inbound traffic is not allowed without such rules](https://docs.vultr.com/support/products/network/vpc-networks/can-i-use-a-nat-gateway-for-inbound-traffic), but does not mention IPv6 there (read the same day).
 - The IPv6 address that VKE lists as an `ExternalIP` of a private node is not the one the node has.
 - VKE runs `calico-node-private` there instead of `calico-node`, with the same 250m CPU. Karpenter leaves room for it.
 
 Vultr's documentation (read 2026-12-31) describes such nodes as having no public IP and reaching the internet through the gateway. We saw the traffic go that way for both, and the node's own address outside for IPv6. We found no setting for IPv6 on a node pool in Vultr's Go client or Terraform provider (read the same day).
 
-To do without IPv6, turn it off when the node first boots, with `userData`:
+To do without IPv6, tell the node's network service not to take an address from the gateway's announcement, with `userData`:
 
 ```yaml
 apiVersion: karpenter.ksroot.com/v1alpha1
@@ -153,15 +153,17 @@ spec:
   userData: |
     #cloud-config
     write_files:
-      - path: /etc/sysctl.d/99-no-ipv6.conf
+      - path: /etc/systemd/network/10-netplan-enp1s0.network.d/no-ra.conf
         content: |
-          net.ipv6.conf.all.disable_ipv6 = 1
-          net.ipv6.conf.default.disable_ipv6 = 1
+          [Network]
+          IPv6AcceptRA=no
     runcmd:
-      - sysctl --system
+      - networkctl reload
 ```
 
-One node was launched this way on 2026-12-31. It joined, ran VKE's own pods and one more, had no IPv6 address and still reached the internet over IPv4. It ran for a few minutes only. The setting covers the loopback interface as well, so a program on the node that needs `::1` would fail; VKE's own pods ran without it. Until the script has run, during the node's first boot, it can have the address like any other. VKE lists an IPv6 address on its Node all the same.
+**Not yet tested as `userData` on a new node.** On 2026-12-31 (VKE v1.36.8 in `ord`) the same file was written on one private node that was already running, and `networkctl reload` was run. The node lost its public IPv6 address and still reached the internet over IPv4. After a restart it had no such address either, and was Ready again; two of VKE's pods, `calico-node-private` and `konnectivity-agent`, were still starting when we last looked, half a minute after the restart. `enp1s0` was the name of the network interface on that node; the name of the directory depends on it. Until the script has run, during a new node's first boot, the node can have the address like any other. Check a new node with `ip -6 addr show scope global`: it should print nothing. VKE lists an IPv6 address on its Node all the same.
+
+An earlier version of this page set `net.ipv6.conf.all.disable_ipv6` through `/etc/sysctl.d` instead. **That does not last:** a node launched with it had no IPv6 address at first, but had a public one again after a restart (2026-12-31). Changing `userData` replaces the nodes of the NodeClass by drift.
 
 ### Status
 
