@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/awslabs/operatorpkg/status"
@@ -342,26 +343,26 @@ func (c *CloudProvider) typesFor(nodeClass *v1alpha1.VultrNodeClass) ([]*cloudpr
 			it = withoutAvailability(it)
 		}
 		if vpcOnly {
-			it = withoutPrivateOnlyLabel(it)
+			it = privateOnly(it)
 		}
 		out[i] = it
 	}
 	return out, nil
 }
 
-// withoutPrivateOnlyLabel returns the instance type as a VPC-only NodeClass
-// offers it. The catalogue says VKE labels the node as not private-only,
-// which was seen on nodes of pools that are not VPC-only. What VKE puts on a
-// VPC-only node has not been observed, so the label is declared absent
-// there, not guessed.
-func withoutPrivateOnlyLabel(it *cloudprovider.InstanceType) *cloudprovider.InstanceType {
+// privateOnly returns the instance type as a VPC-only NodeClass offers it.
+// The catalogue says VKE labels the node as not private-only; a node of a
+// VPC-only pool gets "true" (seen 2026-12-31 on VKE v1.36.8). VKE runs a
+// DaemonSet of its own on such nodes, calico-node-private, which selects them
+// by this label, so Karpenter leaves room for it only if the label is known.
+func privateOnly(it *cloudprovider.InstanceType) *cloudprovider.InstanceType {
 	reqs := scheduling.NewRequirements()
 	for key, req := range it.Requirements {
 		if key != v1alpha1.VKEPrivateOnlyLabelKey {
 			reqs.Add(req)
 		}
 	}
-	reqs.Add(scheduling.NewRequirement(v1alpha1.VKEPrivateOnlyLabelKey, corev1.NodeSelectorOpDoesNotExist))
+	reqs.Add(scheduling.NewRequirement(v1alpha1.VKEPrivateOnlyLabelKey, corev1.NodeSelectorOpIn, "true"))
 	return &cloudprovider.InstanceType{
 		Name:         it.Name,
 		Requirements: reqs,
@@ -484,6 +485,9 @@ func (c *CloudProvider) toNodeClaim(inst *instance.Instance, it *cloudprovider.I
 		nodeClaim.Status.Capacity = it.Capacity.DeepCopy()
 		nodeClaim.Status.Allocatable = it.Allocatable().DeepCopy()
 	}
+	// The type may be from the catalogue, or from a NodeClass that has changed
+	// since the launch. The pool says what the node is.
+	labels[v1alpha1.VKEPrivateOnlyLabelKey] = strconv.FormatBool(inst.VPCOnly)
 	if inst.NodePoolName != "" {
 		labels[karpv1.NodePoolLabelKey] = inst.NodePoolName
 	}

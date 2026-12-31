@@ -4,7 +4,7 @@ These run against a real VKE cluster with the chart installed in it. They check 
 
 **They spend money**, a dollar or two for the full suite, on whichever Vultr account the API key belongs to.
 
-**Status: first run of the whole suite on 2026-12-30** (VKE v1.36.8 in `ord`, Karpenter 1.16, the chart installed by `up.sh`). It took an hour. Seventeen of 22 scenarios passed, and `drift-nodepool-template` when it was run again. Four have not passed: `drift-pool-altered` (a fault in the provider, fixed since; the scenario has not yet been run again), `consolidation-replace-node` (two small nodes where one is expected), `scheduling-vke-labels` (its expectation was wrong, and has been corrected since) and `scheduling-vpc-only` (the test cluster had no NAT Gateway). Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
+**Status: the whole suite last ran on 2026-12-31**, twice (VKE v1.36.8 in `ord`, Karpenter 1.16, the chart installed by `up.sh`), in 39 and 51 minutes. Twenty-one of 22 scenarios passed each time: the first time all but `scheduling-vpc-only`, for a fault in the provider that is fixed since, and the second time, with the fix, all but `drift-pool-altered`, whose node took 13 minutes to join. A run in which all of them pass is still wanted. Details are in [the plan](PLAN.md#scenarios) and on [the design page](../../docs/design.md#milestones).
 
 **[The live test plan](PLAN.md)** lists everything to be checked on a real cluster: these scenarios with their last results, the observations made by hand, and the order of a run.
 
@@ -20,7 +20,7 @@ The tests are written for [Chainsaw](https://kyverno.github.io/chainsaw/): each 
 | `scheduling-instance-size` | scheduling | | A 3-CPU pod gets a 4-vCPU plan |
 | `scheduling-ephemeral-storage` | scheduling | | A storage request that fits runs; one no plan can hold launches nothing |
 | `scheduling-vke-labels` | scheduling | | A pod that selects on the labels VKE sets itself gets a node, and the node carries them with the values the provider declares |
-| `scheduling-vpc-only` | scheduling | | A `vpcOnly` VultrNodeClass launches a node that joins and has no public address; records the labels VKE gives it |
+| `scheduling-vpc-only` | scheduling | | A `vpcOnly` VultrNodeClass launches a node that joins, runs a pod and has no public IPv4 address; records the labels VKE gives it |
 | `scheduling-capacity-type-warning` | scheduling | | A NodePool that requires `capacity-type In [spot]` emits an `OnDemandNotAllowed` warning |
 | `storage-block-volume` | storage | | A pod with a Vultr block storage volume runs on a Karpenter node |
 | `consolidation-empty-node` | consolidation | | Two pods on two nodes of one node pool; when one pod goes, its node goes and the other stays |
@@ -67,7 +67,7 @@ The image is public, so pulling it needs no login. If `GHCR_TOKEN` and `GHCR_USE
 
 Set `E2E_REGION` to make the cluster in another region than `ewr`.
 
-The cluster's system node has no public address. It calls out through a NAT Gateway, whose one address is what the API key's access control list has to admit: `up.sh` prints it before it installs the chart. The gateway bills by itself until `down.sh` has run. Karpenter's nodes have public addresses unless their VultrNodeClass says `vpcOnly: true`, as in `scheduling-vpc-only`. `E2E_PRIVATE_NODES=false` makes a cluster without the gateway, as before; `scheduling-vpc-only` cannot pass there. (Written 2026-12-30, not yet tried on Vultr.)
+The cluster's system node has no public IPv4 address. It calls out through a NAT Gateway, whose one address is what the API key's access control list has to admit: `up.sh` prints it before it installs the chart. The gateway bills by itself until `down.sh` has run. Karpenter's nodes have public addresses unless their VultrNodeClass says `vpcOnly: true`, as in `scheduling-vpc-only`. `E2E_PRIVATE_NODES=false` makes a cluster without the gateway, as before; `scheduling-vpc-only` cannot pass there. First used on 2026-12-31.
 
 ### GPU and other plans
 
@@ -87,7 +87,7 @@ E2E_GPU_MAX_COST=1 hack/e2e/gpu.sh
 
 ### NodeOverlays
 
-`make e2e` runs with the feature gates as they are by default, so it leaves out the two overlay scenarios. On a cluster made by `up.sh`, and after the suite, `hack/e2e/overlay.sh` checks the stock and the prices of their two plans, turns `settings.featureGates.nodeOverlay` on, runs them, removes their nodes and turns the gate off again, whatever happens. (Written 2026-12-30, not yet run on VKE.)
+`make e2e` runs with the feature gates as they are by default, so it leaves out the two overlay scenarios. On a cluster made by `up.sh`, and after the suite, `hack/e2e/overlay.sh` checks the stock and the prices of their two plans, turns `settings.featureGates.nodeOverlay` on, runs them, removes their nodes and turns the gate off again, whatever happens. First run on VKE on 2026-12-31: both passed, in nine minutes.
 
 ### What the run did on Vultr's side
 
@@ -105,7 +105,7 @@ Keep the report with the run's results. With `--strict` it exits with an error i
 
 ### What the nodes were like
 
-Each scenario deletes its nodes when it ends. `hack/e2e/record.py` looks at the cluster every 15 seconds while the suite runs, and afterwards reports every NodeClaim with its plan and times, how Karpenter's estimate of allocatable resources compares with the node's own figure, and which of VKE's pods landed on Karpenter's nodes:
+Each scenario deletes its nodes when it ends. `hack/e2e/record.py` looks at the cluster every 15 seconds while the suite runs, and afterwards reports every NodeClaim with its plan and times, which nodes were slow to register, how Karpenter's estimate of allocatable resources compares with the node's own figure, and which of VKE's pods landed on Karpenter's nodes:
 
 ```sh
 hack/e2e/record.py watch ~/.local/state/karpenter-e2e/run.jsonl &

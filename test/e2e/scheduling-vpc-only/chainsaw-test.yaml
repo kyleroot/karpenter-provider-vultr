@@ -6,7 +6,7 @@ metadata:
     all: "true"
     category: scheduling
 spec:
-  description: "A VultrNodeClass with vpcOnly launches a node that joins, runs a pod and has no public address; the labels VKE gives such a node are recorded."
+  description: "A VultrNodeClass with vpcOnly launches a node that joins, runs a pod and has no public IPv4 address; the labels VKE gives such a node are recorded."
   steps:
     - name: create the VultrNodeClass and NodePool
       try:
@@ -15,9 +15,9 @@ spec:
         - apply:
             file: nodepool.yaml
     # Whether such a node joins, and whether it can pull an image without a
-    # public address, are two questions, and neither has been tried. The node
-    # is waited for first and described, so that a pod that cannot start does
-    # not hide what the node was like.
+    # public address, are two questions. The node is waited for first and
+    # described, so that a pod that cannot start does not hide what the node
+    # was like.
     - name: a VPC-only node joins
       try:
         - apply:
@@ -29,9 +29,9 @@ spec:
             content: |
               kubectl describe nodeclaims.karpenter.sh -l karpenter.sh/nodepool=e2e-vpc-only | tail -40
               ../../../hack/e2e/pools.py --list
-    # What VKE sets here has not been observed before, so this step records
-    # and does not judge. The provider declares vke.vultr.com/private-only-node
-    # absent for a VPC-only NodeClass until the value is known.
+    # The provider declares vke.vultr.com/private-only-node=true for a VPC-only
+    # NodeClass (seen 2026-12-31), and leaves room for the DaemonSet that VKE
+    # selects by it. The rest is recorded, for the reader.
     - name: record the labels and DaemonSet pods of a VPC-only node
       try:
         - script:
@@ -42,7 +42,8 @@ spec:
               kubectl get node "$node" -o go-template='{{range $k, $v := .metadata.labels}}  {{$k}}={{$v}}{{"\n"}}{{end}}'
               echo "pods on $node:"
               kubectl get pods -A --field-selector spec.nodeName="$node" -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,OWNER:.metadata.ownerReferences[0].kind' --no-headers
-    - name: the node has no public address
+              test "$(kubectl get node "$node" -o go-template='{{index .metadata.labels "vke.vultr.com/private-only-node"}}')" = true
+    - name: the node has no public IPv4 address
       try:
         - script:
             content: |
@@ -50,9 +51,13 @@ spec:
               node=$(kubectl get nodes -l karpenter.sh/nodepool=e2e-vpc-only -o jsonpath='{.items[0].metadata.name}')
               echo "addresses of $node:"
               kubectl get node "$node" -o jsonpath='{range .status.addresses[*]}  {.type}={.address}{"\n"}{end}'
-              external=$(kubectl get node "$node" -o jsonpath='{.status.addresses[?(@.type=="ExternalIP")].address}')
-              if [ -n "$external" ]; then
-                echo "a VPC-only node has the public address $external" >&2
+              # VKE lists the private address as ExternalIP too, and a public
+              # IPv6 address beside it (both seen 2026-12-31). So a public
+              # IPv4 address is what fails here, and IPv6 is only recorded.
+              public=$(kubectl get node "$node" -o jsonpath='{range .status.addresses[?(@.type=="ExternalIP")]}{.address}{"\n"}{end}' |
+                grep -F . | grep -Ev '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' || true)
+              if [ -n "$public" ]; then
+                echo "a VPC-only node has the public address $public" >&2
                 exit 1
               fi
     - name: a pod runs on it

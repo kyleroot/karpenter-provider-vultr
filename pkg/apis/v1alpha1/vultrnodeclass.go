@@ -39,8 +39,8 @@ type VultrNodeClassSpec struct {
 	// +kubebuilder:validation:MaxLength=65536
 	// +optional
 	UserData *string `json:"userData,omitempty"`
-	// VPCOnly launches nodes without a public IPv4 address, reachable only on
-	// the cluster's VPC.
+	// VPCOnly launches nodes without a public IPv4 address. They still have a
+	// public IPv6 address.
 	// +optional
 	VPCOnly *bool `json:"vpcOnly,omitempty"`
 	// PoolReusePremiumPercent is how much more than the cheapest plan that

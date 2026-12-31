@@ -40,12 +40,12 @@ func TestNodePoolCalls(t *testing.T) {
 			fmt.Fprint(w, `{"vke_cluster":{"id":"c1","region":"ewr","version":"v1.36.6+1","status":"active"}}`)
 		case "GET /kubernetes/clusters/c1/node-pools":
 			if r.URL.Query().Get("cursor") == "" {
-				fmt.Fprint(w, `{"node_pools":[{"id":"p1","plan":"vc2-2c-4gb","node_quantity":1,"labels":{"a":"b"},"nodes":[{"id":"n1"}]}],"meta":{"links":{"next":"more"}}}`)
+				fmt.Fprint(w, `{"node_pools":[{"id":"p1","plan":"vc2-2c-4gb","node_quantity":1,"vpc_only":true,"labels":{"a":"b"},"nodes":[{"id":"n1"}]}],"meta":{"links":{"next":"more"}}}`)
 			} else {
 				fmt.Fprint(w, `{"node_pools":[{"id":"p2","date_created":"2026-11-29T10:00:00+00:00","nodes":[]}],"meta":{"links":{"next":""}}}`)
 			}
 		case "GET /kubernetes/clusters/c1/node-pools/p1":
-			fmt.Fprint(w, `{"node_pool":{"id":"p1","auto_scaler":true,"taints":[{"key":"k","value":"v","effect":"NoSchedule"}]}}`)
+			fmt.Fprint(w, `{"node_pool":{"id":"p1","auto_scaler":true,"vpc_only":true,"taints":[{"key":"k","value":"v","effect":"NoSchedule"}]}}`)
 		case "POST /kubernetes/clusters/c1/node-pools":
 			if r.Header.Get("Content-Type") != "application/json" {
 				t.Errorf("Content-Type = %q", r.Header.Get("Content-Type"))
@@ -72,11 +72,11 @@ func TestNodePoolCalls(t *testing.T) {
 		t.Errorf("GetCluster = %+v, %v", cluster, err)
 	}
 	pools, err := c.ListNodePools(ctx, "c1")
-	if err != nil || len(pools) != 2 || pools[0].Labels["a"] != "b" || pools[0].Nodes[0].ID != "n1" {
+	if err != nil || len(pools) != 2 || pools[0].Labels["a"] != "b" || !pools[0].VPCOnly || pools[1].VPCOnly || pools[0].Nodes[0].ID != "n1" {
 		t.Errorf("ListNodePools = %+v, %v", pools, err)
 	}
 	pool, err := c.GetNodePool(ctx, "c1", "p1")
-	if err != nil || !pool.AutoScaler || len(pool.Taints) != 1 || pool.Taints[0].Effect != "NoSchedule" {
+	if err != nil || !pool.AutoScaler || !pool.VPCOnly || len(pool.Taints) != 1 || pool.Taints[0].Effect != "NoSchedule" {
 		t.Errorf("GetNodePool = %+v, %v", pool, err)
 	}
 	pool, err = c.CreateNodePool(ctx, "c1", vultr.NodePoolCreate{NodeQuantity: 1, Label: "x", Plan: "vc2-2c-4gb", MinNodes: 1, MaxNodes: 1, Labels: map[string]string{"k": "v"}})

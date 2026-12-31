@@ -17,7 +17,9 @@ limitations under the License.
 package fake_test
 
 import (
+	"context"
 	"slices"
+	"strconv"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -57,6 +59,24 @@ func TestNodeForCarriesThePoolsLabelsAndTaints(t *testing.T) {
 	}
 	if fake.NodeFor(vultr.NodePool{}, "ewr") != nil {
 		t.Error("a pool with no node has no Node")
+	}
+}
+
+// VKE says on every node whether its pool is VPC-only (seen on 2026-12-22 and
+// 2026-12-31), and the fake keeps what the pool was created with.
+func TestNodeForSaysWhetherThePoolIsVPCOnly(t *testing.T) {
+	for _, vpcOnly := range []bool{false, true} {
+		api := fake.NewAPI()
+		pool, err := api.CreateNodePool(context.Background(), fake.ClusterID, vultr.NodePoolCreate{NodeQuantity: 1, Label: "a", Plan: "p", VPCOnly: vpcOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pool, err = api.GetNodePool(context.Background(), fake.ClusterID, pool.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := fake.NodeFor(*pool, "ewr").Labels["vke.vultr.com/private-only-node"], strconv.FormatBool(vpcOnly); got != want {
+			t.Errorf("a pool with vpc_only=%v gives a node the label %q, want %q", vpcOnly, got, want)
+		}
 	}
 }
 

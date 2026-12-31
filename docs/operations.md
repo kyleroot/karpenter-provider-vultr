@@ -73,8 +73,22 @@ A node is replaced once its `Ready` condition has been `False` or `Unknown` for 
 
 Two things to know before turning it on:
 
-- VKE left a halted instance alone for the 30 minutes it was watched (once, on 2026-12-30, VKE v1.36.8 in `ord`). Whether it replaces such a node later is not known; if it does, both could act on the same node. Nor is it known whether VKE agrees to delete a node in that state; if it refuses, see [Cleaning up by hand](#cleaning-up-by-hand).
+- VKE left a halted instance alone for the 30 minutes it was watched (once, on 2026-12-30, VKE v1.36.8 in `ord`). Again on 2026-12-31. Whether it replaces such a node later is not known; if it does, both could act on the same node. Nor is it known whether VKE agrees to delete a node in that state; if it refuses, see [Cleaning up by hand](#cleaning-up-by-hand).
 - Do not let Vultr's [cluster-autoheal](https://github.com/vultr/cluster-autoheal) act on Karpenter's nodes at the same time. By default it also acts after 30 minutes (its README, read 2026-12-29).
+
+## Load balancers
+
+Vultr's load balancer for a Service of type `LoadBalancer` sends requests to every node of the cluster, whether or not the Service has a pod there. So each node that Karpenter adds or removes changes the load balancer too.
+
+**Expect to lose a few requests at each change.** On 2026-12-31 (VKE v1.36.8 in `ord`), two Services with two replicas each got a request every second for 13 minutes, while nodes came and went. Of 1,588 requests, 42 were not answered within 5 seconds. All 42 fell within 30 seconds of a change to the load balancer's list of nodes, also when the node had none of the Service's pods. Of the 655 requests further from a change, none failed. The pods themselves answered every direct request until they were shut down. The list changed about 17 times in those minutes, far more often than in an ordinary cluster. Whether the requests would have been answered after a longer wait was not tried.
+
+In the first 45 seconds after a new load balancer had its address, about a third of the requests failed as well.
+
+What helps:
+
+- Clients that try again.
+- Fewer changes: a generous `consolidateAfter`, and [disruption budgets](https://karpenter.sh/docs/concepts/disruption/#nodepool-disruption-budgets) that keep replacements to quiet hours.
+- Two or more replicas on different nodes, a PodDisruptionBudget, a readiness probe, and a pod that goes on answering for some seconds after it is told to stop. With one replica the Service is also down while its pod moves.
 
 ## Cost
 
@@ -102,11 +116,11 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 | Pods stay pending, and the NodePool has an `OnDemandNotAllowed` warning | The NodePool accepts only spot or reserved capacity, which Vultr does not have. See [Resources](resources.md#nodepool). |
 | VultrNodeClass is not Ready, reason `ClusterUnreachable` | The API key is wrong, the cluster id is wrong, or the key's access control list does not include the address Karpenter calls from. |
 | VultrNodeClass is not Ready, reason `InvalidSpec` | The message names the field. |
-| A NodeClaim exists but no node joins | Normal for the first minutes. Past ten or so, look at the pool, its nodes and the instance in the Vultr console. Karpenter gives up on a node that has not registered after 15 minutes and tries again. |
+| A NodeClaim exists but no node joins | Normal for the first minutes. Past ten or so, look at the pool, its nodes and the instance in the Vultr console. Karpenter gives up on a node that has not registered after 15 minutes and tries again. On VKE v1.36.8 in `ord` most nodes registered within three minutes, but on 2026-12-30 and 2026-12-31 a few took between 4 and 13 minutes, with nothing wrong that we could see ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/86)). |
 | NodeClaims fail with "insufficient capacity" | Vultr refused the plan, usually because it is out of stock in the region. Karpenter avoids that plan for about three minutes and tries the next cheapest. Allow more instance families if it keeps happening. |
 | A pod stays pending though Karpenter launched a node for it | Karpenter's estimate of the node's allocatable resources is too high. Compare `kubectl describe node` with the NodeClass's `kubelet` values, and please open an issue with the plan name. |
-| On nodes with 1 vCPU, your pods are evicted ("Preempted"), or Karpenter launches more nodes than they need | VKE's `calico-typha` pods, which Karpenter does not plan for, take the room (seen on 2026-12-30, VKE v1.36.8 in `ord`, on `vc2-1c-2gb`). Keep to larger plans, or have Karpenter leave room (neither yet tried on a real cluster): see [Room for VKE's own pods](resources.md#room-for-vkes-own-pods). |
-| Requests to a Service fail for some seconds while Karpenter replaces a node | With one replica this is expected: Karpenter evicts the pod, and only then does another start on the new node (at most 30 seconds on 2026-12-30, VKE v1.36.8 in `ord`). Run two or more replicas on different nodes, with a PodDisruptionBudget and a readiness probe. That may not close the gap entirely: a new node there was `Ready` 14 to 38 seconds before Calico reported its network up, and a pod may count as ready in between. Not yet tested with more than one replica ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/87)). |
+| On nodes with 1 vCPU, your pods are evicted ("Preempted"), or Karpenter launches more nodes than they need | VKE's `calico-typha` pods, which Karpenter does not plan for, take the room (seen on 2026-12-30, VKE v1.36.8 in `ord`, on `vc2-1c-2gb`). Keep to larger plans, or have Karpenter leave room (both worked on 2026-12-31): see [Room for VKE's own pods](resources.md#room-for-vkes-own-pods). |
+| Requests to a Service fail for some seconds while Karpenter replaces a node | With one replica this is expected: Karpenter evicts the pod, and only then does another start on the new node (at most 30 seconds on 2026-12-30, VKE v1.36.8 in `ord`). Run two or more replicas on different nodes, with a PodDisruptionBudget and a readiness probe. Through a load balancer a few requests are still lost whenever a node comes or goes: see [Load balancers](#load-balancers). |
 | Nodes with only system pods are replaced, not removed | VKE's own pods (for example `calico-typha`) have no node selector and can land on Karpenter's nodes. Karpenter must then move them before it can remove the node. |
 | "Cannot close Node Pool until it is active" or "Cannot close node until it is active" in the log | Expected when a node is deleted minutes after it was created. Karpenter retries. |
 | A NodeClaim stays in deletion for a long time, and its node or pool is `pending` in Vultr | The instance never started. After half an hour the NodeClaim carries a `NodePoolStuckPending` warning (`kubectl get events -A --field-selector reason=NodePoolStuckPending`). See [Cleaning up by hand](#cleaning-up-by-hand). |
@@ -119,7 +133,8 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 
 ## Known limits
 
-- Tested three times on a real cluster (VKE v1.36, 2026-11-30, 2026-12-22 and 2026-12-30), the last time with the Helm chart and shared node pools. The live suite has not yet passed in full: 18 of 22 scenarios have.
+- Tested on real clusters on four days (VKE v1.36, 2026-11-30, 2026-12-22, 2026-12-30 and 2026-12-31), the last two with the Helm chart and shared node pools. Each scenario of the live suite has passed, but not yet all of them in one run: 21 of 22 did, twice, on 2026-12-31.
+- Nodes with `vpcOnly: true` have a public IPv6 address; whether they can be reached on it from the internet is not yet tested: see [Private nodes](resources.md#private-nodes).
 - The provider does not notice if somebody changes the tag, labels or taints of one of its pools by hand.
 - A node pool whose instance never starts cannot be removed by Karpenter or through the API; Karpenter can only report it ([issue](https://github.com/kyleroot/karpenter-provider-vultr/issues/18)).
 - No release: only test images of `main`, and the chart in the repository.

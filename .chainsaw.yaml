@@ -4,15 +4,20 @@ kind: Configuration
 metadata:
   name: e2e
 spec:
-  # A VKE node takes three to seven minutes to join, and a node pool cannot
-  # be deleted until it is active, so waits are long.
+  # A VKE node takes about three minutes to join, and now and then up to 13
+  # (seen on 2026-12-30 and 2026-12-31). Karpenter gives a node 15 minutes
+  # and then launches another, so a scenario waits 20 for one: a slow node is
+  # not a fault of the provider. hack/e2e/record.py report points such nodes
+  # out. A node pool cannot be deleted until it is active, so the other waits
+  # are long too.
   timeouts:
     apply: 1m
-    assert: 14m
+    assert: 20m
     error: 14m
     delete: 14m
     cleanup: 16m
-    exec: 16m
+    # Longer than hack/e2e/wait-replaced.sh waits.
+    exec: 22m
   execution:
     # Each test owns its NodePool, so tests can run side by side.
     parallel: 3

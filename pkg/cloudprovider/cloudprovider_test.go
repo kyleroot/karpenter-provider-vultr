@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -458,6 +459,69 @@ func TestDeleteGetAndList(t *testing.T) {
 	}
 }
 
+// A NodeClass may change between a launch whose answer was lost and the retry.
+// What is said of the node is what its pool is, not what the NodeClass is now.
+func TestRetrySaysWhetherTheNodeThatExistsIsPrivate(t *testing.T) {
+	for _, launchedPrivate := range []bool{false, true} {
+		e := newEnv(t.Fatalf, defaultPlans)
+		setVPCOnly := func(v bool) {
+			e.nodeClass.Spec.VPCOnly = &v
+			if err := e.kube.Update(e.ctx, e.nodeClass); err != nil {
+				t.Fatal(err)
+			}
+		}
+		setVPCOnly(launchedPrivate)
+		claim := e.claim("1", "1Gi")
+		e.api.FailNext(fake.OpCreateNodePool, fake.After, errors.New("response lost"))
+		if _, err := e.cp.Create(e.ctx, claim); err == nil {
+			t.Fatal("expected the lost response to surface as an error")
+		}
+		setVPCOnly(!launchedPrivate)
+		got, err := e.cp.Create(e.ctx, claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pools := e.api.Pools()
+		if len(pools) != 1 || pools[0].VPCOnly != launchedPrivate {
+			t.Fatalf("pools after the retry: %+v, want the one launched first", pools)
+		}
+		if label, want := got.Labels[v1alpha1.VKEPrivateOnlyLabelKey], strconv.FormatBool(launchedPrivate); label != want {
+			t.Errorf("private-only is %q, want %q", label, want)
+		}
+	}
+}
+
+// Get and List say of a node what Create said of it, also for a VPC-only pool.
+func TestGetAndListKnowAPrivateNode(t *testing.T) {
+	for _, vpcOnly := range []bool{false, true} {
+		e := newEnv(t.Fatalf, defaultPlans)
+		e.nodeClass.Spec.VPCOnly = &vpcOnly
+		if err := e.kube.Update(e.ctx, e.nodeClass); err != nil {
+			t.Fatal(err)
+		}
+		claim := e.claim("1", "1Gi")
+		created, err := e.cp.Create(e.ctx, claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.record(claim, created)
+		got, err := e.cp.Get(e.ctx, created.Status.ProviderID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, err := e.cp.List(e.ctx)
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("List = %+v, %v", listed, err)
+		}
+		want := strconv.FormatBool(vpcOnly)
+		for from, nodeClaim := range map[string]*karpv1.NodeClaim{"Create": created, "Get": got, "List": listed[0]} {
+			if label := nodeClaim.Labels[v1alpha1.VKEPrivateOnlyLabelKey]; label != want {
+				t.Errorf("vpcOnly %v: %s says private-only is %q, want %q", vpcOnly, from, label, want)
+			}
+		}
+	}
+}
+
 // replaceOr is the status for a drift reason, or for none.
 func replaceOr(reason corecloudprovider.DriftReason) corecloudprovider.DriftStatus {
 	if reason == "" {
@@ -673,10 +737,9 @@ func TestCreateChoosesACheapestFittingPlan(t *testing.T) {
 }
 
 // Property: a VPC-only NodeClass offers the same instance types as any
-// other, differing in one thing only: the private-only label, which VKE was
-// seen to set to "false" on nodes that are not VPC-only, is declared absent,
-// since its value on a VPC-only node has not been observed. The shared
-// catalogue is not changed by it.
+// other, differing in one thing only: the private-only label, which VKE sets
+// to "true" on a VPC-only node and to "false" on others (seen 2026-12-31). The
+// shared catalogue is not changed by it.
 func TestVPCOnlyChangesOnlyThePrivateOnlyLabel(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		plans := rapid.SliceOfN(fake.GenPlan(), 1, 10).Draw(t, "plans")
@@ -708,8 +771,8 @@ func TestVPCOnlyChangesOnlyThePrivateOnlyLabel(t *testing.T) {
 					if req.Len() != 1 || !req.Has("false") {
 						t.Fatalf("%s: private-only = %s when not VPC-only, want exactly \"false\"", a.Name, req)
 					}
-					if other.Operator() != corev1.NodeSelectorOpDoesNotExist {
-						t.Fatalf("%s: private-only = %s when VPC-only, want it declared absent", a.Name, other)
+					if other.Len() != 1 || !other.Has("true") {
+						t.Fatalf("%s: private-only = %s when VPC-only, want exactly \"true\"", a.Name, other)
 					}
 					continue
 				}

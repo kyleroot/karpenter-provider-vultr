@@ -43,15 +43,17 @@ const (
 
 	// Labels VKE itself sets on every node, seen on 2026-12-22 on VKE
 	// v1.36.8 with value "false" on vc2 plans in pools that were not
-	// VPC-only. They are advertised for the same reason as the kube-proxy
-	// label, and only with the values that were seen: what a GPU plan or a
-	// VPC-only pool gets has not been observed, so there the label is
-	// declared absent rather than guessed.
+	// VPC-only. On a node of a VPC-only pool private-only-node is "true"
+	// (seen 2026-12-31). They are advertised for the same reason as the
+	// kube-proxy label, and only with the values that were seen: what a GPU
+	// plan gets has not been observed, so there the label is declared absent
+	// rather than guessed.
 
 	// VKEGPULabelKey says whether the node has a GPU.
 	VKEGPULabelKey = "vke.vultr.com/gpu"
 	// VKEPrivateOnlyLabelKey says whether the node has only a private
-	// address.
+	// address. VKE's Calico DaemonSets select on it: calico-node-private
+	// runs where it is "true", calico-node elsewhere.
 	VKEPrivateOnlyLabelKey = "vke.vultr.com/private-only-node"
 	// VultrBareMetalLabelKey says whether the node is a bare metal server.
 	// The provider offers no bare metal plans.

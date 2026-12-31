@@ -2,14 +2,14 @@
 
 Terraform for a small VKE cluster to test the provider on, and to tear it down again.
 
-**This spends money.** The control plane is free, but the system node and every node Karpenter launches bill by the hour until they are destroyed. With the defaults that is one `vc2-2c-4gb` node, a few cents an hour, and a NAT Gateway, plus whatever the test launches. The gateway is $0.03 an hour, or about $21.90 for a month of 730 hours (the price the maintainer gave on 2026-12-31; it was not on the pages of Vultr's documentation read the day before). Once it is there, `terraform output nat_gateway_monthly` says what Vultr charges.
+**This spends money.** The control plane is free, but the system node and every node Karpenter launches bill by the hour until they are destroyed. With the defaults that is one `vc2-2c-4gb` node, a few cents an hour, and a NAT Gateway, plus whatever the test launches. The gateway is $0.03 an hour, or about $21.90 for a month of 730 hours (the price the maintainer gave on 2026-12-31; it was not on the pages of Vultr's documentation read the day before). Once it is there, `terraform output nat_gateway_monthly` says what Vultr charges: $20 a month on 2026-12-31.
 
-This configuration was applied and destroyed on 2026-11-30; destroying the cluster also removed its instances and its VPC. It was applied again on 2026-12-22 for the live suite. That time one Karpenter pool was stuck `pending`, and the API refuses to delete a cluster in that state, so `terraform destroy` could not finish (see [Operations](../../docs/operations.md#cleaning-up-by-hand)). A failed destroy also removes the local `kubeconfig` file, because Terraform deletes it before the cluster; `terraform apply` writes it again, and `hack/e2e/down.sh` keeps a copy. On 2026-12-30 it was applied in `ord` and destroyed again with nothing left behind.
+This configuration was applied and destroyed on 2026-11-30; destroying the cluster also removed its instances and its VPC. It was applied again on 2026-12-22 for the live suite. That time one Karpenter pool was stuck `pending`, and the API refuses to delete a cluster in that state, so `terraform destroy` could not finish (see [Operations](../../docs/operations.md#cleaning-up-by-hand)). A failed destroy also removes the local `kubeconfig` file, because Terraform deletes it before the cluster; `terraform apply` writes it again, and `hack/e2e/down.sh` keeps a copy. On 2026-12-30 it was applied in `ord` and destroyed again with nothing left behind. On 2026-12-31 the same was done with the NAT Gateway, and `terraform destroy` ended with an error: the gateway cannot be removed while the cluster's instances are still going. `hack/e2e/down.sh` goes on by itself and removes it; after a `terraform destroy` by hand, run it again a minute later.
 
 ## What it creates
 
 - A VKE cluster (`karpenter-test` in `ewr` by default).
-- A network (VPC) with a NAT Gateway, both named after the cluster. The nodes of the system pool have no public address and call out through the gateway. Not yet tried on Vultr (written 2026-12-30 from its documentation and the Terraform provider's schema). `-var private_nodes=false` leaves both out.
+- A network (VPC) with a NAT Gateway, both named after the cluster. The nodes of the system pool have no public IPv4 address and call out through the gateway. First used on 2026-12-31, in `ord`. `-var private_nodes=false` leaves both out.
 - One node pool, `system`, for Karpenter's own pods. Karpenter does not manage it.
 - A `kubeconfig` file in this directory, readable only by you.
 
@@ -64,7 +64,7 @@ The listing has been run against a real account. The delete was run once, on 202
 | `kubernetes_version` | `v1.36.8+1` | Must be one Vultr currently offers. Vultr retires versions every few weeks, so the default goes stale: pass `-var kubernetes_version=$(../vke-version.py v1.36)` for the newest patch of a minor |
 | `system_plan` | `vc2-2c-4gb` | Plan of the system pool |
 | `system_nodes` | `1` | Nodes in the system pool |
-| `private_nodes` | `true` | A network with a NAT Gateway, and system nodes without a public address |
+| `private_nodes` | `true` | A network with a NAT Gateway, and system nodes without a public IPv4 address |
 | `kubeconfig_path` | `./kubeconfig` | Where the kubeconfig is written |
 
 Override with `-var`, for example `terraform apply -var region=ams`.

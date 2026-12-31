@@ -570,6 +570,58 @@ var _ = Describe("Limits, daemons and storage", func() {
 		}
 	})
 
+	// VKE runs calico-node on ordinary nodes and calico-node-private on
+	// private ones, each asking for 250m CPU (seen 2026-12-31 on v1.36.8).
+	// Left out of the sizing, it made Karpenter launch six nodes in a row that
+	// were too small for one pod.
+	It("sizes a private node for VKE's calico-node-private", func() {
+		small := []vultr.Plan{plan("vc2-1c-2gb", "vc2", 1, 2048, 0.014), plan("vc2-2c-2gb", "vc2", 2, 2048, 0.021)}
+		api.SetPlans(append(small, plans...))
+		Expect(instanceTypes.RefreshPlans(ctx)).To(Succeed())
+		linux := corev1.NodeSelectorRequirement{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{"linux"}}
+		private := func(op corev1.NodeSelectorOperator, values ...string) corev1.NodeSelectorTerm {
+			return corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
+				linux, {Key: v1alpha1.VKEPrivateOnlyLabelKey, Operator: op, Values: values},
+			}}
+		}
+		for name, terms := range map[string][]corev1.NodeSelectorTerm{
+			"calico-node":         {private(corev1.NodeSelectorOpDoesNotExist), private(corev1.NodeSelectorOpIn, "false")},
+			"calico-node-private": {private(corev1.NodeSelectorOpIn, "true")},
+		} {
+			ds := coretest.DaemonSet(coretest.DaemonSetOptions{ObjectMeta: metav1.ObjectMeta{Name: name}, PodOptions: coretest.PodOptions{
+				ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m")}},
+			}})
+			ds.Spec.Template.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+				RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: terms},
+			}}
+			ExpectApplied(ctx, env.Client, ds)
+		}
+		// kube-proxy
+		ExpectApplied(ctx, env.Client, coretest.DaemonSet(coretest.DaemonSetOptions{PodOptions: coretest.PodOptions{
+			ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")}},
+		}}))
+		// An ordinary NodePool that Karpenter looks at first. calico-node has
+		// two alternative terms, and Karpenter drops the first for good when it
+		// does not fit a NodePool. So had the label only been declared absent,
+		// calico-node would be counted here by chance if this NodePool were not
+		// there, as in the first live run of the scenario.
+		ordinary := nodeClass.DeepCopy()
+		ordinary.ObjectMeta = metav1.ObjectMeta{Name: "ordinary"}
+		other := nodePool.DeepCopy()
+		other.ObjectMeta = metav1.ObjectMeta{Name: "ordinary"}
+		other.Spec.Template.Spec.NodeClassRef.Name = ordinary.Name
+		weight := int32(10)
+		other.Spec.Weight = &weight
+		vpcOnly := true
+		nodeClass.Spec.VPCOnly = &vpcOnly
+		ExpectApplied(ctx, env.Client, nodeClass, ordinary, other)
+
+		// 100m + 250m + 500m is more than the 800m a vc2-1c-2gb offers.
+		_, node := launch(pod("500m", "256Mi", map[string]string{karpv1.NodePoolLabelKey: nodePool.Name}))
+		Expect(poolPlans()).To(Equal([]string{"vc2-2c-2gb"}))
+		Expect(node.Labels).To(HaveKeyWithValue(v1alpha1.VKEPrivateOnlyLabelKey, "true"))
+	})
+
 	Context("beside VKE's calico-typha", func() {
 		// What the live run of 2026-12-30 showed on VKE v1.36.8: DaemonSets
 		// that ask for 350m CPU on each node, and calico-typha, a Deployment
