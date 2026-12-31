@@ -32,7 +32,8 @@ import (
 //
 // Each node or shortage counts once. The time is therefore over even if the
 // node never comes, and the plan is tried again, in another pool if the first
-// still cannot grow. It is over early when one of the nodes comes after all.
+// still cannot grow. It is over early when one of the nodes comes after all,
+// unless another is given up on in the same look.
 
 // judge marks the plans of which a node has to be given up on, and ends that
 // for those of which one has come after all. The caller holds mu, and has
@@ -46,6 +47,8 @@ func (p *Provider) judge(ctx context.Context, v *view) {
 			delete(p.stuckKnown, id)
 		}
 	}
+	cameIn := map[string]string{} // by plan, a pool in which one has come
+	failed := map[string]bool{}   // plans of which one is given up on now
 	for _, pool := range v.pools {
 		if !Shared(pool) || pool.Status == statusDeleting {
 			continue
@@ -73,12 +76,13 @@ func (p *Provider) judge(ctx context.Context, v *view) {
 				missing = m.size(pool) - len(m.present(pool))
 			}
 		}
-		if came && p.unavailable.Delivered(pool.Plan) {
-			log.FromContext(ctx).Info("a node that had been given up on has come; its plan is used again", "plan", pool.Plan, "node-pool-id", pool.ID)
+		if came {
+			cameIn[pool.Plan] = pool.ID
 		}
 		if missing == 0 && stuck == 0 {
 			continue
 		}
+		failed[pool.Plan] = true
 		avoid := Undelivered
 		if p.deadPools(pool.Plan, v) >= manyDeadPools {
 			avoid = UndeliveredOften
@@ -86,6 +90,11 @@ func (p *Provider) judge(ctx context.Context, v *view) {
 		until := p.unavailable.MarkUndelivered(pool.Plan, avoid)
 		log.FromContext(ctx).Error(nil, "VKE accepted a request for nodes that did not come; their plan is avoided for a while",
 			"plan", pool.Plan, "node-pool-id", pool.ID, "never-listed", missing, "still-pending", stuck, "until", until)
+	}
+	for plan, poolID := range cameIn {
+		if !failed[plan] && p.unavailable.Delivered(plan) {
+			log.FromContext(ctx).Info("a node that had been given up on has come; its plan is used again", "plan", plan, "node-pool-id", poolID)
+		}
 	}
 }
 
@@ -96,12 +105,17 @@ func (p *Provider) judge(ctx context.Context, v *view) {
 func (p *Provider) newlyStuck(pool vultr.NodePool, v *view) int {
 	stuck := 0
 	for _, node := range pool.Nodes {
-		if _, pending := p.pendingSince[node.ID]; !pending || p.stuckKnown[node.ID] {
+		if _, pending := p.pendingSince[node.ID]; !pending {
 			continue
 		}
 		holder, held := v.holder[node.ID]
+		stuckNow := p.stuck(node.ID, p.clock.Now())
 		switch {
-		case p.stuck(node.ID, p.clock.Now()):
+		case p.stuckKnown[node.ID]:
+			if !stuckNow && held && !holder.Deleting {
+				delete(p.stuckKnown, node.ID) // somebody waits for it again
+			}
+		case stuckNow:
 			p.stuckKnown[node.ID] = true
 			stuck++
 		case v.before.first && (!held || holder.Deleting):

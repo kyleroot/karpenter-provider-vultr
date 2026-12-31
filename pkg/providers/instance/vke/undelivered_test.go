@@ -234,3 +234,87 @@ func TestPoolsDoNotPileUpWhileNothingIsDelivered(t *testing.T) {
 	}
 	f.mustLaunch(t, "last")
 }
+
+// Old trouble in a pool counts from the moment that a launch relies on that
+// pool again, whether it waits for the missing node or makes the pool grow.
+func TestOldTroubleCountsOnceALaunchReliesOnIt(t *testing.T) {
+	for _, launches := range []int{1, 2} {
+		t.Run(fmt.Sprintf("launches=%d", launches), func(t *testing.T) {
+			f := newFixture()
+			f.mustLaunch(t, "a")
+			f.api.NodeDelay = never
+			f.mustNotLaunch(t, "b", instance.ErrPending)
+			f.cluster.remove("b")
+			f.restart()
+			f.look(t)
+			f.clock.Step(3 * time.Minute) // the pool may be changed again
+			for i := range launches {
+				f.mustNotLaunch(t, fmt.Sprint("c", i), instance.ErrPending)
+			}
+			f.wantSizes(t, 1+launches)
+			f.clock.Step(time.Minute)
+			f.mustNotLaunch(t, "c0", instance.ErrInsufficientCapacity)
+			f.wantAvoided(t, true)
+			f.wantSizes(t, 1+launches)
+		})
+	}
+}
+
+// In one look, a node comes late in one pool, and a node of the same plan is
+// given up on in another. The plan is avoided, in whatever order the pools are
+// listed.
+func TestANodeThatComesDoesNotHideOneThatDoesNot(t *testing.T) {
+	for _, first := range []string{"", "other"} {
+		t.Run("first="+first, func(t *testing.T) {
+			f := newFixture()
+			launch := func(uid, tag string, want error) {
+				t.Helper()
+				req := request(uid)
+				req.Tag = tag
+				if _, err := f.launch(req); !errors.Is(err, want) {
+					t.Fatalf("launch of %s: %v, want %v", uid, err, want)
+				}
+			}
+			launch("a", "", nil)
+			launch("b", "other", nil)
+			second := map[string]string{"": "other", "other": ""}[first]
+			f.api.NodeDelay = 1
+			launch("c", first, instance.ErrPending)
+			f.clock.Step(time.Minute)
+			f.api.NodeDelay = never
+			launch("d", second, instance.ErrPending)
+			f.clock.Step(3 * time.Minute)
+			f.look(t)
+			f.wantAvoided(t, true) // for c
+			f.clock.Step(time.Minute)
+			f.api.Tick()
+			f.look(t)
+			f.wantAvoided(t, true) // for d
+			f.clock.Step(vke.Undelivered - time.Second)
+			f.wantAvoided(t, true)
+		})
+	}
+}
+
+// The same goes for an old node that is still pending, once a launch has been
+// given it.
+func TestAnOldPendingNodeCountsOnceALaunchHasIt(t *testing.T) {
+	f := newFixture()
+	f.api.NeverActive = true
+	old := f.mustLaunch(t, "a")
+	f.cluster.remove("a")
+	f.restart()
+	f.look(t)
+	f.clock.Step(3 * time.Minute)
+	if inst := f.mustLaunch(t, "b"); inst.ID != old.ID {
+		t.Fatalf("b got %s, want the old node %s", inst.ID, old.ID)
+	}
+	f.look(t)
+	f.wantAvoided(t, false)
+	f.clock.Step(vke.StuckNodeAfter - 3*time.Minute)
+	f.look(t)
+	f.wantAvoided(t, true)
+	f.clock.Step(vke.Undelivered)
+	f.look(t)
+	f.wantAvoided(t, false)
+}

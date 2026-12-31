@@ -55,10 +55,10 @@ A pool cannot grow while its autoscaler is on; while a node of it has been pendi
 
 - Without it, the provider went on to another pool of the same plan, and with VKE delivering nothing made a pool every four or five minutes, while Karpenter never tried another plan.
 - Launches that wait for such a node get an insufficient-capacity error at once, and Karpenter goes on to the next plan that fits. In a batch that was partly delivered, only those without a node do.
-- Each missing or stuck node counts once, so the pause ends by itself and the plan is tried again, in a new pool if the old one still cannot grow. It ends early if one of the nodes comes after all. That node goes to a launch that wants it, or is garbage collected. No pool is made smaller.
+- Each missing or stuck node counts once, so the pause ends by itself and the plan is tried again, in a new pool if the old one still cannot grow. It ends early if one of the nodes comes after all, unless another is given up on at that moment. That node goes to a launch that wants it, or is garbage collected. No pool is made smaller.
 - If the plan has three or more pools without a working node that VKE does not let go, it is avoided for an hour instead. They would otherwise pile up while a NodePool allows only that plan.
 - Nodes that run are not touched: core is still shown the plan, as one with nothing available. Once the pause is over, consolidation may replace a dearer node that was launched meanwhile, as after any shortage.
-- A restart forgets the pause, and the 4 and 15 minutes start again. Trouble that is there at the start and that no NodeClaim waits for does not count again.
+- A restart forgets the pause, and the 4 and 15 minutes start again. Trouble that is there at the start and that no NodeClaim waits for does not count again, unless a later one comes to rely on the same node or pool.
 
 NodeClaims that arrive while a pool grows begin again at step 2, and find either a free node or a pool to grow further. After a clear refusal (out of stock, quota, any 4xx but the one about the name) the launch is forgotten and the next attempt may choose another plan. After a lost or unclear answer, or when VKE says that the name of the pool is taken, since an earlier creation may have come through, it is remembered, and the next attempt first looks for a node of the first kind.
 

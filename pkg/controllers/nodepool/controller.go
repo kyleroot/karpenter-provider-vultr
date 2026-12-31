@@ -38,7 +38,9 @@ const (
 	RecheckAfter = time.Minute
 	// repeatNotAllowed and repeatNoPlan are how often a warning is repeated
 	// while the problem lasts: events expire. The second names times, which
-	// are ten minutes ahead for a plan of which no node came.
+	// are ten minutes ahead for a plan of which no node came. It is not
+	// repeated sooner when they change: a plan that VKE refuses again and
+	// again has new times every few minutes.
 	repeatNotAllowed = 15 * time.Minute
 	repeatNoPlan     = 10 * time.Minute
 

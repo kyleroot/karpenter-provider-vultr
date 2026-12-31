@@ -353,6 +353,10 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 		}
 		r := p.room(pool, v)
 		lacking -= r.coming
+		if r.coming > 0 {
+			// Nodes that were not waited for at the first look are now.
+			p.memoryOf(pool.ID).shortKnown = false
+		}
 		wait = wait || r.wait
 		if r.canGrow {
 			growable = append(growable, pool)
