@@ -1741,5 +1741,64 @@ class AlertsCheck(unittest.TestCase):
             self.assertEqual(run.call_args_list[0].args[0][:5], ["go", "run", "promtool", "check", "rules"])
 
 
+class PublishChart(unittest.TestCase):
+    """hack/publish-chart.sh, with a helm that only notes how it was called."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        (self.dir / "hack").mkdir()
+        shutil.copy(HACK / "publish-chart.sh", self.dir / "hack")
+        self.chart = self.dir / "charts/karpenter-provider-vultr/Chart.yaml"
+        self.chart.parent.mkdir(parents=True)
+        self.calls = self.dir / "calls"
+        helm = self.dir / "helm"
+        helm.write_text('#!/usr/bin/env bash\necho "$*" >>"$CALLS"\nexit "${HELM_STATUS:-0}"\n')
+        helm.chmod(0o755)
+
+    def run_script(self, *args, version="0.1.0", app="0.1.0", **env):
+        self.chart.write_text(f"apiVersion: v2\nname: x\nversion: {version}\nappVersion: {app}\n")
+        self.calls.write_text("")
+        done = subprocess.run([str(self.dir / "hack/publish-chart.sh"), *args], text=True, timeout=60, check=False,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={
+                                  "PATH": "/usr/bin:/bin", "CALLS": str(self.calls), "HELM": f"{self.dir}/helm", **env})
+        return done.returncode, done.stdout, self.calls.read_text()
+
+    def test_publishes_the_version_of_the_tag(self):
+        for version in ("0.1.0", "0.2.0-rc.1", "10.20.30"):
+            status, text, calls = self.run_script("publish", f"v{version}", version=version, app=f'"{version}"')
+            self.assertEqual(status, 0, text)
+            package, push = calls.splitlines()
+            self.assertTrue(package.startswith("package charts/karpenter-provider-vultr "), package)
+            self.assertRegex(push, rf"^push .*/karpenter-provider-vultr-{re.escape(version)}\.tgz oci://ghcr\.io/kyleroot/charts$")
+
+    def test_check_publishes_nothing(self):
+        status, _, calls = self.run_script("check", "v0.1.0")
+        self.assertEqual((status, calls), (0, ""))
+
+    def test_refuses_any_tag_but_the_charts_version(self):
+        rnd = random.Random(1)
+        parts = lambda: ".".join(str(rnd.randrange(3)) for _ in range(3))
+        for _ in range(40):
+            tag, version, app = parts(), parts(), parts()
+            status, text, calls = self.run_script("publish", f"v{tag}", version=version, app=app)
+            self.assertEqual(status == 0, tag == version == app, text)
+            self.assertEqual(bool(calls), status == 0)
+        for tag in ("0.1.0", "v0.1", "v0.1.0+1", "v0.1.0 x", "", "main", "v0.1.0/x"):
+            status, _, calls = self.run_script("publish", tag, version=tag.removeprefix("v"), app=tag.removeprefix("v"))
+            self.assertNotEqual((status, calls), (0, ""), tag)
+            self.assertEqual(calls, "", tag)
+
+    def test_a_failing_helm_fails(self):
+        status, _, calls = self.run_script("publish", "v0.1.0", HELM_STATUS="1")
+        self.assertNotEqual(status, 0)
+        self.assertEqual(len(calls.splitlines()), 1)
+
+    def test_wrong_use(self):
+        for args in ((), ("publish",), ("push", "v0.1.0")):
+            status, _, calls = self.run_script(*args)
+            self.assertEqual((status, calls), (2, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

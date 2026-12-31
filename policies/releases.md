@@ -18,6 +18,15 @@ A **clean run** is one run of the live suite in which S01 to S22 all pass on a s
 
 The open issues are in the milestone [v0.1.0 (alpha)](https://github.com/kyleroot/karpenter-provider-vultr/milestone/1).
 
+## Making a release
+
+A release is a git tag, `v` and the version, on a commit of `main` whose checks are green. The maintainer makes it, or says to.
+
+1. `version` and `appVersion` in `charts/karpenter-provider-vultr/Chart.yaml` are the new version, in a pull request like any other.
+2. Tag the merged commit. The `image` workflow publishes the image, and after it the chart, to `oci://ghcr.io/kyleroot/charts/karpenter-provider-vultr`. It publishes neither if the tag is not the chart's version (`hack/publish-chart.sh`). It does not check that CI passed; look first.
+3. Install from what was published as [Installation](../docs/installation.md#from-a-release) says, without a clone and without a login. GitHub makes a new package private (its documentation, read 2026-12-31), so after the first release the maintainer has to make the chart's package public once.
+4. A published version is never changed: a mistake is fixed with the next version, not by moving the tag.
+
 ## Beta
 
 All of these are required:

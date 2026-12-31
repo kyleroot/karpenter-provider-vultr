@@ -8,7 +8,7 @@ weight: 2
 **There is no release yet.** What there is:
 
 - **Container images** at `ghcr.io/kyleroot/karpenter-provider-vultr`, for `linux/amd64` only, which anyone can pull without signing in (checked on 2026-12-27). One is built from each push to `main` and tagged `sha-` and the first seven characters of its last commit. They are for testing, and are published without waiting for the commit's checks. There is no version tag and no `latest`.
-- **The Helm chart**, in this repository only. It is not published to a chart repository. It has been installed on two real clusters, on 2026-12-30 and 2026-12-31 (VKE v1.36.8, `ord`), with one replica, and ran the live suite there. Two replicas have not yet been tested on VKE.
+- **The Helm chart**, in this repository only. From the first release on it is also published to GitHub's container registry, at `oci://ghcr.io/kyleroot/charts/karpenter-provider-vultr` (set up on 2026-12-31, not yet used). It has been installed on two real clusters, on 2026-12-30 and 2026-12-31 (VKE v1.36.8, `ord`), with one replica, and ran the live suite there. Two replicas have not yet been tested on VKE.
 
 Expect these steps to change.
 
@@ -26,7 +26,30 @@ Leave the VKE autoscaler off for pools Karpenter creates. Karpenter creates them
 
 ## Install the chart
 
-Until there is a release, name the image yourself: the chart's default tag, `v0.1.0`, does not exist yet. Install the chart from a clone of `main`, and use the image of the same commit:
+First give the API key to the cluster:
+
+```sh
+kubectl create namespace karpenter
+kubectl -n karpenter create secret generic vultr-api-key --from-literal=api-key="$VULTR_API_KEY"
+```
+
+### From a release
+
+**This works from the first release on, `v0.1.0`, which does not exist yet.** Until then, install [from a clone](#from-a-clone).
+
+```sh
+version=0.1.0
+helm install karpenter oci://ghcr.io/kyleroot/charts/karpenter-provider-vultr --version "$version" \
+  --namespace karpenter \
+  --set vultr.clusterID="<your VKE cluster id>" \
+  --set vultr.apiKey.existingSecret=vultr-api-key
+```
+
+The chart uses the image of its own version. No clone and no login are needed.
+
+### From a clone
+
+For a commit of `main` that is not a release. Install the chart from the clone, and name the image of the same commit, because the chart's default is the image of a release:
 
 ```sh
 git clone https://github.com/kyleroot/karpenter-provider-vultr
@@ -37,15 +60,14 @@ tag="sha-$(git rev-parse HEAD | cut -c1-7)"
 Look up the commit on GitHub first: its checks should be green. The image takes some minutes to appear after a push.
 
 ```sh
-kubectl create namespace karpenter
-kubectl -n karpenter create secret generic vultr-api-key --from-literal=api-key="$VULTR_API_KEY"
-
 helm install karpenter charts/karpenter-provider-vultr \
   --namespace karpenter \
   --set vultr.clusterID="<your VKE cluster id>" \
   --set vultr.apiKey.existingSecret=vultr-api-key \
   --set controller.image.tag="$tag"
 ```
+
+### Either way
 
 To run the image from a registry of your own, set `controller.image.repository`, and `imagePullSecrets` if it needs a login.
 
@@ -77,13 +99,24 @@ The other values are those of Karpenter's own chart (replicas, resources, log le
 
 ### Upgrading the chart
 
-Helm installs the CRDs in the chart's `crds/` directory on first install but does not upgrade them. Apply them yourself before upgrading:
+Helm installs the CRDs in the chart's `crds/` directory on first install but does not upgrade them. Apply those of the new version yourself first, then upgrade:
+
+```sh
+chart=oci://ghcr.io/kyleroot/charts/karpenter-provider-vultr
+version=0.2.0      # the version to upgrade to
+helm show crds "$chart" --version "$version" | kubectl apply --server-side -f -
+helm upgrade karpenter "$chart" --version "$version" --namespace karpenter --reset-then-reuse-values
+```
+
+From a clone, apply the directory instead, and upgrade from the same clone with `controller.image.tag` set to its commit as above:
 
 ```sh
 kubectl apply --server-side -f charts/karpenter-provider-vultr/crds/
 ```
 
-Then upgrade from the same clone, with `controller.image.tag` set to its commit as above. If you pass `--reuse-values` to `helm upgrade`, pass `--reset-then-reuse-values` instead: the former leaves out the new chart's defaults.
+These flags keep the values you set before. If you first installed from a clone, add `--set controller.image.tag=` when you go over to a release, or the old image stays.
+
+An upgrade from one version of the chart to another has not yet been tested on a real cluster (2026-12-31). If you pass `--reuse-values` to `helm upgrade`, pass `--reset-then-reuse-values` instead: the former leaves out the new chart's defaults.
 
 ### From Karpenter 1.15 to 1.16
 
@@ -97,12 +130,14 @@ Then upgrade from the same clone, with `controller.image.tag` set to its commit 
 
 ## Create a VultrNodeClass and a NodePool
 
-[`examples/default.yaml`](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/examples/default.yaml) is a starting point:
+[`examples/default.yaml`](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/examples/default.yaml) is a starting point. From a clone:
 
 ```sh
 kubectl apply -f examples/default.yaml
 kubectl get vultrnodeclass,nodepool
 ```
+
+Without one, download that file, from the tag of your release, and apply it.
 
 The VultrNodeClass should show `READY True` within a few seconds. [Resources](resources.md) describes both objects, and the [guides](guides/_index.md) show NodePools for common setups.
 

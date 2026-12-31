@@ -37,7 +37,7 @@ Unless an access policy limits its user, a Vultr API key gives access to the who
 ## The image and the chart
 
 - The image is built from `Dockerfile` onto a distroless base, and runs as a non-root user.
-- The `image` workflow publishes it, on a push to `main`, on a version tag, or when started by hand; never for a pull request. It is the only workflow that may write packages. An image tagged only `sha-` is for testing and is not a release. A version tag `v1.2.3` publishes the image tag `v1.2.3`, which is what the chart of that `appVersion` asks for; `make verify` checks that the two agree.
+- The `image` workflow publishes it, on a push to `main`, on a version tag, or when started by hand; never for a pull request. It is the only workflow that may write packages. An image tagged only `sha-` is for testing and is not a release. A version tag `v1.2.3` publishes the image tag `v1.2.3`, which is what the chart of that `appVersion` asks for; `make verify` checks that the two agree. On a version tag it publishes the chart as well, once the image is there: see [Making a release](releases.md#making-a-release).
 - The workflows that build the image keep the event that started them out of the log, the build record and the image: it holds names, email addresses and the text of the pull request. This is why the image has no provenance attestation.
 - The image carries the licence and notice files of everything compiled into it, in `/licenses` (`hack/licenses.sh`), and the chart carries `LICENSE` and `NOTICE`. `NOTICE` holds the notice of the pinned Karpenter release; `make verify` fails when it is out of date.
 - The Go release that builds the image should not be older than the one in `go.mod`.
