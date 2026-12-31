@@ -1,0 +1,15 @@
+# Makes the dearer plan the cheaper one, by far more than their prices are
+# apart. It names the NodePool, so that no other test's launches are changed.
+apiVersion: karpenter.sh/v1alpha1
+kind: NodeOverlay
+metadata:
+  name: e2e-overlay-price
+spec:
+  requirements:
+    - key: karpenter.sh/nodepool
+      operator: In
+      values: ["e2e-overlay-price"]
+    - key: node.kubernetes.io/instance-type
+      operator: In
+      values: ["vhf-2c-2gb"]
+  priceAdjustment: "-50%"

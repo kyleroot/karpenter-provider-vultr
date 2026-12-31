@@ -639,7 +639,7 @@ exit 0
         self.addCleanup(shutil.rmtree, self.dir)
         self.state = self.dir / "state"
         self.state.mkdir()
-        for name in ("up.sh", "down.sh", "gpu.sh", "survey.sh"):
+        for name in ("up.sh", "down.sh", "gpu.sh", "overlay.sh", "survey.sh"):
             self.write(f"hack/e2e/{name}", (HACK / "e2e" / name).read_text())
         self.write("bin/terraform", "#!/usr/bin/env bash\n" + self.TERRAFORM)
         self.write("bin/kubectl", "#!/usr/bin/env bash\n" + self.KUBECTL)
@@ -648,7 +648,7 @@ exit 0
         self.write("hack/e2e/image-exists.py", '#!/usr/bin/env bash\necho "image $*" >>"$CALLS"\nexit "${IMAGE_STATUS:-0}"\n')
         self.write("hack/vke-version.py", "#!/usr/bin/env bash\necho v1.36.8+1\n")
         self.write("hack/e2e/pools.py", '#!/usr/bin/env bash\necho "pools $*" >>"$CALLS"\necho "POOLS $VKE_CLUSTER_ID"\nexit "${POOLS_STATUS:-0}"\n')
-        self.write("hack/e2e/survey.py", '#!/usr/bin/env bash\necho "survey $*" >>"$CALLS"\nexit "${SURVEY_STATUS:-0}"\n')
+        self.write("hack/e2e/survey.py", '#!/usr/bin/env bash\necho "survey $*" >>"$CALLS"\necho "$SURVEY_OUT"\nexit "${SURVEY_STATUS:-0}"\n')
         self.write("bin/make", '#!/usr/bin/env bash\necho "make $*" >>"$CALLS"\nexit "${MAKE_STATUS:-0}"\n')
         self.write("hack/cleanup-account.py", '#!/usr/bin/env bash\necho "cleanup $*" >>"$CALLS"\necho "WHAT IS LEFT"\nexit "${CLEANUP_STATUS:-1}"\n')
 
@@ -735,6 +735,88 @@ exit 0
                 r"allowedPlanTypes=vc2\,vhf\,vhp\,voc\,vdm ", "E2E_SELECTOR=gpu=true", "delete nodepools.karpenter.sh e2e-gpu ",
                 "pools --nodepool e2e-gpu --expect 0", "allowedPlanTypes= ")]
             self.assertEqual(order, sorted(order))
+
+    @staticmethod
+    def overlay_prices(vc2, vhf):
+        """What the real survey.py prints for the two plans."""
+        plans = [{"id": f"{family}-2c-2gb", "type": family, "vcpu_count": 2, "ram": 2048, "disk": 1, "deploy_ondemand": True,
+                  "storage_type": "local_storage", "hourly_cost": 9, "location_cost": {"ord": {"hourly_cost": cost}}}
+                 for family, cost in (("vc2", vc2), ("vhf", vhf))]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            survey.main(["--region", "ord", "--plans", "vc2-2c-2gb,vhf-2c-2gb"],
+                        fetch=lambda path: {"plans": plans} if path.startswith("/plans") else {"available_plans": [p["id"] for p in plans]})
+        return out.getvalue()
+
+    @property
+    def OVERLAY(self):
+        return {"KUBECONFIG": "config", "VKE_CLUSTER_ID": "cluster-1", "SURVEY_OUT": self.overlay_prices(0.021, 0.025)}
+
+    OVERLAY_NODEPOOLS = ("e2e-overlay-price", "e2e-overlay-control", "e2e-overlay-resource")
+
+    def test_overlay_changes_nothing_if_a_plan_is_out_of_stock(self):
+        status, _, calls = self.run_script("overlay.sh", SURVEY_STATUS="1", **self.OVERLAY)
+        self.assertEqual(status, 1)
+        self.assertIn("survey --region ord --plans vc2-2c-2gb,vhf-2c-2gb\n", calls)
+        for command in ("helm", "make", "delete"):
+            self.assertNotIn(command, calls)
+
+    def test_overlay_changes_nothing_if_the_prices_do_not_suit(self):
+        for vc2, vhf in ((0.025, 0.021), (0.025, 0.025), (0.02, 0.04), (0.02, 0.05)):
+            status, out, calls = self.run_script("overlay.sh", **{**self.OVERLAY, "SURVEY_OUT": self.overlay_prices(vc2, vhf)})
+            self.assertEqual(status, 1)
+            self.assertIn("do not suit", out)
+            for command in ("helm", "make", "delete"):
+                self.assertNotIn(command, calls)
+
+    def test_overlay_has_one_limit_for_all_the_nodes_to_go(self):
+        self.write("hack/e2e/pools.py", '#!/usr/bin/env bash\necho "pools $*" >>"$CALLS"\nsleep 2\nexit 1\n')
+        _, _, calls = self.run_script("overlay.sh", E2E_OVERLAY_REMOVE_LIMIT="3", **self.OVERLAY)
+        waits = [int(w) for w in re.findall(r"^pools .*--wait (\d+)", calls, re.M)]
+        self.assertEqual(len(waits), 3)
+        self.assertGreater(waits[0], waits[1])
+        self.assertEqual(waits[2], 0)
+
+    def test_overlay_knows_what_the_scenarios_make(self):
+        script = (HACK / "e2e/overlay.sh").read_text()
+        plans, nodepools, removed = set(), set(), set()
+        for path in sorted((HACK.parent / "test/e2e").glob("overlay-*/*.yaml")):
+            text = path.read_text()
+            if path.name.startswith("nodepool"):
+                nodepools.update(re.findall(r"^kind: NodePool\nmetadata:\n  name: (\S+)", text, re.M))
+                plans.update(*(re.findall(r'"([^"]+)"', v) for v in re.findall(r"instance-type\n\s+operator: In\n\s+values: (.+)", text)))
+            elif not path.name.startswith("assert") and path.name != "chainsaw-test.yaml":
+                removed.update(re.findall(r"^kind: (?:DaemonSet|NodeOverlay)\nmetadata:\n  name: (\S+)", text, re.M))
+        self.assertEqual(set(re.search(r"^plans=(\S+)", script, re.M).group(1).split(",")), plans)
+        self.assertEqual(set(re.search(r"^nodepools=\((.+)\)", script, re.M).group(1).split()), nodepools)
+        self.assertEqual(nodepools, set(self.OVERLAY_NODEPOOLS))
+        self.assertEqual(len(removed), 3)
+        _, _, calls = self.run_script("overlay.sh", **self.OVERLAY)
+        for name in removed:
+            self.assertRegex(calls, rf"kubectl .*delete .* {name} ")
+
+    def test_overlay_always_removes_the_nodes_and_turns_the_gate_off(self):
+        for made, want in (("0", 0), ("2", 2)):
+            status, _, calls = self.run_script("overlay.sh", MAKE_STATUS=made, **self.OVERLAY)
+            self.assertEqual(status, want)
+            order = [calls.index(x) for x in (
+                "featureGates.nodeOverlay=true ", "E2E_SELECTOR=overlay=true", "delete nodepools.karpenter.sh e2e-overlay-price ",
+                *(f"pools --nodepool {name} --expect 0" for name in self.OVERLAY_NODEPOOLS),
+                "delete nodeoverlays.karpenter.sh ", "featureGates.nodeOverlay=false ")]
+            self.assertEqual(order, sorted(order))
+
+    def test_overlay_fails_loudly_if_a_node_is_left(self):
+        status, out, calls = self.run_script("overlay.sh", POOLS_STATUS="1", **self.OVERLAY)
+        self.assertEqual(status, 1)
+        for name in self.OVERLAY_NODEPOOLS:
+            self.assertIn(f"A NODE OF {name} IS LEFT", out)
+        self.assertIn("featureGates.nodeOverlay=false ", calls)
+
+    def test_overlay_says_if_the_gate_stays_on(self):
+        self.write("bin/helm", '#!/usr/bin/env bash\necho "helm $*" >>"$CALLS"\ncase "$*" in *nodeOverlay=false*) exit 1 ;; esac\n')
+        status, out, _ = self.run_script("overlay.sh", **self.OVERLAY)
+        self.assertEqual(status, 1)
+        self.assertIn("feature gate is still on", out)
 
     def survey_sh(self, up="", run="", down="", **env):
         """survey.sh, with up.sh, the survey and down.sh as stand-ins."""

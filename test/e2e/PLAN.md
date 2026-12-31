@@ -86,6 +86,8 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S21 | `scheduling-tight-fit` | passed (2026-12-30) | One node was launched, a `vc2-4c-8gb`. |
 | S22 | `lifecycle-expiry` | passed (2026-12-30) | |
 | S23 | `gpu-scale-up-down` | not yet run | New 2026-12-25. **Not part of `make e2e`**: only `hack/e2e/gpu.sh` runs it, see [run A](#a-one-gpu-node). Its manifests go through Karpenter's scheduler in the integration suite. |
+| S24 | `overlay-price` | not yet run | New 2026-12-30. **Not part of `make e2e`**, as is S25: only `hack/e2e/overlay.sh` runs them, see O29. |
+| S25 | `overlay-resource` | not yet run | New 2026-12-30. |
 
 One clean run of S01 to S22 on one commit is still wanted before the first alpha release, and three before beta: see [Release stages](../../policies/releases.md).
 
@@ -179,7 +181,7 @@ Each of these costs noticeably more or carries more risk, and waits for the owne
 | O16 | A VKE cluster upgrade with Karpenter's nodes in place. | [Run E](#e-a-cluster-upgrade), on the v1.35 cluster of run C ([#10](https://github.com/kyleroot/karpenter-provider-vultr/issues/10)) |
 | O27 | Do the [guides](../../docs/guides/_index.md) work as written? Apply each one's manifests in turn and do what the page says; take the "not yet tested live" line off a guide that held. | A few nodes for an hour or so, on top of the suite ([#36](https://github.com/kyleroot/karpenter-provider-vultr/issues/36)) |
 | O28 | Does a node of each family and size match what the provider predicts for it? | [Run B](#b-one-plan-of-each-family-and-size) ([#15](https://github.com/kyleroot/karpenter-provider-vultr/issues/15), [#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)) |
-| O29 | With `settings.featureGates.nodeOverlay=true`, does an overlay that makes another plan the cheapest change the plan launched, and does the node then stay? Does a resource added by an overlay work with a device plugin that offers it? | With O05, as it needs the chart: the NodeOverlay in [Resources](../../docs/resources.md#nodeoverlay), with an adjustment large enough to change the order, and one small pod. One or two nodes for half an hour, on top of the suite. The second part needs a device plugin and has no manifest yet ([#49](https://github.com/kyleroot/karpenter-provider-vultr/issues/49)) |
+| O29 | With `settings.featureGates.nodeOverlay=true`, does an overlay that makes another plan the cheapest change the plan launched, and does the node then stay? Does a resource added by an overlay work with a device plugin that offers it? | Only if agreed for the run: `hack/e2e/overlay.sh` (S24, S25) after step 6. It restarts the controller twice, so nothing else may run beside it. Three nodes, about 20 minutes and $0.07, or $0.14 if each passes an hour (`GET /v2/plans`, 2026-12-30: `vhf-2c-2gb` $0.025, `vc2-2c-2gb` $0.021). Tested offline: the launches, in the integration suite against the fake API; the scenarios' steps and the device plugin with a real kubelet, once by hand on a local cluster (Kubernetes v1.36.4) with a stand-in for Karpenter. Not tested: any of it on VKE, and Karpenter with a device plugin ([#49](https://github.com/kyleroot/karpenter-provider-vultr/issues/49)) |
 | O36 | With `settings.featureGates.nodeRepair=true`, is a node that stays NotReady replaced after thirty minutes, once, and does VKE agree to delete it? Can their shared pool grow meanwhile, or is a second pool made for the replacement? | VKE left such a node alone in O08 on 2026-12-30. Halt the instance of a Karpenter node that runs a pod, as in O08, and watch the NodeClaims, the events and the pool's `nodes`. Two nodes for about an hour. It may leave a node or a pool that VKE refuses to delete ([#47](https://github.com/kyleroot/karpenter-provider-vultr/issues/47)) |
 
 ### What a run cannot produce at will
@@ -405,7 +407,7 @@ What the provider does, and where each thing is tested. "Lower layers" are the u
 | Registration, and VKE putting pool taints back | `pkg/controllers/node`; integration "Registration on VKE" | S01, S17, O23, O31 |
 | Labels VKE sets, and DaemonSet sizing | Properties in `pkg/providers/instancetype`; integration "Limits, daemons and storage" | S15, S16, S21, O02; O15; GPU plans S23 |
 | Allocatable estimates and the `kubelet` field | Properties in `pkg/providers/instancetype`, with values measured on 2026-11-30 | O17, O28 |
-| NodeOverlays: prices and added resources, with the gate on and off | Unit and property in `pkg/cloudprovider`; integration "Node overlays"; the gate and the permissions in `make chart-test` | O29 |
+| NodeOverlays: prices and added resources, with the gate on and off | Unit and property in `pkg/cloudprovider`; integration "Node overlays" and "Live overlay scenarios"; the gate and the permissions in `make chart-test` | S24, S25, O29 |
 | GPU plans: how many GPUs, launched only for pods that ask | Unit, property and fuzz in `pkg/vultr`; integration "GPU plans", with S23's manifests | S23, O15 |
 | Ephemeral storage | Integration | S05 |
 | The capacity-type warning | `pkg/controllers/nodepool` | S06 |

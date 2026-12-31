@@ -1,0 +1,65 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: overlay-price
+  labels:
+    # Not "all": it needs the NodeOverlay feature gate, which is off by
+    # default, so it runs only through hack/e2e/overlay.sh.
+    overlay: "true"
+    category: overlay
+spec:
+  description: "A NodeOverlay that makes a dearer plan the cheaper one changes the plan launched, and the node stays; a NodePool the overlay does not name gets the plan that is really cheaper."
+  steps:
+    - name: create the NodePools, with no node yet, and the overlay
+      try:
+        - apply:
+            file: nodepools.yaml
+        - script:
+            content: |
+              set -e
+              test -z "$(kubectl get nodeclaims -l 'karpenter.sh/nodepool in (e2e-overlay-price,e2e-overlay-control)' -o name)"
+        - apply:
+            file: overlay.yaml
+        - assert:
+            timeout: 2m
+            file: assert-overlay-ready.yaml
+    - name: the overlay changes the plan of the one node and not of the other
+      try:
+        - apply:
+            file: workloads.yaml
+        - assert:
+            file: assert-nodes.yaml
+        - assert:
+            file: assert-ready.yaml
+        # The label is what Karpenter put on the node. This is VKE's word,
+        # leaving out nodes of other scenarios that no NodeClaim has yet.
+        - script:
+            content: |
+              ../../../hack/e2e/pools.py --nodepool e2e-overlay-price --expect 1 --wait 0 | grep -v 'no NodeClaim has it' | grep -F '(vhf-2c-2gb,' &&
+                ../../../hack/e2e/pools.py --nodepool e2e-overlay-control --expect 1 --wait 0 | grep -v 'no NodeClaim has it' | grep -F '(vc2-2c-2gb,'
+    # Consolidation looks 30 seconds after the last pod came or went. If it
+    # saw Vultr's prices, it would replace the dearer node.
+    - name: the nodes stay
+      try:
+        - script:
+            content: |
+              set -e
+              claims() { kubectl get nodeclaims -l 'karpenter.sh/nodepool in (e2e-overlay-price,e2e-overlay-control)' -o name | sort; }
+              before=$(claims)
+              test "$(echo "$before" | wc -l)" -eq 2
+              start=$(date +%s)
+              seen=0
+              while [ $(($(date +%s) - start)) -lt 300 ]; do
+                sleep 15
+                now=$(claims) || continue
+                [ "$now" = "$before" ] || { echo "before: $before"; echo "now: $now"; exit 1; }
+                seen=$((seen + 1))
+              done
+              test $seen -ge 10
+        - assert:
+            file: assert-ready.yaml
+      catch:
+        - script:
+            content: |
+              kubectl get events -A --field-selector involvedObject.kind=NodeClaim
+              kubectl describe nodeoverlays

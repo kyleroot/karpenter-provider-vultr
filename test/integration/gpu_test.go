@@ -87,7 +87,13 @@ func manifestObjects(path string) (out []*unstructured.Unstructured) {
 
 func scenarioPod(file, name string) *corev1.Pod {
 	GinkgoHelper()
-	raw, ok, err := unstructured.NestedMap(scenarioObjects(file)[0].Object, "spec", "template")
+	return workloadPod(scenarioObjects(file)[0], name)
+}
+
+// workloadPod makes a pod of a Deployment.
+func workloadPod(deployment *unstructured.Unstructured, name string) *corev1.Pod {
+	GinkgoHelper()
+	raw, ok, err := unstructured.NestedMap(deployment.Object, "spec", "template")
 	Expect(err).ToNot(HaveOccurred())
 	Expect(ok).To(BeTrue())
 	template := corev1.PodTemplateSpec{}

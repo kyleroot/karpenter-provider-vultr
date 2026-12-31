@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Node
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-overlay-price
+    karpenter.sh/initialized: "true"
+    node.kubernetes.io/instance-type: vhf-2c-2gb
+---
+apiVersion: v1
+kind: Node
+metadata:
+  labels:
+    karpenter.sh/nodepool: e2e-overlay-control
+    karpenter.sh/initialized: "true"
+    node.kubernetes.io/instance-type: vc2-2c-2gb

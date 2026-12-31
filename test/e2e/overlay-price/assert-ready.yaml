@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-overlay-price
+  namespace: default
+status:
+  readyReplicas: 1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-overlay-control
+  namespace: default
+status:
+  readyReplicas: 1
