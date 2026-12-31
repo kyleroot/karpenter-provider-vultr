@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the scripts in hack/, none of which can be tried for real
 without a cluster that costs money. Run with `make test-scripts`."""
+import datetime
 import importlib.machinery
 import importlib.util
 import contextlib
@@ -1087,6 +1088,23 @@ class Record(unittest.TestCase):
     def test_an_estimate_above_the_real_figure_is_marked(self):
         text = self.report(record.reduce([claim("a-1", "e2e-a", self.T0, node="n1", cpu="2")], [node("n1")], []))
         self.assertIn("ESTIMATE TOO HIGH: cpu", text)
+
+    def test_slow_nodes_are_pointed_out(self):
+        late = "2026-12-22T10:13:03Z"
+        text = self.report(record.reduce([claim("quick", "e2e-a", self.T0, self.T1), claim("late", "e2e-a", self.T0, late),
+                                          claim("lost", "e2e-a", self.T0)], [], []))
+        self.assertIn("late: SLOW NODE, registered after 783 s", text)
+        self.assertIn("lost: never seen to register", text)
+        self.assertNotIn("quick: ", text)
+        self.assertEqual(text.count("SLOW NODE"), 1)
+
+    def test_property_a_node_is_slow_only_above_the_limit(self):
+        start = datetime.datetime(2026, 12, 22, 10, tzinfo=datetime.timezone.utc)
+        rng = random.Random(86)
+        for s in [record.SLOW, record.SLOW + 1] + [rng.randrange(1200) for _ in range(200)]:
+            at = (start + datetime.timedelta(seconds=s)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            text = self.report(record.reduce([claim("a-1", "e2e-a", self.T0, at)], [], []))
+            self.assertEqual("SLOW NODE" in text, s > record.SLOW, s)
 
     def test_nothing_seen(self):
         self.assertIn("none seen", self.report())

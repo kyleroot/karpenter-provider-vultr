@@ -50,7 +50,7 @@ If time or money runs short, leave out step 7 first, then step 6. O12 to O16, O2
 
 ### The next run
 
-Not yet proposed. What it has to do is give the clean run: S01 to S22 on one commit, with nothing else beside it. When a node takes longer than five minutes to register, look at it while it is still there (O37).
+Not yet proposed. What it has to do is give the clean run: S01 to S22 on one commit, with nothing else beside it. A scenario waits 20 minutes for a node since 2026-12-31, 14 before, so that one slow node does not fail a run; `record.py report` names the slow ones. When a node takes longer than five minutes to register, look at it while it is still there (O37).
 
 Beyond that, a run of its own is needed for each of these: the GPU node (A), the other Kubernetes versions and the upgrades (C and E), the survey (B), the limits (D), O27, O33 to O36, and O39, for which `up.sh` first needs a setting for two replicas. Still open besides: O06, what is left of O23 and O26, and O40.
 
@@ -83,7 +83,7 @@ Run by `make e2e`. Each is a folder here; the README's table says what each veri
 | S09 | `consolidation-replace-node` | passed (2026-12-31) | Its first pass since plans with 1 vCPU are left out. On 2026-12-30 a `calico-typha` pod had led to a second small node (O10). |
 | S10 | `drift-nodeclass` | passed (2026-12-31) | |
 | S11 | `drift-nodepool-template` | passed (2026-12-31) | |
-| S12 | `drift-pool-altered` | not passed (2026-12-31) | Passed in the first suite of that day, the first time since the fix of [#82](https://github.com/kyleroot/karpenter-provider-vultr/issues/82): the new pool got a name of its own. Not passed in the second, on commit `1af6b45`: its first node registered after 783 seconds and was Ready after 830, and the scenario waits 14 minutes for the pod. The pool had not been altered yet (O37). |
+| S12 | `drift-pool-altered` | not passed (2026-12-31) | Passed in the first suite of that day, the first time since the fix of [#82](https://github.com/kyleroot/karpenter-provider-vultr/issues/82): the new pool got a name of its own. Not passed in the second, on commit `1af6b45`: its first node registered after 783 seconds and was Ready after 830, and the scenario waited 14 minutes for the pod (20 since). The pool had not been altered yet (O37). |
 | S13 | `lifecycle-rapid-delete-pending` | passed (2026-12-31) | |
 | S14 | `lifecycle-nodeclass-finalizer` | passed (2026-12-31) | |
 | S15 | `scheduling-vke-labels` | passed (2026-12-31) | With the expectation corrected on 2026-12-30 ([#84](https://github.com/kyleroot/karpenter-provider-vultr/issues/84)). |

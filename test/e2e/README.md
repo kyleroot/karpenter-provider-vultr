@@ -105,7 +105,7 @@ Keep the report with the run's results. With `--strict` it exits with an error i
 
 ### What the nodes were like
 
-Each scenario deletes its nodes when it ends. `hack/e2e/record.py` looks at the cluster every 15 seconds while the suite runs, and afterwards reports every NodeClaim with its plan and times, how Karpenter's estimate of allocatable resources compares with the node's own figure, and which of VKE's pods landed on Karpenter's nodes:
+Each scenario deletes its nodes when it ends. `hack/e2e/record.py` looks at the cluster every 15 seconds while the suite runs, and afterwards reports every NodeClaim with its plan and times, which nodes were slow to register, how Karpenter's estimate of allocatable resources compares with the node's own figure, and which of VKE's pods landed on Karpenter's nodes:
 
 ```sh
 hack/e2e/record.py watch ~/.local/state/karpenter-e2e/run.jsonl &

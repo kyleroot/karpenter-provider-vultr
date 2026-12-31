@@ -8,6 +8,7 @@ nodes were like can only be read while they exist.
 
 The report covers, for each NodePool, the NodeClaims that were made, in
 order, with their plans and how long each took to register and to be Ready;
+which of them were slow to register, or were never seen to;
 how Karpenter's estimate of a node's allocatable resources compares with
 what the node reported; and VKE's own pods, other than those of DaemonSets,
 that ran on Karpenter's nodes.
@@ -25,6 +26,9 @@ import time
 
 NODEPOOL = "karpenter.sh/nodepool"
 TYPE = "node.kubernetes.io/instance-type"
+# Nodes registered after 105 to 172 seconds in the live runs of 2026-12-31, but
+# for a few that took between 4 and 13 minutes.
+SLOW = 240
 RESOURCES = ("cpu", "memory", "ephemeral-storage", "pods")
 QUANTITY = re.compile(r"^(\d+(?:\.\d*)?|\.\d+)(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei|[eE][+-]?\d{1,2})?$")
 SCALE = {"m": 1e-3, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18,
@@ -91,11 +95,17 @@ def merge(looks):
     return seen
 
 
-def after(start, end):
+def seconds(start, end):
+    """The time between two timestamps, or None if one is missing."""
     if not start or not end:
-        return "-"
+        return None
     a, b = (datetime.datetime.fromisoformat(t.replace("Z", "+00:00")) for t in (start, end))
-    return f"{int((b - a).total_seconds())} s"
+    return int((b - a).total_seconds())
+
+
+def after(start, end):
+    s = seconds(start, end)
+    return "-" if s is None else f"{s} s"
 
 
 def overestimates(claim, node):
@@ -117,6 +127,16 @@ def report(seen, out=sys.stdout):
           f" ready {after(c['created'], c['ready']):<7} {name}")
     if not claims:
         p("  none seen")
+
+    slow = [(name, seconds(c["created"], c["registered"])) for name, c in claims]
+    p(f"\nSlow to register (more than {SLOW} s), and never seen to register")
+    for name, s in slow:
+        if s is None:
+            p(f"  {name}: never seen to register; expected only if it was deleted early on purpose")
+        elif s > SLOW:
+            p(f"  {name}: SLOW NODE, registered after {s} s")
+    if all(s is not None and s <= SLOW for _, s in slow):
+        p("  none")
 
     p("\nAllocatable: Karpenter's estimate, then what the node reported")
     compared = 0
