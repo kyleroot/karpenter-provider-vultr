@@ -673,10 +673,9 @@ func TestCreateChoosesACheapestFittingPlan(t *testing.T) {
 }
 
 // Property: a VPC-only NodeClass offers the same instance types as any
-// other, differing in one thing only: the private-only label, which VKE was
-// seen to set to "false" on nodes that are not VPC-only, is declared absent,
-// since its value on a VPC-only node has not been observed. The shared
-// catalogue is not changed by it.
+// other, differing in one thing only: the private-only label, which VKE sets
+// to "true" on a VPC-only node and to "false" on others (seen 2026-12-31). The
+// shared catalogue is not changed by it.
 func TestVPCOnlyChangesOnlyThePrivateOnlyLabel(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		plans := rapid.SliceOfN(fake.GenPlan(), 1, 10).Draw(t, "plans")
@@ -708,8 +707,8 @@ func TestVPCOnlyChangesOnlyThePrivateOnlyLabel(t *testing.T) {
 					if req.Len() != 1 || !req.Has("false") {
 						t.Fatalf("%s: private-only = %s when not VPC-only, want exactly \"false\"", a.Name, req)
 					}
-					if other.Operator() != corev1.NodeSelectorOpDoesNotExist {
-						t.Fatalf("%s: private-only = %s when VPC-only, want it declared absent", a.Name, other)
+					if other.Len() != 1 || !other.Has("true") {
+						t.Fatalf("%s: private-only = %s when VPC-only, want exactly \"true\"", a.Name, other)
 					}
 					continue
 				}

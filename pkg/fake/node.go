@@ -18,6 +18,7 @@ package fake
 
 import (
 	"maps"
+	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -50,11 +51,11 @@ func NodeFor(pool vultr.NodePool, region string) *corev1.Node {
 	labels[corev1.LabelInstanceTypeStable] = pool.Plan
 	labels[corev1.LabelTopologyRegion] = region
 	labels[KubeProxyReadyLabel] = "true"
-	// Seen on 2026-12-22 on vc2 plans in pools that were not VPC-only.
-	// What a GPU plan or a VPC-only pool gets has not been observed; the
-	// fake gives every pool the values that were seen.
+	// Seen on 2026-12-22 on vc2 plans, and private-only-node=true on
+	// 2026-12-31 in a VPC-only pool. What a GPU plan gets has not been
+	// observed; the fake gives every plan the value that was seen.
 	labels["vke.vultr.com/gpu"] = "false"
-	labels["vke.vultr.com/private-only-node"] = "false"
+	labels["vke.vultr.com/private-only-node"] = strconv.FormatBool(pool.VPCOnly)
 	labels["vultr.com/baremetal"] = "false"
 	return &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: pool.Nodes[0].Label, Labels: labels},

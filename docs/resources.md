@@ -58,7 +58,7 @@ spec:
 |---|---|---|---|
 | `tag` | string, up to 255 characters | Tag put on each node pool. VKE allows one tag per pool. | Replaces nodes (drift) |
 | `userData` | string, up to 64 KiB | Extra cloud-init in plain text, run on first boot. The provider base64-encodes it for the API. | Replaces nodes (drift) |
-| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. The VPC needs a [NAT Gateway](https://docs.vultr.com/how-to-deploy-a-vpc-only-vultr-kubernetes-engine-with-nat-gateway) for the nodes to reach the internet (Vultr's documentation, read 2026-12-26). Without one VKE refuses the node pool: 422 "VPC-only nodepools require a NAT Gateway" (seen on 2026-12-30, VKE v1.36.8 in `ord`). With one it is not yet tested. | Replaces nodes (drift) |
+| `vpcOnly` | boolean | `true` launches nodes with no public IPv4 address, reachable only on the cluster's VPC. The VPC needs a [NAT Gateway](https://docs.vultr.com/how-to-deploy-a-vpc-only-vultr-kubernetes-engine-with-nat-gateway) for the nodes to reach the internet (Vultr's documentation, read 2026-12-26). Without one VKE refuses the node pool: 422 "VPC-only nodepools require a NAT Gateway" (seen on 2026-12-30, VKE v1.36.8 in `ord`). With one the nodes join, seen on 2026-12-31 (VKE v1.36.8 in `ord`). They still have a public IPv6 address: see [Private nodes](#private-nodes). | Replaces nodes (drift) |
 | `poolReusePremiumPercent` | integer, 0 to 100 | How much more than the cheapest plan that fits a node may cost, in percent, if that lets it join an existing node pool. Default: 0. See [below](#specpoolreusepremiumpercent). | Affects new nodes and consolidation; not drift |
 | `kubelet` | object | What the nodes' kubelets reserve. See [below](#speckubelet). | Affects new scheduling decisions only |
 
@@ -127,6 +127,15 @@ spec:
 Karpenter then plans each new node with that much to spare, whatever its size, and uses 1-vCPU plans only for pods that ask for up to 200m CPU in all. The cost is up to 250m CPU and 256Mi of every node, also of those that never run `calico-typha`. The room is kept only in Karpenter's plan: once the node is ready, Karpenter goes by what the node reports, and later pods may use it. Changing `kubelet` replaces no existing node by drift.
 
 Both follow from how Karpenter chooses plans. Both were tested with Karpenter's scheduler against the fake Vultr API; neither has been tried on a real cluster (2026-12-30).
+
+### Private nodes
+
+With `vpcOnly: true` in a network with a NAT Gateway, nodes join, run pods and serve a `LoadBalancer` Service. Seen on 2026-12-31, on VKE v1.36.8 in `ord`:
+
+- The node has no public IPv4 address. VKE lists its private address under both `InternalIP` and `ExternalIP`.
+- **It has a public IPv6 address**, as other nodes do, and reaches the internet by it directly, not through the gateway. An access list that admits only the gateway's address therefore holds for IPv4 only. Pods have IPv4 addresses only, unless they use the host's network.
+- From another node of the cluster, neither the SSH port nor the kubelet's port of a private node answered on that IPv6 address. On an ordinary node the SSH port did. Other ports were not tried.
+- VKE runs `calico-node-private` there instead of `calico-node`, with the same 250m CPU. Karpenter leaves room for it.
 
 ### Status
 
@@ -224,7 +233,7 @@ VKE sets labels of its own on every node. Karpenter has to know of them in advan
 | `node.kubernetes.io/kube-proxy-ds-ready` | `true` | VKE's kube-proxy DaemonSet selects on it |
 | `vultr.com/baremetal` | `false` | The provider offers no bare metal plans |
 | `vke.vultr.com/gpu` | `false` on plans without a GPU | Not declared on GPU plans: what VKE sets there has not yet been observed |
-| `vke.vultr.com/private-only-node` | `false` | Not declared for a NodeClass with `vpcOnly: true`: what VKE sets there has not yet been observed |
+| `vke.vultr.com/private-only-node` | `true` for a NodeClass with `vpcOnly: true`, otherwise `false` | `true` was seen on 2026-12-31. VKE's Calico DaemonSets select on it |
 
 Where a label is not declared, a DaemonSet that selects on it is left out of Karpenter's sizing of the node, and a pod that selects on it gets no node from that NodeClass or plan. VKE also labels each node with its pool and version (`vke.vultr.com/node-pool`, `vke.vultr.com/node-pool-id`, `vke.vultr.com/node-id`, `vke.vultr.com/version`); those differ per node and are not declared.
 

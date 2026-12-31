@@ -543,6 +543,7 @@ func (a *API) CreateNodePool(_ context.Context, clusterID string, req vultr.Node
 			MaxNodes:     req.MaxNodes,
 			AutoScaler:   req.AutoScaler,
 			Tag:          req.Tag,
+			VPCOnly:      req.VPCOnly,
 			Labels:       maps.Clone(req.Labels),
 			Taints:       slices.Clone(req.Taints),
 		},

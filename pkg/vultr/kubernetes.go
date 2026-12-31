@@ -42,6 +42,7 @@ type NodePool struct {
 	MaxNodes     int               `json:"max_nodes"`
 	AutoScaler   bool              `json:"auto_scaler"`
 	Tag          string            `json:"tag"`
+	VPCOnly      bool              `json:"vpc_only"`
 	Labels       map[string]string `json:"labels"`
 	Taints       []Taint           `json:"taints"`
 	Nodes        []Node            `json:"nodes"`
