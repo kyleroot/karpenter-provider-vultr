@@ -32,7 +32,7 @@ import (
 // before it goes on, which is where other calls can overtake it.
 func (f *fixture) watch(hook func()) *snapshotHookCluster {
 	c := &snapshotHookCluster{cluster: f.cluster, afterSnapshot: hook}
-	f.p = vke.NewProvider(f.api, c, f.clock, vke.Options{ClusterID: fake.ClusterID, NodeWait: 1, NodePoll: 1, Gather: 1})
+	f.p = vke.NewProvider(f.api, c, f.clock, f.unavailable, vke.Options{ClusterID: fake.ClusterID, NodeWait: 1, NodePoll: 1, Gather: 1})
 	return c
 }
 

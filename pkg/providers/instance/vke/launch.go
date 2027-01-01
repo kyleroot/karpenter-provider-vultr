@@ -27,6 +27,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/vultr"
@@ -227,14 +228,17 @@ func (p *Provider) serve(ctx context.Context, l *launch) error {
 	if len(waiting) == 0 {
 		return nil
 	}
-	if err := p.provide(ctx, l.key, v, waiting); err != nil {
+	if failed, err := p.provide(ctx, l.key, v, waiting); err != nil {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		for _, w := range waiting {
+		for _, w := range failed {
 			// One that nobody is asking for now tries afresh later.
 			if w != l && w.nodeID == "" && w.active > 0 {
 				w.err = err
 			}
+		}
+		if !slices.Contains(failed, l) {
+			return nil // its node is on the way
 		}
 		p.fail(l, err)
 		return err
@@ -333,20 +337,26 @@ func (p *Provider) assign(l *launch, v *view) []*launch {
 
 // provide asks VKE for the nodes that the waiting launches still lack: first
 // by growing a pool, and only when none can grow by creating one. The nodes
-// it gets listed at once are added to the view.
-func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*launch) error {
-	lacking := len(waiting)
+// it gets listed at once are added to the view. An error is for the launches
+// returned with it: when the plan cannot be had, those that wait for a node
+// already on its way go on waiting.
+func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*launch) (failed []*launch, err error) {
+	plan, lacking := waiting[0].req.Plan, len(waiting)
 	var growable []vultr.NodePool
 	size := map[string]int{}
 	wait := false
 	p.mu.Lock()
 	pools := sameKind(key, v)
 	for _, pool := range pools {
-		if pool.Plan != waiting[0].req.Plan {
+		if pool.Plan != plan {
 			continue
 		}
 		r := p.room(pool, v)
 		lacking -= r.coming
+		if r.coming > 0 {
+			// Nodes that were not waited for at the first look are now.
+			p.memoryOf(pool.ID).shortKnown = false
+		}
 		wait = wait || r.wait
 		if r.canGrow {
 			growable = append(growable, pool)
@@ -355,7 +365,11 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 	}
 	p.mu.Unlock()
 	if lacking <= 0 {
-		return nil
+		return nil, nil
+	}
+	last := waiting[len(waiting)-lacking:]
+	if e, ok := p.unavailable.Get(plan); ok && e.Why == cache.Undelivered {
+		return last, fmt.Errorf("%w: a node of plan %s was asked for and did not come", instance.ErrInsufficientCapacity, plan)
 	}
 
 	// The largest first, so that small pools empty over time.
@@ -373,9 +387,10 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 			if grown.ID == pool.ID && Shared(*grown) {
 				v.replace(*grown)
 			}
-			return nil
+			return nil, nil
 		case vultr.IsPlanUnavailable(err):
-			return fmt.Errorf("%w: growing node pool %s: %w", instance.ErrInsufficientCapacity, pool.ID, err)
+			p.unavailable.MarkUnavailable(plan)
+			return last, fmt.Errorf("%w: growing node pool %s: %w", instance.ErrInsufficientCapacity, pool.ID, err)
 		case !errors.As(err, &apiErr), apiErr.StatusCode >= 500, apiErr.StatusCode == http.StatusTooManyRequests, apiErr.StatusCode == http.StatusUnauthorized:
 			if !isClear(err) {
 				log.FromContext(ctx).Info("no clear answer when growing a node pool; it will not be grown for a while", "node-pool-id", pool.ID, "size", target, "error", err.Error())
@@ -385,11 +400,11 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 				p.unclear[pool.ID] = u
 				p.mu.Unlock()
 			}
-			return fmt.Errorf("growing node pool %s: %w", pool.ID, err)
+			return waiting, fmt.Errorf("growing node pool %s: %w", pool.ID, err)
 		case vultr.IsNotFound(err), pool.Status != statusActive:
 			// Gone since it was listed, or not ready to be changed: look
 			// again shortly.
-			return nil
+			return nil, nil
 		}
 		log.FromContext(ctx).Error(err, "VKE refused to grow a node pool; it will not be grown for a while", "node-pool-id", pool.ID, "size", target)
 		p.mu.Lock()
@@ -397,14 +412,18 @@ func (p *Provider) provide(ctx context.Context, key string, v *view, waiting []*
 		p.mu.Unlock()
 	}
 	if wait {
-		return nil
+		return nil, nil
 	}
 	// Launches that want no new pool can still have a place in one that is
 	// created for others.
 	if !slices.ContainsFunc(waiting, func(w *launch) bool { return !w.req.GrowOnly }) {
-		return fmt.Errorf("plan %s: %w", waiting[0].req.Plan, instance.ErrNoPoolToGrow)
+		return waiting, fmt.Errorf("plan %s: %w", plan, instance.ErrNoPoolToGrow)
 	}
-	return p.createPool(ctx, key, v, waiting[0].req, lacking)
+	err = p.createPool(ctx, key, v, waiting[0].req, lacking)
+	if errors.Is(err, instance.ErrInsufficientCapacity) {
+		return last, err
+	}
+	return waiting, err
 }
 
 // Growable implements instance.Provider. Launches come together, so what one
@@ -488,6 +507,7 @@ func (p *Provider) createPool(ctx context.Context, key string, v *view, req inst
 	pool, err := p.api.CreateNodePool(ctx, p.opts.ClusterID, poolRequest(req, quantity, existing))
 	p.countPoolChange() // also after an error: it may have been created
 	if vultr.IsPlanUnavailable(err) {
+		p.unavailable.MarkUnavailable(req.Plan)
 		return fmt.Errorf("%w: %w", instance.ErrInsufficientCapacity, err)
 	}
 	if err != nil {

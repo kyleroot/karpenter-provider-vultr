@@ -33,22 +33,44 @@ import (
 )
 
 const (
-	// RecheckAfter is how often a NodePool is looked at again, so that the
-	// warning stays visible while the problem lasts: events expire.
-	RecheckAfter = 30 * time.Minute
+	// RecheckAfter is how often a NodePool is looked at again. It asks nothing
+	// of Vultr.
+	RecheckAfter = time.Minute
+	// repeatNotAllowed and repeatNoPlan are how often a warning is repeated
+	// while the problem lasts: events expire. The second names times, which
+	// are ten minutes ahead for a plan of which no node came. It is not
+	// repeated sooner when they change: a plan that VKE refuses again and
+	// again has new times every few minutes.
+	repeatNotAllowed = 15 * time.Minute
+	repeatNoPlan     = 10 * time.Minute
 
 	ReasonOnDemandNotAllowed = "OnDemandNotAllowed"
-	nodeClassKind            = "VultrNodeClass"
+	// ReasonNoPlanAvailable is the reason of the warning on a NodePool that
+	// can launch nothing now, because of what Vultr has to give.
+	ReasonNoPlanAvailable = "NoPlanAvailable"
+	nodeClassKind         = "VultrNodeClass"
 )
 
-// Controller publishes a warning event on every NodePool that uses a
-// VultrNodeClass and does not accept on-demand capacity.
-type Controller struct {
-	recorder events.Recorder
+// Stock knows what can be launched.
+type Stock interface {
+	// NoPlanAvailable says why the NodePool can launch no node now; "" if it
+	// can, or if it allows no plan whatever the stock.
+	NoPlanAvailable(ctx context.Context, nodePool *karpv1.NodePool) (string, error)
 }
 
-func NewController(recorder events.Recorder) *Controller {
-	return &Controller{recorder: recorder}
+// Controller publishes a warning event on every NodePool that uses a
+// VultrNodeClass and does not accept on-demand capacity, or of whose plans none
+// can be launched now.
+//
+// Karpenter's own event for the second, NoCompatibleInstanceTypes, names no
+// plan, reason or time, and the NodeClaim whose launch failed is soon gone.
+type Controller struct {
+	recorder events.Recorder
+	stock    Stock
+}
+
+func NewController(recorder events.Recorder, stock Stock) *Controller {
+	return &Controller{recorder: recorder, stock: stock}
 }
 
 func (c *Controller) Name() string {
@@ -68,7 +90,22 @@ func (c *Controller) Reconcile(ctx context.Context, nodePool *karpv1.NodePool) (
 			Message: "Vultr has only on-demand capacity, which this NodePool does not accept, so it can launch no node. " +
 				"Remove its requirement on karpenter.sh/capacity-type, or make it In [on-demand].",
 			DedupeValues:  []string{string(nodePool.UID)},
-			DedupeTimeout: RecheckAfter / 2,
+			DedupeTimeout: repeatNotAllowed,
+		})
+		return reconcile.Result{RequeueAfter: RecheckAfter}, nil
+	}
+	why, err := c.stock.NoPlanAvailable(ctx, nodePool)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if why != "" {
+		c.recorder.Publish(events.Event{
+			InvolvedObject: nodePool,
+			Type:           corev1.EventTypeWarning,
+			Reason:         ReasonNoPlanAvailable,
+			Message:        why,
+			DedupeValues:   []string{string(nodePool.UID)},
+			DedupeTimeout:  repeatNoPlan,
 		})
 	}
 	return reconcile.Result{RequeueAfter: RecheckAfter}, nil

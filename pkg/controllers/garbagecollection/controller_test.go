@@ -37,6 +37,7 @@ import (
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	"sigs.k8s.io/karpenter/pkg/test"
 
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/controllers/garbagecollection"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics/metricstest"
@@ -82,7 +83,7 @@ type fixture struct {
 func newFixture() *fixture {
 	api, clk, recorder := fake.NewAPI(), newClock(), test.NewEventRecorder()
 	kube := clientfake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
-	pools := vke.NewProvider(api, vke.NewCluster(kube), clk, vke.Options{
+	pools := vke.NewProvider(api, vke.NewCluster(kube), clk, cache.NewUnavailableOfferings(clk, cache.UnavailableOfferingsTTL), vke.Options{
 		ClusterID: fake.ClusterID, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
 	})
 	return &fixture{

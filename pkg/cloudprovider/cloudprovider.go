@@ -102,17 +102,22 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 	if !nodeClass.StatusConditions().Root().IsTrue() {
 		return nil, cloudprovider.NewNodeClassNotReadyError(fmt.Errorf("node class %q is not ready", nodeClass.Name))
 	}
-	types, err := c.typesFor(nodeClass)
+	types, err := c.launchTypes(ctx, nodeClass, nodeClaim, c.unavailable.IsUnavailable)
 	if err != nil {
-		return nil, cloudprovider.NewCreateError(err, "InstanceTypesUnavailable", "the Vultr plan catalogue is not loaded yet")
-	}
-	if types, err = c.overlaid(ctx, nodeClaim, types); err != nil {
 		return nil, err
 	}
 	candidates := compatible(types, nodeClaim)
 	if len(candidates) == 0 {
-		return nil, cloudprovider.NewInsufficientCapacityError(
-			fmt.Errorf("no available Vultr plan satisfies the requirements and requests of nodeclaim %q", nodeClaim.Name))
+		// A node may be there all the same, or on its way to this NodeClaim,
+		// though its plan is avoided since another did not come. The
+		// instance provider knows, and asks for no more of that plan.
+		if types, err = c.launchTypes(ctx, nodeClass, nodeClaim, c.refused); err != nil {
+			return nil, err
+		}
+		candidates = compatible(types, nodeClaim)
+	}
+	if len(candidates) == 0 {
+		return nil, cloudprovider.NewInsufficientCapacityError(c.noPlanLeft(types, nodeClaim))
 	}
 
 	req := instance.CreateRequest{
@@ -139,7 +144,13 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 	}
 	switch {
 	case errors.Is(err, instance.ErrInsufficientCapacity):
-		c.unavailable.MarkUnavailable(chosen.it.Name)
+		if !slices.ContainsFunc(candidates, func(cand candidate) bool { return !c.unavailable.IsUnavailable(cand.it.Name) }) {
+			none := c.noPlanLeft(types, nodeClaim)
+			if c.refused(chosen.it.Name) { // then err has VKE's answer
+				none = fmt.Errorf("%w (%w)", none, err)
+			}
+			err = none
+		}
 		return nil, cloudprovider.NewInsufficientCapacityError(err)
 	case errors.Is(err, instance.ErrPending):
 		return nil, cloudprovider.NewCreateError(err, "NodePoolProvisioning", "waiting for a VKE node pool to report the node")
@@ -214,7 +225,7 @@ func (c *CloudProvider) GetInstanceTypes(ctx context.Context, nodePool *karpv1.N
 		}
 		return nil, fmt.Errorf("resolving node class: %w", err)
 	}
-	return c.typesFor(nodeClass)
+	return c.typesFor(nodeClass, c.unavailable.IsUnavailable)
 }
 
 // GetDriftStatus reports drift that only a new node resolves. It never asks for
@@ -328,10 +339,26 @@ func (c *CloudProvider) nodeClassFor(ctx context.Context, ref *karpv1.NodeClassR
 	return nodeClass, nil
 }
 
-// typesFor returns the catalogue for a NodeClass with the plans that
-// recently failed to launch marked unavailable. Instance types from the
-// catalogue are shared, so a changed one is a copy.
-func (c *CloudProvider) typesFor(nodeClass *v1alpha1.VultrNodeClass) ([]*cloudprovider.InstanceType, error) {
+// refused reports whether VKE has just refused a plan.
+func (c *CloudProvider) refused(plan string) bool {
+	e, ok := c.unavailable.Get(plan)
+	return ok && e.Why == cache.Refused
+}
+
+// launchTypes returns the types a NodeClaim may be launched with, those to
+// avoid marked unavailable, and with NodeOverlays applied.
+func (c *CloudProvider) launchTypes(ctx context.Context, nodeClass *v1alpha1.VultrNodeClass, nodeClaim *karpv1.NodeClaim, avoid func(plan string) bool) ([]*cloudprovider.InstanceType, error) {
+	types, err := c.typesFor(nodeClass, avoid)
+	if err != nil {
+		return nil, cloudprovider.NewCreateError(err, "InstanceTypesUnavailable", "the Vultr plan catalogue is not loaded yet")
+	}
+	return c.overlaid(ctx, nodeClaim, types)
+}
+
+// typesFor returns the catalogue for a NodeClass with the plans to avoid
+// marked unavailable. Instance types from the catalogue are shared, so a
+// changed one is a copy.
+func (c *CloudProvider) typesFor(nodeClass *v1alpha1.VultrNodeClass, avoid func(plan string) bool) ([]*cloudprovider.InstanceType, error) {
 	base, err := c.instanceTypes.List(nodeClass.Spec.Kubelet)
 	if err != nil {
 		return nil, err
@@ -339,7 +366,7 @@ func (c *CloudProvider) typesFor(nodeClass *v1alpha1.VultrNodeClass) ([]*cloudpr
 	vpcOnly := deref(nodeClass.Spec.VPCOnly)
 	out := make([]*cloudprovider.InstanceType, len(base))
 	for i, it := range base {
-		if c.unavailable.IsUnavailable(it.Name) && len(it.Offerings.Available()) > 0 {
+		if avoid(it.Name) && len(it.Offerings.Available()) > 0 {
 			it = withoutAvailability(it)
 		}
 		if vpcOnly {

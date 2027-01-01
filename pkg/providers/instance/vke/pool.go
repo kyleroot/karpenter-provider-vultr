@@ -238,6 +238,10 @@ type poolMemory struct {
 	doubtful map[string]time.Time
 	// shortSince is since when the pool lists fewer nodes than its size.
 	shortSince time.Time
+	// shortKnown says that the missing nodes were given up on, and listedThen
+	// are the nodes that were listed by then or have come since.
+	shortKnown bool
+	listedThen map[string]bool
 	// crowdedSince is since when the pool lists more nodes than its size.
 	crowdedSince time.Time
 	// refusedAt is when VKE last refused to grow the pool.
@@ -361,6 +365,12 @@ func (m *poolMemory) present(pool vultr.NodePool) []vultr.Node {
 	})
 }
 
+// missing reports whether the pool has listed fewer nodes than its size for so
+// long that the others will probably never come.
+func (m *poolMemory) missing(now time.Time) bool {
+	return !m.shortSince.IsZero() && now.Sub(m.shortSince) >= missingNodeAfter
+}
+
 // room is what a shared pool has to offer to NodeClaims that need a node.
 type room struct {
 	size int
@@ -403,7 +413,7 @@ func (p *Provider) room(pool vultr.NodePool, v *view) room {
 		return cmp.Compare(rank(a), rank(b))
 	})
 
-	missing := !m.shortSince.IsZero() && now.Sub(m.shortSince) >= missingNodeAfter
+	missing := m.missing(now)
 	if !missing {
 		out.coming = max(0, out.size-(len(present)-doubtful))
 	}

@@ -28,6 +28,7 @@ import (
 
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance/vke"
 )
 
 // Nodes stay pending for ever, as one did on VKE on 2026-12-22, or are never
@@ -36,19 +37,25 @@ import (
 // design.
 //
 // Always: no node has two NodeClaims, no node of a NodeClaim that is not being
-// deleted goes, and no pool is resized downwards. Once VKE sets nodes up again,
-// every NodeClaim has a node before core would give the launch up; and in the
-// end every one has an active node, and nothing else is left but the pools
-// that VKE refuses to delete.
+// deleted goes, no pool is resized downwards, and a launch is only refused
+// while the plan is avoided. VKE has only one plan here, so pods then wait.
+// Once VKE sets nodes up again, the plan is avoided for no longer than the
+// nodes asked for before that call for; and when that is over, every pod has a
+// node before core would give the launch up. In the end every NodeClaim has an
+// active node, and nothing else is left but the pools that VKE refuses to
+// delete.
 func TestNodesThatStayPendingOrNeverCome(t *testing.T) {
 	const (
 		launchTimeout       = 5 * time.Minute  // core's LaunchTimeout
 		registrationTimeout = 15 * time.Minute // core's RegistrationTimeout
+		lateTicks           = 6                // minutes: later than the provider waits
 	)
+	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		f := newFixture()
-		launchedAt := map[string]time.Time{}
+		launchedAt, wantedAt := map[string]time.Time{}, map[string]time.Time{}
 		next := 0
+		pods := 0 // those that wait and have no NodeClaim
 
 		uids := func() []string { return slices.Sorted(maps.Keys(f.cluster.claims)) }
 		status := func() map[string]string {
@@ -61,8 +68,17 @@ func TestNodesThatStayPendingOrNeverCome(t *testing.T) {
 			return out
 		}
 		launch := func(t *rapid.T, uid string) {
+			if _, ok := wantedAt[uid]; !ok {
+				wantedAt[uid] = f.clock.Now()
+			}
 			inst, err := f.launch(request(uid))
 			switch {
+			case errors.Is(err, instance.ErrInsufficientCapacity):
+				if !f.unavailable.IsUnavailable(plan) {
+					t.Fatalf("%s was refused, though the plan is not avoided", uid)
+				}
+				f.cluster.remove(uid) // as core does
+				pods++
 			case err == nil:
 				launchedAt[uid] = f.clock.Now()
 				if _, ok := status()[inst.ID]; !ok {
@@ -99,9 +115,18 @@ func TestNodesThatStayPendingOrNeverCome(t *testing.T) {
 					f.cluster.registered[claim.InstanceID] = true
 				case f.clock.Now().Sub(launchedAt[uid]) >= registrationTimeout:
 					remove(t, uid)
-					launch(t, fmt.Sprint("u", next)) // for the same pods
-					next++
+					pods++
 				}
+				if c, ok := f.cluster.claims[uid]; ok && c.InstanceID == "" && !c.Deleting && f.clock.Since(wantedAt[uid]) >= launchTimeout {
+					remove(t, uid)
+					pods++
+				}
+			}
+			// The scheduler makes no NodeClaim for a plan that is avoided.
+			for n := pods; n > 0 && !f.unavailable.IsUnavailable(plan); n-- {
+				pods--
+				launch(t, fmt.Sprint("u", next))
+				next++
 			}
 			f.collect(t)
 			f.api.Tick()
@@ -121,7 +146,7 @@ func TestNodesThatStayPendingOrNeverCome(t *testing.T) {
 			},
 			"what becomes of new nodes": func(t *rapid.T) {
 				f.api.NeverActive = rapid.Bool().Draw(t, "stay pending")
-				f.api.NodeDelay = rapid.SampledFrom([]int{0, 0, 1 << 30}).Draw(t, "listed after")
+				f.api.NodeDelay = rapid.SampledFrom([]int{0, 0, lateTicks, never}).Draw(t, "listed after")
 			},
 			"time passes": func(t *rapid.T) {
 				for range rapid.SampledFrom([]int{1, 4, 16}).Draw(t, "minutes") {
@@ -150,8 +175,25 @@ func TestNodesThatStayPendingOrNeverCome(t *testing.T) {
 		})
 
 		f.api.NeverActive, f.api.NodeDelay = false, 0
+		// The last node asked for before may be listed late, and then stay
+		// pending.
+		for range lateTicks + (registrationTimeout+time.Minute)/time.Minute {
+			minute(t)
+		}
+		if e, ok := f.unavailable.Get(plan); ok {
+			left := e.Until.Sub(f.clock.Now())
+			if left > vke.UndeliveredOften || left > vke.Undelivered && len(f.api.Pools()) < 3 {
+				t.Fatalf("the plan is avoided for %s more, with %d pools", left, len(f.api.Pools()))
+			}
+			for f.unavailable.IsUnavailable(plan) {
+				minute(t)
+			}
+		}
 		for range launchTimeout / time.Minute {
 			minute(t)
+		}
+		if f.unavailable.IsUnavailable(plan) || pods > 0 {
+			t.Fatalf("%d pods still wait; pools: %+v", pods, f.api.Pools())
 		}
 		for _, uid := range uids() {
 			if c := f.cluster.claims[uid]; !c.Deleting && c.InstanceID == "" {

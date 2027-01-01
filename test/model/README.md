@@ -53,8 +53,10 @@ A run that was stopped has tried every order up to some length, and not the long
 Checked on 2026-12-30. It found nothing that takes a node from a NodeClaim, gives one node to two, shrinks a pool or leaves something behind for ever. Three things cost something, and were left as they are:
 
 - **A recycled node whose replacement is listed late** looks like any other node. If it is free, a NodeClaim may be given it, and Karpenter replaces that NodeClaim when the node goes. It takes a recycling and a late listing at once, or two recyclings in the seconds between a look and VKE's answer to a resize. VKE listed new nodes at once on 2026-12-26; a recycling has not been observed yet.
-- **VKE is slower than the provider waits**: a node is listed after more than 4 minutes, or becomes active after more than 15. The provider has asked for another one by then. The spare node is garbage collected.
+- **VKE is slower than the provider waits**: a node is listed after more than 4 minutes, or becomes active after more than 15. The provider has given it up by then, and Karpenter has asked for another. The spare node is garbage collected.
 - **A recycled node is deleted while sizes are listed late**: a pool may be asked for the size it already has. That changes nothing, and the launch tries again.
+
+Since 2026-12-31 a plan is avoided for a while after a node of it did not come (`undelivered.go`). That is not in the model. It only leaves out requests to VKE, or puts them off for a limited time, and Karpenter may delete a NodeClaim at any time in the model already.
 
 The assumption behind "no error" is B1 in `Listings.tla`: VKE has reported a change by the time the provider stops waiting for it. Without it (`Patient = FALSE`) only the second point came up, in smaller runs and in the last one below.
 

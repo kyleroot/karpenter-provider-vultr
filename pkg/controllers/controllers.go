@@ -36,13 +36,13 @@ import (
 
 // NewControllers returns the provider's own controllers.
 func NewControllers(kubeClient client.Client, clk clock.Clock, recorder events.Recorder, api vultr.API, clusterID string,
-	instanceTypes *instancetype.Provider, pools *vke.Provider) []controller.Controller {
+	instanceTypes *instancetype.Provider, pools *vke.Provider, stock nodepool.Stock) []controller.Controller {
 	return []controller.Controller{
 		nodeclass.NewController(kubeClient, api, clusterID, clk),
 		nodeclass.NewTermination(kubeClient, recorder),
 		garbagecollection.NewController(kubeClient, pools, clk, recorder),
 		catalogue.NewController(instanceTypes, clk),
-		nodepool.NewController(recorder),
+		nodepool.NewController(recorder, stock),
 		node.NewController(kubeClient),
 	}
 }

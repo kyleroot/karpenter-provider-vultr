@@ -35,6 +35,7 @@ import (
 	clocktesting "k8s.io/utils/clock/testing"
 	"pgregory.net/rapid"
 
+	"github.com/kyleroot/karpenter-provider-vultr/pkg/cache"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/fake"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/metrics/metricstest"
 	"github.com/kyleroot/karpenter-provider-vultr/pkg/providers/instance"
@@ -100,7 +101,9 @@ type fixture struct {
 	cluster *cluster
 	clock   *testClock
 	quota   int
-	p       *vke.Provider
+	// unavailable is what the controller avoids; a restart forgets it.
+	unavailable *cache.UnavailableOfferings
+	p           *vke.Provider
 }
 
 func newFixture() *fixture {
@@ -122,7 +125,8 @@ func (f *fixture) started() {
 // restart replaces the provider by one that remembers nothing. It waits for
 // nothing: what has no node at once is ErrPending.
 func (f *fixture) restart() {
-	f.p = vke.NewProvider(f.api, f.cluster, f.clock, vke.Options{
+	f.unavailable = cache.NewUnavailableOfferings(f.clock, cache.UnavailableOfferingsTTL)
+	f.p = vke.NewProvider(f.api, f.cluster, f.clock, f.unavailable, vke.Options{
 		ClusterID: fake.ClusterID, PoolQuota: f.quota, NodeWait: time.Nanosecond, NodePoll: time.Nanosecond, Gather: time.Nanosecond,
 	})
 }
@@ -435,7 +439,7 @@ func TestUserDataIsBase64Encoded(t *testing.T) {
 	req.VPCOnly = true
 	c := newCluster()
 	c.set(vke.Claim{UID: "uid-1"})
-	p := vke.NewProvider(api, c, newClock(), vke.Options{ClusterID: fake.ClusterID})
+	p := vke.NewProvider(api, c, newClock(), cache.NewUnavailableOfferings(clock.RealClock{}, cache.UnavailableOfferingsTTL), vke.Options{ClusterID: fake.ClusterID})
 	if _, err := p.Create(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +457,7 @@ func TestCreateWaitsForTheNode(t *testing.T) {
 	f.api.NodeDelay = 3
 	f.clock.waited = f.api.Tick
 	f.cluster.set(vke.Claim{UID: "uid-1"})
-	p := vke.NewProvider(f.api, f.cluster, f.clock, vke.Options{ClusterID: fake.ClusterID})
+	p := vke.NewProvider(f.api, f.cluster, f.clock, f.unavailable, vke.Options{ClusterID: fake.ClusterID})
 	inst, err := p.Create(f.ctx, request("uid-1"))
 	if err != nil || inst.ID == "" {
 		t.Fatalf("Create = %+v, %v", inst, err)
@@ -471,7 +475,7 @@ func launchTogether(t *testing.T, api *fake.API, uids ...string) map[string]*ins
 	for _, uid := range uids {
 		c.set(vke.Claim{UID: uid})
 	}
-	p := vke.NewProvider(api, c, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, Gather: 100 * time.Millisecond, NodePoll: 10 * time.Millisecond, NodeWait: 10 * time.Second})
+	p := vke.NewProvider(api, c, clock.RealClock{}, cache.NewUnavailableOfferings(clock.RealClock{}, cache.UnavailableOfferingsTTL), vke.Options{ClusterID: fake.ClusterID, Gather: 100 * time.Millisecond, NodePoll: 10 * time.Millisecond, NodeWait: 10 * time.Second})
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	out := map[string]*instance.Instance{}
@@ -515,7 +519,7 @@ func TestLaunchesMadeTogetherAreOneRequest(t *testing.T) {
 	f.mustLaunch(t, "first")
 	registered := newCluster()
 	registered.registered[f.api.Pools()[0].Nodes[0].ID] = true
-	p := vke.NewProvider(f.api, registered, clock.RealClock{}, vke.Options{ClusterID: fake.ClusterID, Gather: 100 * time.Millisecond, LeaveAlone: time.Nanosecond})
+	p := vke.NewProvider(f.api, registered, clock.RealClock{}, cache.NewUnavailableOfferings(clock.RealClock{}, cache.UnavailableOfferingsTTL), vke.Options{ClusterID: fake.ClusterID, Gather: 100 * time.Millisecond, LeaveAlone: time.Nanosecond})
 	var wg sync.WaitGroup
 	for _, uid := range uids {
 		registered.set(vke.Claim{UID: uid})
@@ -588,6 +592,22 @@ func TestOutOfStockIsInsufficientCapacity(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInsufficientCapacity", err)
 	}
 	f.wantSizes(t, 1)
+}
+
+// Whether VKE words the refusal of a resize like that of a creation is not
+// known. If it does not, the attempt to create another pool tells.
+func TestOutOfStockWithAnotherAnswerToAResize(t *testing.T) {
+	f := newFixture()
+	f.mustLaunch(t, "a")
+	f.api.SetOutOfStock(plan, true)
+	f.api.FailNext(fake.OpResizeNodePool, fake.Before, &vultr.APIError{StatusCode: http.StatusBadRequest, Body: `{"error":"no"}`})
+	if _, err := f.launch(request("b")); !errors.Is(err, instance.ErrInsufficientCapacity) {
+		t.Fatalf("err = %v, want ErrInsufficientCapacity", err)
+	}
+	f.wantSizes(t, 1)
+	if e, ok := f.unavailable.Get(plan); !ok || e.Why != cache.Refused {
+		t.Errorf("the plan is marked %+v, %v; want refused", e, ok)
+	}
 }
 
 func TestQuotaCountsPoolsKarpenterDoesNotOwn(t *testing.T) {
@@ -828,6 +848,10 @@ func TestAPoolWithAStuckNodeIsNotGrown(t *testing.T) {
 	f.mustLaunch(t, "b") // not known to be stuck yet
 	f.wantSizes(t, 3)
 	f.clock.Step(vke.StuckNodeAfter)
+	if _, err := f.launch(request("c")); !errors.Is(err, instance.ErrInsufficientCapacity) {
+		t.Fatalf("launch = %v, want ErrInsufficientCapacity", err)
+	}
+	f.clock.Step(vke.Undelivered)
 	inst := f.mustLaunch(t, "c")
 	if inst.PoolID == healthy.PoolID {
 		t.Fatal("a pool with a stuck node was grown")
@@ -845,8 +869,8 @@ func TestAPoolWithAStuckNodeIsNotGrown(t *testing.T) {
 	}
 }
 
-// Nodes that are never listed are given up on in time for the launch to go
-// elsewhere.
+// Nodes that are never listed are given up on in time for the launch to go to
+// another plan. After the pause this one is tried again, in another pool.
 func TestNodesThatAreNeverListed(t *testing.T) {
 	f := newFixture()
 	f.mustLaunch(t, "a")
@@ -861,6 +885,11 @@ func TestNodesThatAreNeverListed(t *testing.T) {
 		t.Fatalf("launch = %v, want ErrPending", err)
 	}
 	f.clock.Step(time.Minute)
+	if _, err := f.launch(request("b")); !errors.Is(err, instance.ErrInsufficientCapacity) {
+		t.Fatalf("launch = %v, want ErrInsufficientCapacity", err)
+	}
+	f.wantSizes(t, 2)
+	f.clock.Step(vke.Undelivered)
 	f.mustLaunch(t, "b")
 	f.wantSizes(t, 2, 1)
 }
@@ -928,7 +957,7 @@ func TestGrowable(t *testing.T) {
 // deleted meanwhile.
 func TestGrowableAfterAPoolComesOrGoes(t *testing.T) {
 	f := newFixture()
-	f.p = vke.NewProvider(f.api, f.cluster, f.clock, vke.Options{ClusterID: fake.ClusterID, Gather: time.Second})
+	f.p = vke.NewProvider(f.api, f.cluster, f.clock, f.unavailable, vke.Options{ClusterID: fake.ClusterID, Gather: time.Second})
 	growable := func() bool {
 		t.Helper()
 		out, err := f.p.Growable(f.ctx, request("new"), []string{plan})

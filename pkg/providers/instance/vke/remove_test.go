@@ -116,7 +116,7 @@ func TestCollectDoesNotDeleteANodeThatGainsAnOwnerBetweenLooks(t *testing.T) {
 			f.cluster.set(vke.Claim{Name: "claim-a", UID: "a", NodePool: "default", InstanceID: inst.ID})
 		}
 	}
-	f.p = vke.NewProvider(f.api, cluster, f.clock, vke.Options{ClusterID: fake.ClusterID})
+	f.p = vke.NewProvider(f.api, cluster, f.clock, f.unavailable, vke.Options{ClusterID: fake.ClusterID})
 
 	deleted, err := f.p.Collect(f.ctx, vke.Machine{PoolID: inst.PoolID, NodeID: inst.ID})
 	if err != nil || deleted {
@@ -158,7 +158,7 @@ func TestCollectDoesNotDeleteAPoolThatGainedANode(t *testing.T) {
 			}
 		}
 	}
-	f.p = vke.NewProvider(f.api, cluster, f.clock, vke.Options{ClusterID: fake.ClusterID})
+	f.p = vke.NewProvider(f.api, cluster, f.clock, f.unavailable, vke.Options{ClusterID: fake.ClusterID})
 
 	deleted, err := f.p.Collect(f.ctx, vke.Machine{PoolID: pool.ID})
 	if err != nil || deleted {
