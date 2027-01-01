@@ -165,6 +165,26 @@ On 2026-12-31 (VKE v1.36.8 in `ewr`) Karpenter launched one node with it. The no
 
 An earlier version of this page set `net.ipv6.conf.all.disable_ipv6` through `/etc/sysctl.d` instead. **That does not last:** a node launched with it had no IPv6 address at first, but had a public one again after a restart (2026-12-31). Changing `userData` replaces the nodes of the NodeClass by drift.
 
+### What can connect to a node
+
+VKE sets up each node's own firewall; this provider does not change it. On 2026-12-31 (VKE v1.36.8 in `ord`, nodes of VKE's own pools) it let in:
+
+| From | To an ordinary node | To a node with `vpcOnly: true` |
+|---|---|---|
+| The internet | SSH (port 22) and the NodePort range (30000 to 32767), over IPv4 and IPv6 | Nothing but ping got past the NAT Gateway: see [Private nodes](#private-nodes) |
+| The node's VPC | All TCP and UDP | All TCP and UDP |
+
+- **A Service of type `NodePort` is therefore public on ordinary nodes** as soon as it exists. So are the node ports that Kubernetes opens for a `LoadBalancer` Service, unless the Service sets `allocateLoadBalancerNodePorts: false`, which is not yet tested on VKE.
+- **Share a VPC only with machines you trust.** What listens on the node's own network can be reached from all of it.
+
+To close ordinary nodes to the internet, use the [VKE firewall](https://docs.vultr.com/products/compute/kubernetes/features/firewall). It belongs to the cluster, not to a NodeClass. From Vultr's documentation, read on 2026-12-31 and 2027-01-01:
+
+- The Vultr Console can turn it on for a cluster that is there already. The API and the command line can do so only when the cluster is created, and Terraform replaces the cluster.
+- It admits everything until it has a rule, then only what the rules allow.
+- VKE links every worker node to it, and attaches `LoadBalancer` Services to the VPC.
+
+In our test on 2026-12-31 it had one rule for IPv4 and one for IPv6, which admitted SSH from addresses nobody uses. About a minute after the second rule, SSH and a NodePort of an ordinary node no longer answered over either. Not yet tested: a `LoadBalancer` Service with such rules, and nodes that Karpenter launches.
+
 ### Status
 
 | Field | Meaning |
