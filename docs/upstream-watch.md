@@ -36,7 +36,7 @@ go get sigs.k8s.io/karpenter@main && go mod tidy && go build ./... && go vet ./.
 
 | Pull request | Why it matters here |
 |---|---|
-| [#3478](https://github.com/kubernetes-sigs/karpenter/pull/3478) `REGISTRATION_TIMEOUT` (default 15 min) | The live test measured up to 7m16s to Ready (`vhp-2c-4gb-amd`). We fit, with little margin on slow plans or busy regions. Expose it in the chart |
+| [#3478](https://github.com/kubernetes-sigs/karpenter/pull/3478) `REGISTRATION_TIMEOUT` (default 15 min) | The live test measured up to 7m16s to Ready (`vhp-2c-4gb-amd`). We fit, with little margin on slow plans or busy regions. Expose it in the chart. On 2026-12-31 a node took 13 minutes and the one GPU node tried did not register within 15 |
 | [#3618](https://github.com/kubernetes-sigs/karpenter/pull/3618) `DISRUPTION_REPLACEMENT_TIMEOUT` (default 10 min) | A replacement that takes longer than this is abandoned and retried, which can loop. Expose it in the chart; consider 15 min |
 | [#3610](https://github.com/kubernetes-sigs/karpenter/pull/3610) provider retry settings (`WithRetryConfig`) | Raised for a provider that, like this one, waits on a slow node-pool API. Would let the NodeClaim lifecycle back off while a VKE pool provisions, easing Vultr API rate limits |
 

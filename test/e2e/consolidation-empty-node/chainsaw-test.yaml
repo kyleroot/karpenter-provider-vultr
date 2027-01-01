@@ -25,6 +25,6 @@ spec:
         - script:
             content: kubectl -n default scale deployment e2e-empty --replicas=1
         - script:
-            content: ../../../hack/e2e/pools.py --nodepool e2e-empty --expect 1 --in-pools 1 --wait 840
+            content: ../../../hack/e2e/pools.py --nodepool e2e-empty --expect 1 --in-pools 1 --wait 1200
         - assert:
             file: assert-one-ready.yaml

@@ -18,6 +18,7 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -27,6 +28,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
@@ -680,6 +682,49 @@ var _ = Describe("Limits, daemons and storage", func() {
 			Expect(poolPlans()).To(Equal([]string{"vc2-1c-2gb"}))
 		})
 	})
+
+	// The live suite's own NodePool for such pods: a calico-typha left alone on
+	// a scenario's node must not get a node in another scenario's NodePool.
+	DescribeTable("replaces a live scenario's node that holds only VKE's pods", func(replacedIn string, dirs ...string) {
+		api.SetPlans(append([]vultr.Plan{plan("vc2-2c-2gb", "vc2", 2, 2048, 0.021)}, plans...))
+		Expect(instanceTypes.RefreshPlans(ctx)).To(Succeed())
+		ExpectDeleted(ctx, env.Client, nodePool)
+		for _, dir := range dirs {
+			np := &karpv1.NodePool{}
+			manifest := manifestObjects(filepath.Join("../e2e", dir, "nodepool.yaml"))[0]
+			Expect(runtime.DefaultUnstructuredConverter.FromUnstructured(manifest.Object, np)).To(Succeed())
+			np.Spec.Template.Spec.NodeClassRef.Name = nodeClass.Name
+			np.Spec.Disruption.ConsolidateAfter = karpv1.MustParseNillableDuration("0s")
+			for _, condition := range []string{karpv1.ConditionTypeValidationSucceeded, karpv1.ConditionTypeNodeClassReady} {
+				np.StatusConditions().SetTrue(condition)
+			}
+			ExpectApplied(ctx, env.Client, np)
+		}
+		tolerant := func(cpu string, selector map[string]string) *corev1.Pod {
+			p := pod(cpu, "256Mi", selector)
+			p.Spec.Tolerations = []corev1.Toleration{{Operator: corev1.TolerationOpExists}}
+			return p
+		}
+		workload := tolerant("3", map[string]string{karpv1.NodePoolLabelKey: "e2e-replace"})
+		_, node := launch(workload)
+		Expect(poolPlans()).To(Equal([]string{"vc2-4c-8gb"}))
+		typha := tolerant("250m", nil)
+		_, other := launch(typha)
+		Expect(other.Name).To(Equal(node.Name))
+		removePod(workload)
+		settle()
+		env.Clock.Step(time.Minute) // the node was nominated for the second pod
+
+		cmd := disrupt()
+		Expect(cmd).ToNot(BeNil())
+		Expect(cmd.Replacements).To(HaveLen(1))
+		Expect(cmd.Replacements[0].NodePoolName).To(Equal(replacedIn))
+		carryOut(cmd)
+		Expect(poolPlans()).To(Equal([]string{"vc2-2c-2gb"}))
+	},
+		Entry("in another scenario's NodePool, if there is none for them", "e2e-taints", "scheduling-taints-tolerations", "consolidation-replace-node"),
+		Entry("in the NodePool for them, if there is", "e2e-vke-pods", "scheduling-taints-tolerations", "consolidation-replace-node", "common"),
+	)
 
 	storagePod := func(size string) *corev1.Pod {
 		return coretest.UnschedulablePod(coretest.PodOptions{ResourceRequirements: corev1.ResourceRequirements{Requests: corev1.ResourceList{

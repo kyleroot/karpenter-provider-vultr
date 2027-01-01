@@ -7,7 +7,7 @@ weight: 6
 
 The controller serves [Prometheus](https://prometheus.io) metrics on port 8080 at `/metrics` (the chart's `controller.metrics.port`). Most of them are Karpenter core's and are described in [Karpenter's metrics reference](https://karpenter.sh/docs/reference/metrics/). This page covers how to collect them, and the metrics this provider adds.
 
-**Status (2026-12-30):** the provider's metrics are covered by unit and property tests, and were read from a controller on a real cluster on 2026-12-30, directly and not by a Prometheus server. The ServiceMonitor has not yet been tested with a Prometheus Operator. The alert rules below are a starting point: since 2026-12-25 they are checked and tested with `promtool` against made-up series, and they have not yet run in a Prometheus server that watches a real controller.
+**Status (2026-12-31):** the provider's metrics are covered by unit and property tests, and were read from a controller on a real cluster on 2026-12-30. On 2026-12-31 (VKE v1.36.8 in `ewr`) both ways of collecting below worked as written, with one controller replica: the ServiceMonitor with Prometheus Operator v0.96.0, and the scrape job with Prometheus v3.17.0. The alert rules are a starting point. They ran in that Prometheus for an hour without an error and none fired, which was right. That they fire when they should is tested only with `promtool`, against made-up series.
 
 ## Collecting
 
