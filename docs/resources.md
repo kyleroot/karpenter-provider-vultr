@@ -167,12 +167,14 @@ An earlier version of this page set `net.ipv6.conf.all.disable_ipv6` through `/e
 
 ### What can connect to a node
 
-VKE sets up each node's own firewall; this provider does not change it. On 2026-12-31 (VKE v1.36.8 in `ord`, nodes of VKE's own pools) it let in:
+VKE sets up each node's own firewall; this provider does not change it. Its rules were the same on ordinary nodes and on nodes with `vpcOnly: true`, as read on three nodes of VKE's own pools on 2026-12-31 (VKE v1.36.8 in `ord`, plans `vc2-2c-2gb` and `vc2-2c-4gb`):
 
-| From | To an ordinary node | To a node with `vpcOnly: true` |
-|---|---|---|
-| The internet | SSH (port 22) and the NodePort range (30000 to 32767), over IPv4 and IPv6 | Nothing but ping got past the NAT Gateway: see [Private nodes](#private-nodes) |
-| The node's VPC | All TCP and UDP | All TCP and UDP |
+| From | What the node's firewall lets in |
+|---|---|
+| Anywhere | SSH (port 22) and the NodePort range (30000 to 32767), over IPv4 and IPv6 |
+| The node's VPC | All TCP and UDP |
+
+From a server at another Vultr site, SSH and a NodePort did answer on the public addresses of the ordinary node, over IPv4 and IPv6. A node with `vpcOnly: true` has the NAT Gateway in front of it, which let only ping through in the same test: see [Private nodes](#private-nodes) for what that covered and what is not yet tested.
 
 - **A Service of type `NodePort` is therefore public on ordinary nodes** as soon as it exists. So are the node ports that Kubernetes opens for a `LoadBalancer` Service, unless the Service sets `allocateLoadBalancerNodePorts: false`, which is not yet tested on VKE.
 - **Share a VPC only with machines you trust.** What listens on the node's own network can be reached from all of it.
@@ -183,7 +185,7 @@ To close ordinary nodes to the internet, use the [VKE firewall](https://docs.vul
 - It admits everything until it has a rule, then only what the rules allow.
 - VKE links every worker node to it, and attaches `LoadBalancer` Services to the VPC.
 
-In our test on 2026-12-31 it had one rule for IPv4 and one for IPv6, which admitted SSH from addresses nobody uses. About a minute after the second rule, SSH and a NodePort of an ordinary node no longer answered over either. Not yet tested: a `LoadBalancer` Service with such rules, and nodes that Karpenter launches.
+In our test on 2026-12-31 it had one rule for IPv4 and one for IPv6, which admitted SSH from addresses nobody uses. About a minute after the second rule, SSH and a NodePort of an ordinary node no longer answered over either. Vultr says that its firewall groups filter an instance's [public network interface](https://docs.vultr.com/products/compute/instances/cloud-gpu/networking/enable-firewall), which would leave traffic within the VPC alone. Not yet tested: that, a `LoadBalancer` Service with such rules, and nodes that Karpenter launches.
 
 ### Status
 
