@@ -29,4 +29,4 @@ spec:
         - assert:
             file: assert-ready.yaml
         - script:
-            content: ../../../hack/e2e/pools.py --nodepool e2e-replace --expect 1
+            content: ../../../hack/e2e/pools.py --nodepool e2e-replace --expect 1 --wait 1200

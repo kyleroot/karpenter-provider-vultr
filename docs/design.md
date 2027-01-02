@@ -237,7 +237,7 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
     - **A destroyed instance** was replaced by VKE within about a minute, and the replacement was put to use for the pod that had lost its node. New nodes of that pool registered about two minutes later than those of an untouched pool. A **halted instance** was left alone for 30 minutes, and its node was Ready again once it was started.
     - **Teardown** left nothing of the run. `terraform destroy` could not remove the NAT Gateway while VKE's instances were still going, and `down.sh` removed it afterwards. The run cost $3.49.
 13. **Third run of the live suite (2026-12-31, the second that day)** on VKE v1.36.8 in `ewr`, with the image of commit `ea50155`, one replica and private nodes as before. Results:
-    - **Suite:** 20 of 22 scenarios passed, in 46 minutes. `consolidation-replace-node` and `scheduling-taints-tolerations` failed together: a node of the first that held only VKE's `calico-typha` was replaced by a cheaper node, which Karpenter made in the NodePool of the second. That is how consolidation works, across NodePools. The scenarios now leave out plans with 1 vCPU, and the suite has a NodePool of its own, with the highest weight, for nodes that only VKE's pods need. Neither has been tried on VKE yet.
+    - **Suite:** 20 of 22 scenarios passed, in 46 minutes. `consolidation-replace-node` and `scheduling-taints-tolerations` failed together: a node of the first that held only VKE's `calico-typha` was replaced by a cheaper node, which Karpenter made in the NodePool of the second. That is how consolidation works, across NodePools. The scenarios now leave out plans with 1 vCPU, and the suite has a NodePool of its own, with the highest weight, for nodes that only VKE's pods need.
     - **Late nodes** ([#86](https://github.com/kyleroot/karpenter-provider-vultr/issues/86)) explained, for one node by its own records: Ubuntu's daily package upgrade started during VKE's set-up and held the package lock, and the set-up began again until it got it. Starting an upgrade on purpose had the same effect. See [Nodes that join late](operations.md#nodes-that-join-late).
     - **GPU** ([#19](https://github.com/kyleroot/karpenter-provider-vultr/issues/19)): VKE took the plan `vcg-a16-6c-60g-16vram` for a node pool and installed NVIDIA's operator, but the node did not register within the 15 minutes Karpenter gives it.
     - **Node repair** ([#47](https://github.com/kyleroot/karpenter-provider-vultr/issues/47)) works: a node whose instance was halted was replaced after 30 minutes, once, and VKE deleted the halted instance.
@@ -246,8 +246,15 @@ VKE refuses to delete a node or a pool that is not active yet; core calls Delete
     - **A node with 16 GB** (`vc2-6c-16gb`): CPU as estimated, memory 2.7% above the estimate.
     - **Requests:** 684 in the suite, none refused, retried or rate-limited.
     - **Teardown** left nothing of the run. The run cost $2.26.
-14. **Finish the live suite, first alpha release (v0.1.0).** What it needs is in [Release stages](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/releases.md).
-15. **Beta.** Its criteria are on the same page.
+14. **First clean run of the live suite (2027-01-01)** on VKE v1.36.8 in `ewr`, with the scenarios and the image of commit `997b8bd`, one replica and private nodes as before. Nothing else ran on the cluster. Results:
+    - **Suite:** all 22 scenarios passed, in 50 minutes.
+    - **Nodes:** every node registered within 123 to 191 seconds and was Ready within 168 to 242. None was late.
+    - **The NodePool for VKE's own pods** was asked for one node, at the very end, for a `calico-typha` pod whose node had gone, and was removed with the suite. What had failed the day before, a node with only such a pod that Karpenter replaces, did not come up, so that case is still tried only against the fake API.
+    - **Two nodes for a while:** `consolidation-replace-node` had two small nodes for seven minutes before Karpenter removed one. It had asked for a replacement just as another new node, which would have done, became ready.
+    - **Requests:** 683, none refused, retried or rate-limited.
+    - **Teardown** left nothing of the run. It cost $1.19, since each of some thirty nodes is billed for a full hour.
+15. **First alpha release (v0.1.0).** What it needs is in [Release stages](https://github.com/kyleroot/karpenter-provider-vultr/blob/main/policies/releases.md).
+16. **Beta.** Its criteria are on the same page.
 
 The spike cost about $1.50. Open work is tracked in the repository's GitHub issues.
 
