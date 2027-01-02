@@ -152,7 +152,7 @@ Set the chart's `logLevel` to `debug` for more. The controller's metrics show fa
 
 ## Known limits
 
-- Tested on real clusters on four days (VKE v1.36, 2026-11-30, 2026-12-22, 2026-12-30 and 2026-12-31), the last two with the Helm chart and shared node pools. Each scenario of the live suite has passed, but not yet all of them in one run: on 2026-12-31, 21 of 22 did, twice, and then 20.
+- Tested on real clusters on five days (VKE v1.36, 2026-11-30, 2026-12-22, 2026-12-30, 2026-12-31 and 2027-01-01), the last three with the Helm chart and shared node pools. All scenarios of the live suite passed in one run once, on 2027-01-01, with one replica of the controller.
 - Ordinary nodes accept SSH and NodePorts from the internet (seen on 2026-12-31 on VKE v1.36.8, on nodes of VKE's own pools). VKE sets this up, and the VKE firewall can close them; with `LoadBalancer` Services and nodes that Karpenter launches that is not yet tested. See [What can connect to a node](resources.md#what-can-connect-to-a-node).
 - Nodes with `vpcOnly: true` have a public IPv6 address and use it for outgoing connections, past any access list that admits only the NAT Gateway's IPv4 address. In a test on 2026-12-31 only ping reached such a node from another Vultr site; from outside Vultr's network that is not yet tested. See [Private nodes](resources.md#private-nodes).
 - The provider does not notice if somebody changes the tag, labels or taints of one of its pools by hand.
